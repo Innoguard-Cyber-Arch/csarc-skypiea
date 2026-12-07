@@ -1,0 +1,67 @@
+# 用 config.toml 設定工作區、儲存與 repo
+
+- **狀態：**Proposed
+- **日期：**2026-12-07
+- **來源 Issue：**尚未建立（POC 建立 repo 後補上）
+- **實作 PR：**尚未建立
+
+## 問題與限制
+
+- 筆記可以指定放在不同的 repo；原檔可以放本機，也可以放雲端。這些都寫在 `config.toml`（2026-12-07 確認）。
+- repo 內不得有、也不得依賴本機絕對路徑。
+- secret 不能寫進設定檔。
+
+## 決定
+
+1. **設定檔放在 repo 外面**，預設路徑是 `~/.config/csarc-skypiea/config.toml`，可以用環境變數換掉。本機路徑只會出現在這個檔案裡。
+2. **格式是 TOML**（Python 3.11 內建 `tomllib` 就能讀），並有 JSON Schema 做驗證。
+3. **主要的區段：**
+
+```toml
+default_workspace = "solo"
+
+[workspaces.solo]
+classification = ["public", "personal", "private", "secret"]
+notes = ["git@github.com:<owner>/<notes-repo>.git"]
+stores = ["solo-local", "solo-s3"]
+rag = { collections = ["solo-notes", "solo-sources"], max_level = "personal" }
+
+[workspaces.team]
+classification = ["<依擁有者組織的政策>"]
+notes = ["git@github.com:<team-org>/<notes-repo>.git"]
+stores = ["team-s3"]
+
+[stores.solo-local]
+kind = "local"
+path = "~/Library/Research/blobs"
+max_level = "secret"
+primary = true
+
+[stores.solo-s3]
+kind = "s3"
+endpoint = "https://<account>.r2.cloudflarestorage.com"
+bucket = "<bucket>"
+credentials = "keychain:<item-name>"
+max_level = "personal"
+
+[policy.solo.allow]
+read_manifest_from = []
+send_manifest_to = ["team"]
+send_tlp = ["TLP:CLEAR", "TLP:GREEN"]
+```
+
+4. **secret 只用參照**，例如 `keychain:<名稱>`、`env:<變數名>`，不寫值本身。
+5. **讀設定時就驗證**：store 存在、等級在工作區的清單裡、政策引用的工作區存在。錯誤一次全部列出，並指出位置。
+6. **團隊工作區和自己的工作區可以在不同機器上**：每台機器只設定它被允許打開的工作區。
+
+ownership 與驗證：本套件的維護者負責。設定的 JSON Schema 放在 repo 裡，測試用範例設定（不含真實路徑和 secret）。
+
+## 評估過的替代方案
+
+- 把設定放在筆記 repo 裡：會帶進本機路徑，而且不同工作區共用同一份設定，界線就模糊了。
+- YAML：沒有標準庫可以讀；YAML 的隱式型別轉換也容易出錯。
+- 只用環境變數：工作區、store 有好幾層結構，用環境變數表達不清楚。
+
+## 重新評估條件
+
+- 如果要支援團隊共用的設定（例如團隊每個人都一樣），再加一個可以放進 repo、不含路徑的「工作區定義」檔，本機設定只補上路徑和 secret。
