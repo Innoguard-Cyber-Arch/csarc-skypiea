@@ -66,6 +66,22 @@ csarc-skypiea extract
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
 
+## RAG 同步清單
+
+本套件不推送到 RAG 服務，只產生同步清單，由 RAG 服務依清單拉取。
+
+```bash
+csarc-skypiea rag-manifest --output rag/solo.json
+csarc-skypiea rag-manifest --previous rag/solo.json --output rag/solo.json
+```
+
+- 每個工作區有兩個知識庫：`<工作區>-notes` 放筆記，`<工作區>-sources` 放每個有檔案的版本全文。設定裡 `rag.collections` 可以只選其中一個；沒寫就兩個都產生。工作區沒有 `rag` 設定時不寫清單。
+- 每份文件列出 `doc_id` 和要索引的檔案雜湊 `sha256`。筆記的 `doc_id` 是 `note:<工作區>.<路徑>`：路徑去掉 `.md`，`/` 換成 `.`，例如 `notes/topic/a.md` 是 `note:solo.notes.topic.a`，並附上 `path`。全文的 `doc_id` 是版本 ID（`v:<短碼>@<版本標記>`），雜湊取該版本第一個 PDF，沒有 PDF 時取第一個檔案。`rejected` 的卡不列入。
+- `doc_id` 只能用 `[A-Za-z0-9._:@-]`，最長 200 字元；知識庫名稱只能用 `[a-z0-9._-]`。不符合、或兩則筆記對到同一個 `doc_id` 時，一次列出全部問題、結束碼是 1，不寫檔。
+- 分級高於 `rag.max_level` 的筆記與來源不列入。沒標分級的筆記當成最高等級，所以不會進知識庫。
+- `--previous` 讀上一次的清單，比對出 `add`、`update`（附 `previous_sha256`）、`delete`。等級調高而被排除的文件會出現在 `delete`。沒有 `--previous` 時，全部列為 `add`。`--previous` 和 `--output` 可以是同一個檔案。
+- 清單格式的 JSON Schema 在 [`src/csarc_skypiea/schemas/rag-manifest.schema.json`](src/csarc_skypiea/schemas/rag-manifest.schema.json)，也隨套件安裝。
+
 - 文件地圖與 ADR 索引：[docs/README.md](docs/README.md)
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)
 - 架構圖：[docs/assets/architecture-workspaces-and-repos.png](docs/assets/architecture-workspaces-and-repos.png)
