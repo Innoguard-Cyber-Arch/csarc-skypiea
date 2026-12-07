@@ -149,9 +149,21 @@ def test_make_short() -> None:
             ["Kai Greshake"],
             2023,
         )
-        == "greshake-2023-not-what-you-ve"
+        == "greshake-2023-not-what-youve-signed"
     )
     assert make_short("", [], None) == "untitled"
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
+def test_make_short_drops_apostrophes(apostrophe: str) -> None:
+    assert (
+        make_short(
+            f"Not what you{apostrophe}ve signed up for",
+            [f"Dana O{apostrophe}Brien"],
+            2023,
+        )
+        == "obrien-2023-not-what-youve-signed"
+    )
 
 
 def test_manual_reason_vocabulary_and_status() -> None:
