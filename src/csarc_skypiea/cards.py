@@ -49,6 +49,12 @@ MANUAL_REASONS = {
     "not-found": "no version of the file was found",
     "fetch-blocked": "the site blocks automatic downloads; a person can get it",
 }
+# Why fetch could not get the PDF of one version. fetch writes it.
+FETCH_STATUSES = {
+    "login-required": "the PDF link needs a login (HTTP 401)",
+    "fetch-blocked": "the site blocked the download (HTTP 403, 429, or no PDF)",
+    "not-found": "the PDF link returned another HTTP error",
+}
 IDENTIFIER_KEYS = ("doi", "arxiv", "openalex", "isbn", "url")
 # These keys identify a work: equal values mean the same work.
 IDENTITY_KEYS = ("doi", "arxiv", "openalex", "url")
@@ -93,6 +99,8 @@ class Version:
     identifiers: dict[str, str] = field(default_factory=dict)
     pdf_url: str | None = None
     files: list[FileRecord] = field(default_factory=list)
+    # Old cards have no fetch_status; None means fetch was not refused.
+    fetch_status: str | None = None
 
 
 @dataclass
@@ -249,6 +257,11 @@ def card_to_dict(card: SourceCard) -> dict[str, Any]:
                     }
                     for f in v.files
                 ],
+                **(
+                    {"fetch_status": v.fetch_status}
+                    if v.fetch_status is not None
+                    else {}
+                ),
             }
             for v in card.versions
         ],
@@ -429,6 +442,12 @@ class _CardReader:
                     self.text(item, "retrieved", where),
                 )
             )
+        fetch_status = self.optional_text(data, "fetch_status", at)
+        if fetch_status and fetch_status not in FETCH_STATUSES:
+            self.add(
+                f"{at}fetch_status",
+                f"'{fetch_status}' is not one of {', '.join(FETCH_STATUSES)}",
+            )
         return Version(
             id=version_id,
             type=self.choice(data, "type", at, VERSION_TYPES),
@@ -436,6 +455,7 @@ class _CardReader:
             identifiers=self.identifiers(data, at),
             pdf_url=self.optional_text(data, "pdf_url", at),
             files=files,
+            fetch_status=fetch_status,
         )
 
 

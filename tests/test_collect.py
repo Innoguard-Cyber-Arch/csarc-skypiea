@@ -525,3 +525,64 @@ def test_scan_clears_the_reason(cli: Run, notes: Path, tmp_path: Path) -> None:
     data = card_data(notes)
     assert data["status"] == "downloaded"
     assert "manual_reason" not in data
+
+
+# Issue #39: a refused version stays on the card and in the queue.
+
+
+def test_fetch_records_the_blocked_published_version(
+    cli: Run, notes: Path
+) -> None:
+    cli("intake", "2302.12173", "--level", "public")
+    assert cli("fetch")[0] == 0
+    data = card_data(notes)
+    published, preprint = data["versions"]
+    assert published["pdf_url"] == ACM_PDF
+    assert published["fetch_status"] == "fetch-blocked"
+    assert published["files"] == []
+    assert "fetch_status" not in preprint
+    assert preprint["files"]
+
+
+def test_queue_lists_a_blocked_version_beside_the_preprint(
+    cli: Run, notes: Path, tmp_path: Path
+) -> None:
+    cli("intake", "2302.12173", "--level", "public")
+    cli("fetch")
+    version = card_data(notes)["versions"][0]
+    markdown = tmp_path / "queue.md"
+    status, out, _ = cli("queue", "--markdown", str(markdown))
+    assert status == 0
+    lines = out.splitlines()
+    assert lines[1] == (
+        "[blocked-version] another version is stored; fetch could not get these"
+    )
+    assert lines[2].startswith(
+        f"  {version['id']}  {SHORT}@{version['label']}.pdf  "
+        f"https://doi.org/{PUBLISHED_DOI}  "
+    )
+    assert lines[3].startswith("    fetch_status: fetch-blocked: ")
+    text = markdown.read_text()
+    assert "### `blocked-version`: " in text
+    assert f"| `{version['id']}` | `{SHORT}@{version['label']}.pdf` |" in text
+    assert "| `fetch-blocked` |" in text
+
+
+def test_scan_of_the_blocked_version_clears_its_status(
+    cli: Run, notes: Path, tmp_path: Path
+) -> None:
+    cli("intake", "2302.12173", "--level", "public")
+    cli("fetch")
+    label = card_data(notes)["versions"][0]["label"]
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    (drop / f"{SHORT}@{label}.pdf").write_bytes(make_pdf("published"))
+    assert cli("scan", str(drop))[0] == 0
+    published = card_data(notes)["versions"][0]
+    assert "fetch_status" not in published
+    assert published["files"]
+    status, out, _ = cli("queue")
+    assert (status, out.splitlines()[1]) == (
+        0,
+        "NOTICE: No card needs a manual download.",
+    )
