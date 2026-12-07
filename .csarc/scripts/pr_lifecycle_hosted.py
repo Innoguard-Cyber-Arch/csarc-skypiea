@@ -251,7 +251,7 @@ def trusted_required_check_runs(
     return required_runs, run_cache
 
 
-def require_trusted_dependabot_head(
+def require_verified_dependabot_head(
     github: GitHub,
     repo: str,
     pull: dict[str, Any],
@@ -283,7 +283,7 @@ def require_trusted_dependabot_head(
     return kind
 
 
-def require_trusted_verification(  # noqa: C901
+def require_verified_run(  # noqa: C901
     github: GitHub,
     repo: str,
     head_sha: str,
@@ -609,7 +609,7 @@ def require_successful_checks(  # noqa: C901
             and item.get("status") == "completed"
             and item.get("conclusion") == "success"
         ):
-            require_trusted_verification(
+            require_verified_run(
                 github,
                 repo,
                 head_sha,
