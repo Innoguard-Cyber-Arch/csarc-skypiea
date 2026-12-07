@@ -1,0 +1,43 @@
+# Example configuration for tests. It has no real paths and no secrets:
+# the tests point HOME at a temporary folder, so "~" stays inside it.
+default_workspace = "solo"
+
+[workspaces.solo]
+classification = ["public", "personal", "private", "secret"]
+notes = ["git@example.invalid:owner/notes.git"]
+stores = ["solo-local", "solo-archive", "solo-s3"]
+rag = { collections = ["solo-notes"], max_level = "personal" }
+
+[workspaces.team]
+classification = ["open", "internal", "restricted"]
+notes = ["git@example.invalid:team/notes.git"]
+stores = ["team-local"]
+
+[stores.solo-local]
+kind = "local"
+path = "~/stores/solo"
+max_level = "secret"
+primary = true
+
+[stores.solo-archive]
+kind = "local"
+path = "~/stores/solo-archive"
+max_level = "personal"
+
+[stores.solo-s3]
+kind = "s3"
+endpoint = "https://s3.example.invalid"
+bucket = "example-bucket"
+credentials = "env:EXAMPLE_S3_TOKEN"
+max_level = "personal"
+
+[stores.team-local]
+kind = "local"
+path = "~/stores/team"
+max_level = "internal"
+primary = true
+
+[policy.solo.allow]
+read_manifest_from = []
+send_manifest_to = ["team"]
+send_tlp = ["TLP:CLEAR", "TLP:GREEN"]
