@@ -1,20 +1,25 @@
-"""The ``store`` command: add and verify blobs in workspace stores."""
+"""The ``store`` command: add, verify, and read blobs in workspace stores."""
 
 import argparse
+import time
 from pathlib import Path
 
 from csarc_skypiea.commands.base import Command, Context, common_options
 from csarc_skypiea.store import (
     DIGEST_PREFIX,
     BlobNotFoundError,
-    UnsupportedStoreError,
+    ContentStore,
+    StoreError,
+    StoreUnavailableError,
     open_store,
     parse_digest,
 )
 
+DEFAULT_LINK_SECONDS = 900
+
 
 def configure(parser: argparse.ArgumentParser) -> None:
-    """Add the ``put`` and ``verify`` subcommands."""
+    """Add the ``put``, ``verify``, ``link``, and ``range`` subcommands."""
     actions = parser.add_subparsers(dest="action", required=True)
     put = actions.add_parser(
         "put",
@@ -35,12 +40,43 @@ def configure(parser: argparse.ArgumentParser) -> None:
         help="check a blob against its digest in every workspace store",
     )
     verify.add_argument("digest", help="sha256 digest of the blob")
+    link = actions.add_parser(
+        "link",
+        parents=[common_options()],
+        help="print a short-lived URL to read a blob from an S3 store",
+    )
+    link.add_argument("digest", help="sha256 digest of the blob")
+    link.add_argument(
+        "--expires",
+        type=int,
+        default=DEFAULT_LINK_SECONDS,
+        help=f"lifetime in seconds; default {DEFAULT_LINK_SECONDS}",
+    )
+    link.add_argument("--store", help="store name; default: first S3 store")
+    part = actions.add_parser(
+        "range",
+        parents=[common_options()],
+        help="read part of a blob with an HTTP Range request",
+    )
+    part.add_argument("digest", help="sha256 digest of the blob")
+    part.add_argument("--start", type=int, default=0, help="first byte")
+    part.add_argument(
+        "--length", type=int, default=65536, help="number of bytes"
+    )
+    part.add_argument("--out", type=Path, help="file to write the bytes to")
+    part.add_argument(
+        "--store", help="store name; default: first store with the blob"
+    )
 
 
 def run(ctx: Context, args: argparse.Namespace) -> int:
     """Run the selected subcommand."""
     if args.action == "put":
         return put(ctx, args.file, args.level, args.sha256)
+    if args.action == "link":
+        return link(ctx, args.digest, args.expires, args.store)
+    if args.action == "range":
+        return read_range(ctx, args)
     return verify(ctx, args.digest)
 
 
@@ -69,7 +105,7 @@ def verify(ctx: Context, digest: str) -> int:
     for config in ctx.stores():
         try:
             store = open_store(config, ctx.workspace)
-        except UnsupportedStoreError as error:
+        except StoreUnavailableError as error:
             ctx.err(f"WARNING: {error}")
             continue
         try:
@@ -88,9 +124,84 @@ def verify(ctx: Context, digest: str) -> int:
     return 0
 
 
+def _open(
+    ctx: Context, name: str | None, kind: str | None
+) -> list[ContentStore]:
+    configs = [
+        c
+        for c in ctx.stores()
+        if (name is None or c.name == name) and (kind is None or c.kind == kind)
+    ]
+    if not configs:
+        wanted = f"'{name}'" if name else f"of kind '{kind}'"
+        raise StoreError(
+            f"Workspace '{ctx.workspace.name}' has no store {wanted}. "
+            "Run 'csarc-skypiea workspace' to list its stores."
+        )
+    stores = []
+    for config in configs:
+        try:
+            stores.append(open_store(config, ctx.workspace))
+        except StoreUnavailableError as error:
+            if name is not None:
+                raise
+            ctx.err(f"WARNING: {error}")
+    return stores
+
+
+def link(ctx: Context, digest: str, expires: int, name: str | None) -> int:
+    """Print a short-lived URL for one blob."""
+    bare = parse_digest(digest)
+    for store in _open(ctx, name, None if name else "s3"):
+        if not store.has(bare):
+            ctx.err(
+                f"NOTICE: Store '{store.name}' has no '{DIGEST_PREFIX}{bare}'."
+            )
+            continue
+        url = store.link(bare, expires)
+        ctx.err(
+            f"OK: Link to '{DIGEST_PREFIX}{bare}' in '{store.name}' works "
+            f"for {expires} s."
+        )
+        ctx.out(url)
+        return 0
+    raise _missing(ctx, bare)
+
+
+def read_range(ctx: Context, args: argparse.Namespace) -> int:
+    """Read part of one blob and report how long it took."""
+    bare = parse_digest(args.digest)
+    for store in _open(ctx, args.store, None):
+        began = time.monotonic()
+        try:
+            data = store.read_range(bare, args.start, args.length)
+        except BlobNotFoundError:
+            ctx.out(
+                f"NOTICE: Store '{store.name}' has no '{DIGEST_PREFIX}{bare}'."
+            )
+            continue
+        seconds = time.monotonic() - began
+        if args.out:
+            args.out.write_bytes(data)
+        ctx.out(
+            f"OK: Read {len(data)} bytes at offset {args.start} of "
+            f"'{DIGEST_PREFIX}{bare}' from '{store.name}' in {seconds:.3f} s."
+        )
+        return 0
+    raise _missing(ctx, bare)
+
+
+def _missing(ctx: Context, bare: str) -> BlobNotFoundError:
+    return BlobNotFoundError(
+        f"Blob '{DIGEST_PREFIX}{bare}' is missing: no store of workspace "
+        f"'{ctx.workspace.name}' that was searched has it. Run "
+        "'csarc-skypiea store put' first."
+    )
+
+
 COMMAND = Command(
     name="store",
-    help="add and verify files in the content stores",
+    help="add, verify, and read files in the content stores",
     configure=configure,
     run=run,
 )

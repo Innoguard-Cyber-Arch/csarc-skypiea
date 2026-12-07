@@ -86,6 +86,7 @@ class S3StoreConfig:
     bucket: str
     credentials: str
     primary: bool = False
+    region: str = "auto"
     kind: str = field(default="s3", init=False)
 
 
@@ -344,7 +345,8 @@ class _Validator:
                 "credentials",
             )
         )
-        self.known(raw, where, (*common, *specific))
+        optional = ("region",) if kind == "s3" else ()
+        self.known(raw, where, (*common, *specific, *optional))
         values = {
             key: self.string(raw.get(key), _key(where, key))
             for key in ("max_level", *specific)
@@ -352,6 +354,9 @@ class _Validator:
         primary = self.boolean(
             raw.get("primary", False), _key(where, "primary")
         )
+        region = "auto"
+        if kind == "s3" and "region" in raw:
+            region = self.string(raw["region"], _key(where, "region")) or "auto"
         credentials = values.get("credentials")
         if credentials and not credentials.startswith(SECRET_PREFIXES):
             self.add(
@@ -382,6 +387,7 @@ class _Validator:
             str(values["bucket"]),
             str(values["credentials"]),
             primary,
+            region,
         )
 
     def workspaces(

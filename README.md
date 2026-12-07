@@ -25,7 +25,35 @@ csarc-skypiea store verify sha256:<hex>
 - 本機 store 把檔案放在 `<path>/blobs/sha256/<前兩碼>/<雜湊>`，寫入後設為唯讀、不再修改；雜湊不符就拒絕寫入。
 - 衍生檔放在 `<path>/derived/<來源雜湊>/<種類>/`，`provenance.json` 記錄產生的工具和版本。
 - 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
-- `store put` 只寫到 `primary = true` 的 store。`kind = "s3"` 的 store 還不能用。
+- `store put` 只寫到 `primary = true` 的 store。
+
+### S3 相容的 store
+
+`kind = "s3"` 的 store 放在 S3 相容的服務，例如 Cloudflare R2、MinIO。物件的鍵和本機 store 一樣（`blobs/sha256/...`、`derived/...`），用 path-style 網址和 AWS Signature Version 4 簽章，不需要 AWS SDK。
+
+```toml
+[stores.solo-s3]
+kind = "s3"
+endpoint = "https://<account>.r2.cloudflarestorage.com"
+bucket = "<bucket>"
+credentials = "keychain:<item>"   # 或 "env:<變數名>"
+region = "auto"                   # 選填，預設 auto；MinIO 常用 us-east-1
+max_level = "personal"
+```
+
+- 憑證只寫參照，不寫值。參照指到的內容是 `<access key id>:<secret access key>`。
+  - `env:<變數名>`：讀環境變數。
+  - `keychain:<item>`：讀系統鑰匙圈，service 是 `<item>`、account 是 `csarc-skypiea`。要裝選配的 `s3` extra（`uv sync --extra s3`，或安裝 `csarc-skypiea[s3]`），它會裝 `keyring`（MIT）。macOS 可以這樣存：`security add-generic-password -s <item> -a csarc-skypiea -w '<id>:<secret>'`。
+- 寫入只寫一次：已有的物件不覆寫，上傳時帶 `If-None-Match: *`，伺服器也會用 `x-amz-content-sha256` 檢查內容；上傳後再整檔讀回驗證雜湊，才算存入。
+- 憑證讀不到時，那個 store 跳過並警告（`check`、`store verify`）；寫入目標是那個 store 時直接報錯。
+
+```bash
+csarc-skypiea store link sha256:<hex> --expires 900
+csarc-skypiea store range sha256:<hex> --start 0 --length 65536 --out part.bin
+```
+
+- `store link` 印出一個短效連結（S3 presigned URL，1 秒到 7 天，預設 900 秒）。拿到連結的人可以用 HTTP Range 只拉需要的部分，不用下載整個檔案。本機 store 不能發連結。
+- `store range` 用 Range 請求讀一段，並印出花了多少時間。伺服器忽略 Range、回整個檔案時會報錯。
 
 ## 收集來源
 

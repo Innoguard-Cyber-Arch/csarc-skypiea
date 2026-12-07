@@ -9,7 +9,7 @@ class Backend(Protocol):
 
     A backend knows nothing about digests as addresses or classification.
     :class:`csarc_skypiea.store.ContentStore` builds the keys and checks
-    levels, so a new backend, such as S3, implements only these methods.
+    levels, so a backend implements only these methods.
     """
 
     def exists(self, key: str) -> bool:
@@ -18,6 +18,16 @@ class Backend(Protocol):
 
     def open(self, key: str) -> BinaryIO:
         """Open the object at ``key`` for binary reading.
+
+        Raises:
+            BlobNotFoundError: No object exists at ``key``.
+        """
+        ...
+
+    def read_range(self, key: str, start: int, length: int) -> bytes:
+        """Return up to ``length`` bytes of ``key`` from offset ``start``.
+
+        Fewer bytes come back only when the object ends sooner.
 
         Raises:
             BlobNotFoundError: No object exists at ``key``.

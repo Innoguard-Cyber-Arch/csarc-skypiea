@@ -100,7 +100,8 @@ endpoint = "https://s3.example.invalid"
 bucket = "b"
 credentials = "plain-text-value"
 max_level = "public"
-region = "x"
+region = ""
+token = "x"
 
 [stores.odd]
 kind = "ftp"
@@ -123,7 +124,8 @@ def test_every_problem_is_listed_with_its_location(tmp_path: Path) -> None:
         "stores.solo-local.path": "absolute path",
         "stores.solo-local.primary": "true or false",
         "stores.leaky.credentials": "reference",
-        "stores.leaky.region": "unknown key",
+        "stores.leaky.region": "non-empty string",
+        "stores.leaky.token": "unknown key",
         "stores.odd.kind": "must be one of",
         "workspaces.solo.classification[2]": "duplicate",
         "workspaces.solo.stores[1]": "'nowhere' is not defined",

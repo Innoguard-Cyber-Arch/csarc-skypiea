@@ -8,7 +8,7 @@ from csarc_skypiea.commands.base import Command, Context
 from csarc_skypiea.extract import extract_file
 from csarc_skypiea.notes import load_notes
 from csarc_skypiea.sources import SourceError
-from csarc_skypiea.store import ContentStore, UnsupportedStoreError, open_store
+from csarc_skypiea.store import ContentStore, StoreUnavailableError, open_store
 
 
 def _readable_stores(ctx: Context) -> list[ContentStore]:
@@ -16,7 +16,7 @@ def _readable_stores(ctx: Context) -> list[ContentStore]:
     for config in ctx.stores():
         try:
             stores.append(open_store(config, ctx.workspace))
-        except UnsupportedStoreError as error:
+        except StoreUnavailableError as error:
             ctx.err(f"WARNING: {error}")
     return stores
 
