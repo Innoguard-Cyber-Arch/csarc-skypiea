@@ -42,6 +42,13 @@ VERSION_PRIORITY = (
     "web-capture",
     "other",
 )
+# Why a card waits for a manual download. A person keeps this list.
+MANUAL_REASONS = {
+    "paywall": "the publisher charges for access",
+    "login-required": "the file needs a login or an institution account",
+    "not-found": "no version of the file was found",
+    "fetch-blocked": "the site blocks automatic downloads; a person can get it",
+}
 IDENTIFIER_KEYS = ("doi", "arxiv", "openalex", "isbn", "url")
 # These keys identify a work: equal values mean the same work.
 IDENTITY_KEYS = ("doi", "arxiv", "openalex", "url")
@@ -103,6 +110,8 @@ class SourceCard:
     identifiers: dict[str, str] = field(default_factory=dict)
     versions: list[Version] = field(default_factory=list)
     possible_duplicates: list[str] = field(default_factory=list)
+    manual_reason: str | None = None
+    manual_note: str | None = None
 
     @property
     def short(self) -> str:
@@ -246,6 +255,10 @@ def card_to_dict(card: SourceCard) -> dict[str, Any]:
     }
     if card.possible_duplicates:
         data["possible_duplicates"] = list(card.possible_duplicates)
+    if card.manual_reason is not None:
+        data["manual_reason"] = card.manual_reason
+    if card.manual_note is not None:
+        data["manual_note"] = card.manual_note
     return data
 
 
@@ -365,7 +378,22 @@ class _CardReader:
                 for i, v in enumerate(self.mapping_list(data, "versions", ""))
             ],
             possible_duplicates=list(duplicates),
+            manual_reason=self.optional_text(data, "manual_reason", ""),
+            manual_note=self.optional_text(data, "manual_note", ""),
         )
+        if card.manual_reason and card.manual_reason not in MANUAL_REASONS:
+            self.add(
+                "manual_reason",
+                f"'{card.manual_reason}' is not one of "
+                f"{', '.join(MANUAL_REASONS)}",
+            )
+        if (card.manual_reason or card.manual_note) and (
+            card.status != "manual-download"
+        ):
+            self.add(
+                "manual_reason",
+                "is allowed only when status is 'manual-download'",
+            )
         if self.problems:
             raise CardError(self.problems)
         return card

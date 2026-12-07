@@ -42,6 +42,14 @@ ARGV_BY_COMMAND = {
     "intake": [["intake", "2302.12173", "--level", "{level}"]],
     "fetch": [["fetch"]],
     "queue": [["queue"]],
+    "mark-manual": [
+        [
+            "mark-manual",
+            "w:greshake-2023-not-what-you-ve",
+            "--reason",
+            "paywall",
+        ]
+    ],
     "scan": [["scan", "{folder}"]],
     "check": [["check"]],
     "inventory": [["inventory"]],
@@ -80,6 +88,9 @@ def test_output_starts_with_workspace(
         args = ["--workspace", workspace, *args]
     if args[-2:] == ["verify", DIGEST]:
         run(*args[:-2], "put", str(source), "--level", level)
+    if "mark-manual" in args:
+        before = args[: args.index("mark-manual")]
+        run(*before, "intake", "2302.12173", "--level", level, http=fake_http)
     status, out, err = run(*args, http=fake_http)
     assert status == 0, err
     assert out.splitlines()[0] == f"workspace: {workspace or 'solo'}"

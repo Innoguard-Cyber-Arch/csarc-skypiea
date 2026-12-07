@@ -219,6 +219,8 @@ def attach_file(
         )
     if card.status in ("candidate", "manual-download"):
         card.status = "downloaded"
+        card.manual_reason = None
+        card.manual_note = None
 
 
 # fetch.
@@ -249,6 +251,7 @@ def fetch_card(
     """
     notes: list[str] = []
     failed = False
+    statuses: list[int] = []
     for version in card.versions_by_priority():
         if version.pdf_url is None:
             continue
@@ -259,11 +262,14 @@ def fetch_card(
             failed = True
             continue
         if not response.ok:
+            statuses.append(response.status)
             notes.append(
                 f"'{version.pdf_url}' returned HTTP {response.status}."
             )
             continue
         if not is_pdf(response.body):
+            # A web page instead of a PDF is usually a login or bot wall.
+            statuses.append(403)
             notes.append(f"'{version.pdf_url}' did not return a PDF file.")
             continue
         results = put_everywhere(stores, response.body, card.classification)
@@ -272,7 +278,24 @@ def fetch_card(
     if failed:
         return FetchResult(card, "retry", notes)
     card.status = "manual-download"
+    if card.manual_reason is None:
+        card.manual_reason = manual_reason(card, statuses)
     return FetchResult(card, "manual-download", notes)
+
+
+def manual_reason(card: SourceCard, statuses: Sequence[int]) -> str:
+    """Return the likely reason that ``card`` needs a manual download.
+
+    ``statuses`` are the HTTP statuses of the failed PDF requests. A card
+    with no open PDF at all and a DOI is behind a paywall.
+    """
+    if 401 in statuses:
+        return "login-required"
+    if any(s in (403, 429) for s in statuses):
+        return "fetch-blocked"
+    if not statuses and card.identifiers.get("doi"):
+        return "paywall"
+    return "not-found"
 
 
 # queue and scan.
