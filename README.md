@@ -25,7 +25,49 @@ csarc-skypiea store verify sha256:<hex>
 - 本機 store 把檔案放在 `<path>/blobs/sha256/<前兩碼>/<雜湊>`，寫入後設為唯讀、不再修改；雜湊不符就拒絕寫入。
 - 衍生檔放在 `<path>/derived/<來源雜湊>/<種類>/`，`provenance.json` 記錄產生的工具和版本。
 - 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
-- `store put` 只寫到 `primary = true` 的 store。`kind = "s3"` 的 store 還不能用。
+- `store put` 只寫到 `primary = true` 的 store。
+
+### S3 相容的 store
+
+`kind = "s3"` 的 store 放在 S3 相容的服務，例如 Cloudflare R2、MinIO。物件的鍵和本機 store 一樣（`blobs/sha256/...`、`derived/...`），用 path-style 網址和 AWS Signature Version 4 簽章，不需要 AWS SDK。
+
+```toml
+[stores.solo-s3]
+kind = "s3"
+endpoint = "https://<account>.r2.cloudflarestorage.com"
+bucket = "<bucket>"
+credentials = "keychain:<item>"   # 或 "env:<變數名>"
+region = "auto"                   # 選填，預設 auto；MinIO 常用 us-east-1
+max_level = "personal"
+```
+
+- 憑證只寫參照，不寫值。參照指到的內容是 `<access key id>:<secret access key>`。
+  - `env:<變數名>`：讀環境變數。
+  - `keychain:<item>`：讀系統鑰匙圈，service 是 `<item>`、account 是 `csarc-skypiea`。要裝選配的 `s3` extra（`uv sync --extra s3`，或安裝 `csarc-skypiea[s3]`），它會裝 `keyring`（MIT）。macOS 可以這樣存：`security add-generic-password -s <item> -a csarc-skypiea -w '<id>:<secret>'`。
+- 寫入只寫一次：已有的物件不覆寫，上傳時帶 `If-None-Match: *`，伺服器也會用 `x-amz-content-sha256` 檢查內容；上傳後再整檔讀回驗證雜湊，才算存入。
+- 憑證讀不到時，那個 store 跳過並警告（`check`、`store verify`）；寫入目標是那個 store 時直接報錯。
+
+```bash
+csarc-skypiea store link sha256:<hex> --expires 900
+csarc-skypiea store range sha256:<hex> --start 0 --length 65536 --out part.bin
+```
+
+- `store link` 印出一個短效連結（S3 presigned URL，1 秒到 7 天，預設 900 秒）。拿到連結的人可以用 HTTP Range 只拉需要的部分，不用下載整個檔案。本機 store 不能發連結。
+- `store range` 用 Range 請求讀一段，並印出花了多少時間。伺服器忽略 Range、回整個檔案時會報錯。
+
+### 多個 store 與本機快取
+
+- 一個工作區可以設好幾個 store。`store put` 寫到每個 `primary = true` 的 store；讀取依工作區 `stores` 清單的順序找，第一個有這個檔案的 store 為準。
+- `store get <雜湊>...` 依同樣的順序找檔案，印出本機路徑。本機 store 的檔案驗證雜湊後直接用；S3 store 的檔案先拉進本機快取。一次給多個雜湊就是整批預載。
+- 快取預設在 `~/.cache/csarc-skypiea`，上限 5 GiB，可以在設定檔改：
+
+```toml
+[cache]
+path = "~/.cache/csarc-skypiea"
+max_bytes = 5368709120
+```
+
+- 每次從快取讀都重算 sha256，不符就刪掉重拉。超過上限時，最久沒讀的檔案先刪。單一檔案比上限還大時不放進快取，並報錯。
 
 ## 收集來源
 
@@ -65,6 +107,22 @@ csarc-skypiea extract
 - `--store-check warn` 把「檔案不在 store」改成警告，`--store-check skip` 完全不看 store，給沒有 store 的 CI 用。
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
+
+## RAG 同步清單
+
+本套件不推送到 RAG 服務，只產生同步清單，由 RAG 服務依清單拉取。
+
+```bash
+csarc-skypiea rag-manifest --output rag/solo.json
+csarc-skypiea rag-manifest --previous rag/solo.json --output rag/solo.json
+```
+
+- 每個工作區有兩個知識庫：`<工作區>-notes` 放筆記，`<工作區>-sources` 放每個有檔案的版本全文。設定裡 `rag.collections` 可以只選其中一個；沒寫就兩個都產生。工作區沒有 `rag` 設定時不寫清單。
+- 每份文件列出 `doc_id` 和要索引的檔案雜湊 `sha256`。筆記的 `doc_id` 是 `note:<工作區>.<路徑>`：路徑去掉 `.md`，`/` 換成 `.`，例如 `notes/topic/a.md` 是 `note:solo.notes.topic.a`，並附上 `path`。全文的 `doc_id` 是版本 ID（`v:<短碼>@<版本標記>`），雜湊取該版本第一個 PDF，沒有 PDF 時取第一個檔案。`rejected` 的卡不列入。
+- `doc_id` 只能用 `[A-Za-z0-9._:@-]`，最長 200 字元；知識庫名稱只能用 `[a-z0-9._-]`。不符合、或兩則筆記對到同一個 `doc_id` 時，一次列出全部問題、結束碼是 1，不寫檔。
+- 分級高於 `rag.max_level` 的筆記與來源不列入。沒標分級的筆記當成最高等級，所以不會進知識庫。
+- `--previous` 讀上一次的清單，比對出 `add`、`update`（附 `previous_sha256`）、`delete`。等級調高而被排除的文件會出現在 `delete`。沒有 `--previous` 時，全部列為 `add`。`--previous` 和 `--output` 可以是同一個檔案。
+- 清單格式的 JSON Schema 在 [`src/csarc_skypiea/schemas/rag-manifest.schema.json`](src/csarc_skypiea/schemas/rag-manifest.schema.json)，也隨套件安裝。
 
 - 文件地圖與 ADR 索引：[docs/README.md](docs/README.md)
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)

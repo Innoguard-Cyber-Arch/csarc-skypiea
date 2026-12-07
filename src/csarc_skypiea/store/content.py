@@ -24,6 +24,7 @@ from csarc_skypiea.store.errors import (
     DigestMismatchError,
     InvalidAddressError,
     ObjectExistsError,
+    UnsupportedStoreError,
 )
 
 PROVENANCE_SCHEMA = 1
@@ -196,6 +197,34 @@ class ContentStore:
             BlobNotFoundError: The store has no such blob.
         """
         return self.backend.open(blob_key(digest))
+
+    def read_range(self, digest: str, start: int, length: int) -> bytes:
+        """Return part of a blob without a digest check.
+
+        A part cannot be checked against the digest of the whole blob; run
+        :meth:`verify` to check the blob itself.
+
+        Raises:
+            BlobNotFoundError: The store has no such blob.
+            ValueError: ``start`` is negative or ``length`` is below 1.
+        """
+        return self.backend.read_range(blob_key(digest), start, length)
+
+    def link(self, digest: str, expires: int) -> str:
+        """Return a short-lived URL to read a blob, Range requests included.
+
+        Raises:
+            UnsupportedStoreError: The backend cannot make links, for
+                example a local folder.
+            ValueError: ``expires`` is outside what the backend allows.
+        """
+        presign = getattr(self.backend, "presign", None)
+        if presign is None:
+            raise UnsupportedStoreError(
+                f"Store '{self.name}' cannot make links: only S3 stores "
+                "can. Read the blob from the store instead."
+            )
+        return str(presign(blob_key(digest), expires))
 
     def read_bytes(self, digest: str) -> bytes:
         """Return the bytes of a blob after a digest check.
