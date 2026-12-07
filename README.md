@@ -48,11 +48,12 @@ max_level = "personal"
 - 憑證讀不到時，那個 store 跳過並警告（`check`、`store verify`）；寫入目標是那個 store 時直接報錯。
 
 ```bash
-csarc-skypiea store link sha256:<hex> --expires 900
+csarc-skypiea store link sha256:<hex> --expires 900 --to "審稿人 A"
 csarc-skypiea store range sha256:<hex> --start 0 --length 65536 --out part.bin
 ```
 
 - `store link` 印出一個短效連結（S3 presigned URL，1 秒到 7 天，預設 900 秒）。拿到連結的人可以用 HTTP Range 只拉需要的部分，不用下載整個檔案。本機 store 不能發連結。
+- 每發一個連結，`store link` 就在 `~/.local/state/csarc-skypiea/links.jsonl` 加一行 JSON：發出時間（`issued`）、到期時間（`expires`、`expires_seconds`）、工作區、store、檔案雜湊（`sha256`）和 `--to` 填的對象（`to`）。紀錄不含連結網址、簽章和憑證，外流也打不開檔案。檔案只有自己能讀寫。沒給 `--to` 時照樣發連結，`to` 記成 `null` 並發出警告。紀錄寫不進去時不印連結。
 - `store range` 用 Range 請求讀一段，並印出花了多少時間。伺服器忽略 Range、回整個檔案時會報錯。
 
 ### 多個 store 與本機快取
