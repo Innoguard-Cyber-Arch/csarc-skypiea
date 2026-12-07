@@ -2,8 +2,8 @@
 
 - **狀態：**Proposed
 - **日期：**2026-12-07
-- **來源 Issue：**尚未建立（POC 建立 repo 後補上）
-- **實作 PR：**尚未建立
+- **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
+- **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
 
 ## 問題與限制
 

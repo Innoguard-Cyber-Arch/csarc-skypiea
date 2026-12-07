@@ -2,8 +2,8 @@
 
 - **狀態：**Proposed
 - **日期：**2026-12-07
-- **來源 Issue：**尚未建立（POC 建立 repo 後補上）
-- **實作 PR：**尚未建立
+- **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
+- **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
 
 ## 問題與限制
 
@@ -92,6 +92,13 @@ Ownership 與驗證：
 - 建立 repo、發佈到 PyPI 之前，再查一次兩邊的名稱還沒被用掉。
 - 第一次公開發佈之前，到台灣智慧財產局、J-PlatPat、USPTO、WIPO Global Brand Database 查 "Skypiea"，把結果補進這份紀錄。
 
+## 典故出處（已核對原文）
+
+- 柏拉圖《斐多篇》110d–111c，希臘文用 Burnet 校勘本（Oxford 1903），取自 Perseus Digital Library。空島那句是 111a：*τοὺς δ᾽ ἐν νήσοις ἃς περιρρεῖν τὸν ἀέρα πρὸς τῇ ἠπείρῳ οὔσας*。
+- Jowett 英譯本（1892），取自 Project Gutenberg #1658。
+- 琉善《真實的故事》第 1 卷：*γῆν τινα μεγάλην ἐν τῷ ἀέρι καθάπερ νῆσον*（「空中有一大片陸地，像一座島」）。這是古希臘文獻中最直接的「空中之島」寫法。
+- Skypiea 是尾田榮一郎《海賊王》自創的名稱，官方英文版把「空島」譯成 Sky Island。
+
 ## 評估過的替代方案
 
 | 方案 | 不採用的原因 |
@@ -110,10 +117,3 @@ Ownership 與驗證：
 - **商標：**2026-12-07 快速搜尋時，沒找到 "Skypiea" 本身的商標註冊，但集英社在多個國家持有 ONE PIECE 商標。這次搜尋不完整。如果完整檢索查到相關類別的註冊，或權利人提出異議，就改名，fallback 是 `ekphanes`。
 - **商業化：**工具如果要做成商業產品，先重新評估名稱。
 - **名稱被搶先：**建 repo 或發佈前，PyPI 或 GitHub 的名稱如果已被別人使用，就改名。
-
-## 典故出處（已核對原文）
-
-- 柏拉圖《斐多篇》110d–111c，希臘文用 Burnet 校勘本（Oxford 1903），取自 Perseus Digital Library。空島那句是 111a：*τοὺς δ᾽ ἐν νήσοις ἃς περιρρεῖν τὸν ἀέρα πρὸς τῇ ἠπείρῳ οὔσας*。
-- Jowett 英譯本（1892），取自 Project Gutenberg #1658。
-- 琉善《真實的故事》第 1 卷：*γῆν τινα μεγάλην ἐν τῷ ἀέρι καθάπερ νῆσον*（「空中有一大片陸地，像一座島」）。這是古希臘文獻中最直接的「空中之島」寫法。
-- Skypiea 是尾田榮一郎《海賊王》自創的名稱，官方英文版把「空島」譯成 Sky Island。
