@@ -1,7 +1,7 @@
 # CSARC 操作指南
 
 本指南依這個 repository 的設定產生；設定改變後由 `csarc update` 重新產生，不手動修改。
-產品政策、使用者承諾與限制以[所安裝 Release 的技術手冊](https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/f43ccab4f9440ed69b0c5345911894c938ecdf6b/docs/handbook/handbook.md)為準；手冊標示為規劃中的能力，在對應 stable Release 發布前不代表已提供。
+產品政策、使用者承諾與限制以[所安裝 Release 的技術手冊](https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/ca950759711c62a03e05b9819f4c74b506f7cccb/docs/handbook/handbook.md)為準；手冊標示為規劃中的能力，在對應 stable Release 發布前不代表已提供。
 
 產品用途、安裝與使用方式以專案自己的 `README.md` 為準，深入內容在 `docs/`。
 
