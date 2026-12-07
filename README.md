@@ -47,6 +47,22 @@ csarc-skypiea scan ~/Downloads/papers
 - 卡的狀態有五種：`candidate`（候選）、`manual-download`（待人工下載）、`downloaded`（已下載）、`noted`（已寫筆記）、`rejected`（不採用）。
 - 對外請求只帶通用的 User-Agent，不送 email、帳號或 cookie。
 
+## 檢查與全文
+
+筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。
+
+```bash
+csarc-skypiea check
+csarc-skypiea check --store-check skip
+csarc-skypiea inventory
+csarc-skypiea extract
+```
+
+- `check` 一次列出全部錯誤，有錯時結束碼是 1：卡和筆記的格式、ID 格式、同一個識別碼出現在兩張卡、引用找不到卡或版本、筆記等級或 TLP 比引用的來源低、標成已下載卻沒有檔案、檔案不在任何 store、頁碼超過抽出的頁數。標題相似但識別碼不同的作品只發出警告，不合併。
+- `--store-check warn` 把「檔案不在 store」改成警告，`--store-check skip` 完全不看 store，給沒有 store 的 CI 用。
+- `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
+- `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
+
 - 文件地圖與 ADR 索引：[docs/README.md](docs/README.md)
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)
 - 架構圖：[docs/assets/architecture-workspaces-and-repos.png](docs/assets/architecture-workspaces-and-repos.png)

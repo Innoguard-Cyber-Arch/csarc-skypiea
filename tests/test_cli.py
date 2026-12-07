@@ -43,6 +43,9 @@ ARGV_BY_COMMAND = {
     "fetch": [["fetch"]],
     "queue": [["queue"]],
     "scan": [["scan", "{folder}"]],
+    "check": [["check"]],
+    "inventory": [["inventory"]],
+    "extract": [["extract"]],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],
