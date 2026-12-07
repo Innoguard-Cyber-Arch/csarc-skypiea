@@ -21,7 +21,7 @@
 | [csarc-skypiea-naming-and-architecture](adr/csarc-skypiea-naming-and-architecture.md) | 工具層命名為 csarc-skypiea、內容 repo 命名為 csarc-skypiea-notes，以及整體架構與 repo 骨架 |
 | [scope-and-layers](adr/scope-and-layers.md) | 定位、五層分工、repo 邊界、授權（Apache-2.0），以及和 bibliopolis 的關係 |
 | [city-state-visualization](adr/city-state-visualization.md) | 保留城邦概念，視覺化引擎自己做 |
-| [file-and-note-dual-track-storage](adr/file-and-note-dual-track-storage.md) | 檔案和筆記分開管理，雲地都能放；團隊共同編輯；R2 容量與價格 |
+| [file-and-note-dual-track-storage](adr/file-and-note-dual-track-storage.md) | 檔案和筆記分開管理，雲地都能放；團隊共同編輯；R2 容量與價格；Range 與短效連結實測（MinIO） |
 | [workspaces](adr/workspaces.md) | 工作區：不同身分、團隊之間的切換與組合 |
 | [document-identity-and-versions](adr/document-identity-and-versions.md) | 作品、版本、檔案三層身分 |
 | [web-capture-provenance](adr/web-capture-provenance.md) | 網頁與新聞擷取的保存軌跡 |

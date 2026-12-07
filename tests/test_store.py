@@ -16,13 +16,13 @@ from csarc_skypiea.store import (
     Classification,
     ClassificationError,
     ContentStore,
+    CredentialError,
     DerivedConflictError,
     DigestMismatchError,
     InvalidAddressError,
     LocalBackend,
     ObjectExistsError,
     ToolInfo,
-    UnsupportedStoreError,
     blob_key,
     derived_key,
     open_store,
@@ -303,13 +303,15 @@ def test_open_store_uses_workspace_levels(tmp_path: Path) -> None:
         store.put_bytes(DATA, level="secret")
 
 
-def test_open_store_refuses_s3_for_now() -> None:
+def test_open_store_names_the_store_when_a_secret_is_missing() -> None:
     workspace = Workspace("solo", ("public",), stores=("remote",))
     config = S3StoreConfig(
         "remote", "public", "https://s3.example.invalid", "b", "env:X"
     )
-    with pytest.raises(UnsupportedStoreError, match="kind 's3'"):
-        open_store(config, workspace)
+    with pytest.raises(
+        CredentialError, match=r"Store 'remote' is not available: secret"
+    ):
+        open_store(config, workspace, env={})
 
 
 def test_store_files_stay_in_root(tmp_path: Path) -> None:

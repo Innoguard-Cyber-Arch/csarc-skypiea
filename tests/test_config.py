@@ -100,7 +100,8 @@ endpoint = "https://s3.example.invalid"
 bucket = "b"
 credentials = "plain-text-value"
 max_level = "public"
-region = "x"
+region = ""
+token = "x"
 
 [stores.odd]
 kind = "ftp"
@@ -123,7 +124,8 @@ def test_every_problem_is_listed_with_its_location(tmp_path: Path) -> None:
         "stores.solo-local.path": "absolute path",
         "stores.solo-local.primary": "true or false",
         "stores.leaky.credentials": "reference",
-        "stores.leaky.region": "unknown key",
+        "stores.leaky.region": "non-empty string",
+        "stores.leaky.token": "unknown key",
         "stores.odd.kind": "must be one of",
         "workspaces.solo.classification[2]": "duplicate",
         "workspaces.solo.stores[1]": "'nowhere' is not defined",
@@ -168,3 +170,20 @@ def test_select_without_default(tmp_path: Path) -> None:
     with pytest.raises(WorkspaceError, match="No workspace selected"):
         config.select_workspace()
     assert config.select_workspace("solo").name == "solo"
+
+
+def test_cache_defaults_and_errors(tmp_path: Path) -> None:
+    from csarc_skypiea.config import DEFAULT_CACHE_BYTES, parse_config
+
+    config = parse_config({}, tmp_path / "c.toml")
+    assert config.cache.max_bytes == DEFAULT_CACHE_BYTES
+    assert config.cache.path.is_absolute()
+    with pytest.raises(ConfigError) as caught:
+        parse_config(
+            {"cache": {"path": "relative", "max_bytes": 0, "size": 1}},
+            tmp_path / "c.toml",
+        )
+    issues = {i.location: i.message for i in caught.value.issues}
+    assert "absolute path" in issues["cache.path"]
+    assert "positive integer" in issues["cache.max_bytes"]
+    assert "unknown key" in issues["cache.size"]

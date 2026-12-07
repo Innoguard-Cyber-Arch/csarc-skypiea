@@ -29,5 +29,17 @@ class DerivedConflictError(StoreError):
     """A derived set already exists with different content."""
 
 
-class UnsupportedStoreError(StoreError):
+class StoreUnavailableError(StoreError):
+    """A configured store cannot be opened on this machine."""
+
+
+class UnsupportedStoreError(StoreUnavailableError):
     """The configured store kind has no backend in this version."""
+
+
+class CredentialError(StoreUnavailableError):
+    """A secret reference cannot be resolved to usable credentials."""
+
+
+class RemoteStoreError(StoreError):
+    """A remote store answered a request with an error."""
