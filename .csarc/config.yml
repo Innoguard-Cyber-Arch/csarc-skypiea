@@ -1,5 +1,5 @@
 # CSARC repository settings (SPEC-009 schema 2). Change them only through csarc update --data KEY=VALUE.
-_commit: f43ccab4f9440ed69b0c5345911894c938ecdf6b
+_commit: ca950759711c62a03e05b9819f4c74b506f7cccb
 _src_path: https://github.com/Innoguard-Cyber-Arch/csarc-repo-template.git
 backup_owner: ''
 code_owner: ''
