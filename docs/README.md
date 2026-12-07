@@ -23,7 +23,7 @@
 | [city-state-visualization](adr/city-state-visualization.md) | 保留城邦概念，視覺化引擎自己做 |
 | [file-and-note-dual-track-storage](adr/file-and-note-dual-track-storage.md) | 檔案和筆記分開管理，雲地都能放；團隊共同編輯；R2 容量與價格；Range 與短效連結實測（MinIO） |
 | [workspaces](adr/workspaces.md) | 工作區：不同身分、團隊之間的切換與組合 |
-| [document-identity-and-versions](adr/document-identity-and-versions.md) | 作品、版本、檔案三層身分 |
+| [document-identity-and-versions](adr/document-identity-and-versions.md) | 作品、版本、檔案三層身分；引用的頁碼用 PDF 頁序 |
 | [web-capture-provenance](adr/web-capture-provenance.md) | 網頁與新聞擷取的保存軌跡 |
 | [classification-levels](adr/classification-levels.md) | 文件分級與分享標記 |
 | [cross-workspace-exchange-and-audit](adr/cross-workspace-exchange-and-audit.md) | 跨工作區交換文件清單，並留紀錄 |
@@ -33,7 +33,7 @@
 
 ## 待決定（各 ADR 的 Unresolved 彙整）
 
-已決定：名稱 `csarc-skypiea`、授權 Apache-2.0、rag 不包進套件、放在 `Innoguard-Cyber-Arch` 開源、團隊以外的工作區不把筆記和檔案放進 org、本機搜尋用 DuckDB、Python 3.14、來源卡用 YAML（PyYAML，核心唯一的必要依賴）。② 團隊內容 repo 叫 `csarc-skypiea-notes`，不套 repo 公版；① 套公版。
+已決定：名稱 `csarc-skypiea`、授權 Apache-2.0、rag 不包進套件、放在 `Innoguard-Cyber-Arch` 開源、團隊以外的工作區不把筆記和檔案放進 org、本機搜尋用 DuckDB、Python 3.14、來源卡用 YAML（PyYAML，核心唯一的必要依賴）、引用的頁碼用 PDF 頁序（#40）。② 團隊內容 repo 叫 `csarc-skypiea-notes`，不套 repo 公版；① 套公版。
 
 還沒決定：
 

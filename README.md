@@ -95,7 +95,7 @@ csarc-skypiea scan ~/Downloads/papers
 
 ## 檢查與全文
 
-筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。
+筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
 
 ```bash
 csarc-skypiea check

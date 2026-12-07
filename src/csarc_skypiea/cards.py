@@ -62,6 +62,8 @@ _SHORT = re.compile(r"[a-z0-9][a-z0-9._-]{0,119}")
 _LABEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
 _SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 _VERSION_SUFFIX = re.compile(r"v\d+$")
+# Short codes drop the ASCII and the typographic apostrophe.
+_APOSTROPHES = str.maketrans("", "", "'\u2019")
 
 
 class CardError(Exception):
@@ -172,7 +174,12 @@ def normalize_title(title: str) -> str:
 
 
 def slug(text: str, words: int = 0) -> str:
-    """Return ``text`` as a lower-case ASCII slug, optionally first words."""
+    """Return ``text`` as a lower-case ASCII slug, optionally first words.
+
+    Apostrophes are removed first, so ``you've`` becomes ``youve`` and not
+    ``you-ve``.
+    """
+    text = text.translate(_APOSTROPHES)
     folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore")
     parts = re.findall(r"[a-z0-9]+", folded.decode().lower())
     return "-".join(parts[:words] if words else parts)

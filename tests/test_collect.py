@@ -29,7 +29,7 @@ from csarc_skypiea.net import (
 )
 
 Run = Callable[..., tuple[int, str, str]]
-SHORT = "greshake-2023-not-what-you-ve"
+SHORT = "greshake-2023-not-what-youve-signed"
 WORK = f"w:{SHORT}"
 
 
@@ -102,6 +102,20 @@ def test_same_identifier_never_adds_a_second_card(
     assert status == 0
     assert out.count(f"NOTICE: Card '{WORK}' already has this identifier") == 2
     assert card_files(notes) == [f"{SHORT}.yaml"]
+
+
+def test_existing_card_keeps_its_short_code(cli: Run, notes: Path) -> None:
+    # A card made before apostrophes were dropped keeps its short code.
+    old = "greshake-2023-not-what-you-ve"
+    cli("intake", "2302.12173")
+    text = (notes / "sources" / f"{SHORT}.yaml").read_text()
+    (notes / "sources" / f"{SHORT}.yaml").unlink()
+    (notes / "sources" / f"{old}.yaml").write_text(text.replace(SHORT, old))
+    status, out, err = cli("intake", PUBLISHED_DOI)
+    assert status == 0, err
+    assert f"NOTICE: Card 'w:{old}' already has this identifier" in out
+    assert card_files(notes) == [f"{old}.yaml"]
+    assert card_data(notes, old)["id"] == f"w:{old}"
 
 
 def test_unlabeled_intake_uses_highest_level_and_red(
