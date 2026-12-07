@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+author="${PR_AUTHOR:?PR_AUTHOR is required}"
+pr_number="${PR_NUMBER:?PR_NUMBER is required}"
+# Optional guidance comment (#1431): {reviewer} is replaced, and the hidden
+# GUIDANCE_KEY marker keeps one comment per head. When no review is
+# requested, a notice comment says why, so the PR is not left without a
+# reviewer and without a word (#1440). Issues get no guidance: start
+# approval is retired (#1694).
+
+if [[ ! "$pr_number" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: Bad PR_NUMBER: it must be a positive integer. Set it to the pull request number." >&2
+  exit 2
+fi
+if [[ ! "$author" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$ ]]; then
+  echo "ERROR: Bad PR_AUTHOR: it must be a GitHub login without @. Set it to the author login." >&2
+  exit 2
+fi
+command -v gh >/dev/null || {
+  echo "ERROR: No gh: GitHub CLI is missing. Install it from 'https://cli.github.com/'." >&2
+  exit 1
+}
+comment() {
+  # $1 is the body, $2 the hidden marker suffix.
+  marker="<!-- csarc-$2:${GUIDANCE_KEY:-$pr_number} -->"
+  comments="repos/$repo/issues/$pr_number/comments"
+  # Without the comment list, a duplicate cannot be ruled out: skip.
+  seen="$(gh api --paginate "$comments" --jq '.[].body')" || return 0
+  [[ "$seen" == *"$marker"* ]] || gh api --silent "$comments" \
+    -f "body=$1
+$marker"
+}
+guide() {
+  [[ -n "${REVIEW_GUIDANCE:-}" ]] || return 0
+  comment "${REVIEW_GUIDANCE//\{reviewer\}/$1}" guidance
+}
+skip() {
+  # message-pattern: allow X1 Actions annotation
+  echo "::notice title=Reviewer assignment skipped::$1"
+  comment "No reviewer was requested: $1 Ask an admin or maintain collaborator to review the current head." notice
+  guide none
+  exit 0
+}
+
+author_folded="$(printf '%s' "$author" | tr '[:upper:]' '[:lower:]')"
+if ! collaborators="$(gh api --paginate \
+  "repos/$repo/collaborators?affiliation=all&per_page=100" \
+  --jq '.[] | select((.permissions.admin // false) or (.permissions.maintain // false)) | .login')"; then
+  skip "Repository collaborator permissions could not be inspected."
+fi
+
+eligible_reviewers=()
+while IFS= read -r reviewer; do
+  [[ -z "$reviewer" ]] && continue
+  if [[ ! "$reviewer" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]]; then
+    echo "ERROR: Bad login '$reviewer': GitHub returned it. Rerun the 'request reviewer' job." >&2
+    exit 1
+  fi
+  reviewer_folded="$(printf '%s' "$reviewer" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$reviewer_folded" != "$author_folded" ]]; then
+    eligible_reviewers+=("$reviewer")
+  fi
+done < <(printf '%s\n' "$collaborators" | LC_ALL=C sort -fu)
+
+if ((${#eligible_reviewers[@]} == 0)); then
+  skip "No non-author collaborator with maintain or admin permission is available."
+fi
+
+reviewer="${eligible_reviewers[$((pr_number % ${#eligible_reviewers[@]}))]}"
+if ! gh api --method POST \
+  "repos/$repo/pulls/$pr_number/requested_reviewers" \
+  -f "reviewers[]=$reviewer" >/dev/null; then
+  skip "GitHub rejected the review request for @$reviewer."
+fi
+echo "OK: Requested review from @$reviewer."
+guide "@$reviewer"

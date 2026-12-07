@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Issue #1340: bash reads a script while it runs, so candidate code could
+# rewrite the rest of this file. The group below is parsed whole first.
+{
+
+# control_root holds this entry point, its router, and its stage gate;
+# repo_root is the tree under verification. Hosted CI stages the control
+# set from the trusted base and points CSARC_VERIFICATION_SUBJECT_ROOT at
+# the exact candidate.
+control_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$control_root/.csarc/scripts/verification-step"
+verification_enter
+
+plan_root="$(mktemp -d)"
+trap 'rm -rf "$plan_root"' EXIT
+
+branch="$(git symbolic-ref --quiet --short HEAD || true)"
+base="${CSARC_CI_BASE:-}"
+if [[ -z "$base" && -n "$branch" ]]; then
+  base="$(git config --get "branch.$branch.gh-merge-base" || true)"
+fi
+if [[ -z "$base" ]]; then
+  remote_head="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD || true)"
+  base="${remote_head#origin/}"
+fi
+if [[ -z "$base" ]] && git rev-parse --verify --quiet "main^{commit}" >/dev/null; then
+  base=main
+fi
+if [[ -z "$base" ]]; then
+  echo "ERROR: PR base is unknown: none is set. Set CSARC_CI_BASE." >&2
+  exit 2
+fi
+base="${base#refs/heads/}"
+base="${base#refs/remotes/origin/}"
+base="${base#origin/}"
+
+base_ref=""
+for candidate in "refs/remotes/origin/$base" "refs/heads/$base" "$base"; do
+  if git rev-parse --verify --quiet "$candidate^{commit}" >/dev/null; then
+    base_ref="$candidate"
+    break
+  fi
+done
+if [[ -z "$base_ref" ]]; then
+  echo "ERROR: Unknown base: '$base'. Fetch it or set CSARC_CI_BASE." >&2
+  exit 2
+fi
+if ! merge_base="$(git merge-base "$base_ref" HEAD)"; then
+  echo "ERROR: No merge base: '$base_ref' and HEAD. Fetch more history." >&2
+  exit 2
+fi
+
+changed_files="$plan_root/changed-files"
+plan_json="$plan_root/ci-plan.json"
+git diff --no-renames --name-only -z "$merge_base" HEAD >"$changed_files"
+extra_scopes="${CSARC_CI_SCOPES:-}"
+if [[ "${CSARC_RUN_OSV:-false}" == "true" ]]; then
+  extra_scopes="${extra_scopes:+$extra_scopes,}dependency"
+fi
+# Issue #1548: these paths run the Python lower bounds in fast as well.
+lower_bound_paths="pyproject.toml,uv.lock,$(python3 -I \
+  "$control_root/.csarc/scripts/csarc_config.py" \
+  --config "$control_root/.csarc/config.yml" lower_bound_paths)"
+python3 "$control_root/.csarc/scripts/ci_tier.py" \
+  --event pull_request \
+  --base "$base" \
+  --head "${branch:-HEAD}" \
+  --labels "${CSARC_CI_LABELS:-}" \
+  --files-from "$changed_files" \
+  --output-json "$plan_json" \
+  --draft "${CSARC_CI_DRAFT:-false}" \
+  --extra-scopes "$extra_scopes" \
+  --lower-bound-paths "${lower_bound_paths:-}"
+
+# Issue #1325: -I keeps the subject's files (for example a json.py in the
+# current directory) out of the trusted interpreter's import path.
+read -r plan_tier scope_csv run_project_checks lower_bounds < <(python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); print(p["tier"], ",".join(p["scopes"]) or "-", str(p["run_project"]).lower(), ", ".join(p["lower_bounds"]) or "-")' "$plan_json")
+[[ "$scope_csv" != - ]] || scope_csv=""
+scopes=",$scope_csv,"
+
+# A requested suite can raise the path tier to full, never lower it.
+suite="$plan_tier"
+for requested in "${CSARC_VERIFICATION_SUITE:-fast}" "${CSARC_CI_TIER:-}"; do
+  case "$requested" in
+    "" | baseline | docs | fast) ;;
+    full) suite=full ;;
+    *)
+      echo "ERROR: Unknown suite: '$requested'. Use fast or full." >&2
+      exit 2
+      ;;
+  esac
+done
+# The release channel sets a verification floor: delivery branches carry
+# beta work, while standalone, hotfix, and release-recovery work on main is
+# stable and needs full evidence. Local verification takes the stronger of
+# that floor and the path tier; the trusted verify run passes its own tier.
+floor_plan="$(python3 "$control_root/.csarc/scripts/trusted_executor.py" channel-floor \
+  --base "$base" --labels "${CSARC_CI_LABELS:-}" --path-tier "$plan_tier")"
+channel_floor="${floor_plan#*floor=}"
+channel_floor="${channel_floor%% *}"
+if [[ "$channel_floor" == "full" && "$suite" != "full" ]]; then
+echo "NOTICE: Base $base needs full; hosted verify supplies it."
+fi
+# message-pattern: allow X1 key=value plan
+echo "Local verification plan: base=$base merge-base=$merge_base suite=$suite scopes=${scope_csv:-none}"
+python3 "$control_root/.csarc/scripts/ci_tier.py" explain "$plan_json" "$suite" "$floor_plan"
+export UV_PYTHON="${CSARC_PYTHON_VERSION:-3.14}"
+case "$suite" in
+  fast) ;;
+  full)
+    CSARC_VERIFICATION_SUBJECT_ROOT="$repo_root" \
+      _CSARC_VERIFICATION_BASE="${verification_base:-}" \
+      _CSARC_VERIFICATION_BASE_SHA="${verification_base_sha:-}" \
+      "$control_root/.csarc/scripts/verify"
+    exit 0
+    ;;
+  *)
+    echo "ERROR: Unknown suite: '$suite'. Use 'fast' or 'full'." >&2
+    exit 2
+    ;;
+esac
+
+verification_step "Changed-tree hygiene" git diff --check
+verification_step "Conflict-marker check" \
+  "${subject[@]}" "$checks/check-update-conflicts"
+verification_step "Secret scan" "${subject[@]}" "$checks/scan-secrets"
+verification_step "Message pattern check" \
+  "$checks/check-message-style" --base "$merge_base"
+
+if [[ "$scopes" == *,workflow,* || "$scopes" == *,shell,* ||
+  "$scopes" == *,template,* ]]; then
+  verification_step "Workflow and shell lint" \
+    "${subject[@]}" "$checks/lint-workflows-shell"
+fi
+if [[ "$scopes" == *,workflow,* || "$scopes" == *,template,* ]]; then
+  verification_step "GitHub Actions pin check" \
+    python3 "$checks/check_action_pins.py" --root .
+fi
+
+if $run_project_checks || [[ "$scopes" == *,dependency,* ]]; then
+  verification_step "Locked Python environment" \
+    uv sync --locked --python "$UV_PYTHON"
+fi
+if $run_project_checks; then
+  verification_step "Python formatting" uv run ruff format --check .
+  verification_step "Python lint" uv run ruff check .
+  verification_step "Python type check" uv run ty check
+fi
+if [[ "${CSARC_RUN_OSV:-false}" == "true" || "$scopes" == *,dependency,* ]]; then
+  verification_step "Dependency scan" \
+    "${subject[@]}" "$checks/verify-dependencies"
+  verification_step "Dependency existence check" "${subject[@]}" \
+    python3 -I "$checks/dependency_existence.py" --base "$merge_base"
+fi
+if $run_project_checks; then
+  verification_step "Bounded Python regression suite" \
+    uv run pytest -m "not large"
+fi
+if [[ "$lower_bounds" != - ]]; then
+  echo "NOTICE: Lower bounds because: $lower_bounds changed."
+  CSARC_VERIFICATION_SUBJECT_ROOT="$repo_root" \
+    "$control_root/.csarc/scripts/verify" python-lower-bounds
+fi
+# Issue #1476: a fast release candidate runs the full path's version steps.
+if [[ "$scopes" == *,release,* ]]; then
+  CSARC_VERIFICATION_SUBJECT_ROOT="$repo_root" \
+    "$control_root/.csarc/scripts/verify" release
+fi
+
+# Issue #1477: a change to product paths runs the project's product hook,
+# the same hook that full runs, found and checked the same way.
+if [[ "$scopes" == *,product,* ]]; then
+  hook="$(verification_project_hook '')"
+  if [[ -z "$hook" ]]; then
+    echo "NOTICE: No product hook ran; add an executable scripts/verify-product."
+  else
+    verification_step "Project verification hook" verification_run_project_hook "$hook"
+  fi
+fi
+
+if [[ "$scopes" == *,docs,* ]]; then
+  verification_step "Specification validation" \
+    python3 "$checks/spec_to_issue.py" validate
+fi
+}; exit

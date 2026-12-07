@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+"""Plan and verify one release path from observable GitHub capabilities."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import shutil
+import subprocess
+import sys
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    csarc_config = importlib.import_module("csarc_config")
+    stale_branch_detection = importlib.import_module("stale_branch_detection")
+    release_phase = importlib.import_module("release_phase")
+else:
+    csarc_config = importlib.import_module(f"{__package__}.csarc_config")
+    stale_branch_detection = importlib.import_module(
+        f"{__package__}.stale_branch_detection"
+    )
+    release_phase = importlib.import_module(f"{__package__}.release_phase")
+
+STATES = {"allowed", "blocked", "unknown"}
+
+
+CHECKPOINT_ROLES = ("none", "terminal", "deferred")
+
+
+# Issue #770: `immutable_releases` used to be a third pre-flight, admin-scope
+# probe here (`GET repos/{repo}/immutable-releases`) that the hosted
+# `GITHUB_TOKEN` can never pass -- there is no `administration` key in the
+# Actions `permissions:` schema, so this capability was permanently `blocked`
+# or `unknown` for every hosted run and single-handedly forced
+# select_release_mode() to `blocked` regardless of `contents`/`release`
+# (see #123/#622/#623/#624/#626 and the "hosted 發版路徑的已知限制"
+# section in .csarc/docs/ci-policy.md). It is deliberately not part of this
+# gate any more.
+# The same guarantee -- a release was only published because Immutable
+# Releases was actually enabled -- is now proven post-hoc, after publish,
+# by .csarc/scripts/publish-release verifying GitHub's own signed release
+# attestation (reusing .csarc/scripts/verify_release_consumption.py) instead of
+# guessing about it before publication starts.
+PUBLISH_CAPABILITIES = ("contents", "release")
+
+
+RENOVATE_INSTALL_URL = "https://github.com/apps/renovate/installations/new"
+
+
+DEPENDABOT_FALLBACK = (
+    "Keep GitHub Dependabot via .github/dependabot.yml and the existing "
+    "required CI/CD checks."
+)
+
+
+@dataclass(frozen=True)
+class Capability:
+    """One observed permission state and its evidence."""
+
+    state: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        """Reject states outside the public tri-state contract."""
+        if self.state not in STATES:
+            raise ValueError(
+                f"Capability state {self.state}: invalid. Use a state from "
+                "'release_policy.py'."
+            )
+
+
+def select_release_mode(
+    capabilities: dict[str, Capability], *, operator_reason: str | None = None
+) -> tuple[str, str]:
+    """Choose Automatic, Guided, or Blocked without a second publisher."""
+    pull_requests = capabilities["actions_pull_requests"]
+    blocked = [
+        name
+        for name in PUBLISH_CAPABILITIES
+        if capabilities[name].state == "blocked"
+    ]
+    unknown = [
+        name
+        for name in PUBLISH_CAPABILITIES
+        if capabilities[name].state == "unknown"
+    ]
+    if blocked or unknown:
+        return (
+            "blocked",
+            "GitHub tag or Release publication is unavailable or unproven: "
+            + ", ".join([*blocked, *unknown]),
+        )
+    if operator_reason:
+        return (
+            "guided",
+            "Operator judged Actions or webhook delivery unhealthy: "
+            + operator_reason,
+        )
+    if pull_requests.state == "allowed":
+        return (
+            "automatic",
+            "Actions pull requests and the artifact handoff are allowed",
+        )
+    if pull_requests.state != "allowed":
+        return (
+            "guided",
+            f"Actions pull requests are {pull_requests.state}; prepare a "
+            "reviewed version candidate locally",
+        )
+    raise AssertionError(
+        "Release mode selection: incomplete. Fix the selector."
+    )
+
+
+def unknown_capabilities(reason: str) -> dict[str, Capability]:
+    """Return a complete unknown result for unavailable observation."""
+    return {
+        name: Capability("unknown", reason)
+        for name in (
+            "actions_pull_requests",
+            "contents",
+            "release",
+        )
+    }
+
+
+def preflight_capabilities(repo: str) -> dict[str, Capability]:
+    """Leave token permissions unknown until the workflow runs."""
+    del repo
+    return unknown_capabilities("requires the runtime workflow token")
+
+
+def preflight_policy_observations(repo: str) -> dict[str, Capability]:
+    """Read org/repository settings without treating them as token access."""
+    unknown = {
+        name: Capability("unknown", "GitHub CLI is unavailable")
+        for name in ("organization_policy", "repository_setting")
+    }
+    executable = shutil.which("gh")
+    if executable is None:
+        return unknown
+
+    def observe(endpoint: str, scope: str) -> Capability:
+        result = subprocess.run(  # noqa: S603
+            [executable, "api", endpoint],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        if result.returncode != 0:
+            return Capability(
+                "unknown",
+                f"{scope} Actions policy is not readable with the current "
+                "identity",
+            )
+        try:
+            response = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            response = None
+        allowed = (
+            response.get("can_approve_pull_request_reviews")
+            if isinstance(response, dict)
+            else None
+        )
+        if not isinstance(allowed, bool):
+            return Capability(
+                "unknown", f"{scope} Actions policy response is incomplete"
+            )
+        return Capability(
+            "allowed" if allowed else "blocked",
+            f"{scope} Actions policy "
+            + ("allows" if allowed else "blocks")
+            + " pull requests",
+        )
+
+    owner = repo.split("/", 1)[0]
+    return {
+        "organization_policy": observe(
+            f"orgs/{owner}/actions/permissions/workflow", "organization"
+        ),
+        "repository_setting": observe(
+            f"repos/{repo}/actions/permissions/workflow", "repository"
+        ),
+    }
+
+
+def gh_json(executable: str, endpoint: str) -> dict[str, object] | None:
+    """Read one GitHub API object without treating failure as permission."""
+    result = subprocess.run(  # noqa: S603
+        [executable, "api", endpoint],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def renovate_result(
+    state: str,
+    reason: str,
+    *,
+    observed: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Build the optional Renovate integration decision."""
+    if state == "available":
+        next_step = (
+            "Open the installation page, choose only this repository, and "
+            "review the App permissions before approving."
+        )
+    elif state == "request-owner":
+        next_step = (
+            "Ask the account or organization owner to grant access only to "
+            "this repository. Until then, keep Dependabot and required checks."
+        )
+    else:
+        next_step = DEPENDABOT_FALLBACK
+    return {
+        "state": state,
+        "reason": reason,
+        "next_step": next_step,
+        "install_url": RENOVATE_INSTALL_URL,
+        "fallback": DEPENDABOT_FALLBACK,
+        "requested_access": (
+            "See the App installation screen; Renovate requests members read, "
+            "administration read, and workflow/content/PR write access."
+        ),
+        "observed": observed
+        or {
+            "owner": None,
+            "owner_type": None,
+            "actor": None,
+            "repository_admin": None,
+            "organization_owner": None,
+        },
+    }
+
+
+def optional_integration_preflight(repo: str) -> dict[str, dict[str, object]]:
+    """Classify optional App setup from read-only repository observations."""
+    return {"renovate": _renovate_preflight(repo)}
+
+
+def _typed(payload: object, key: str, kind: type) -> Any:  # noqa: ANN401
+    """Return one typed field of an API object, or None when absent."""
+    value = payload.get(key) if isinstance(payload, dict) else None
+    return value if isinstance(value, kind) else None
+
+
+def _renovate_preflight(repo: str) -> dict[str, object]:
+    """Return the Renovate decision from read-only repository observations."""
+    executable = shutil.which("gh")
+    if executable is None:
+        return renovate_result("fallback", "GitHub CLI is unavailable")
+
+    repository = gh_json(executable, f"repos/{repo}")
+    if repository is None:
+        return renovate_result(
+            "fallback",
+            "Repository permissions are unavailable; installation was "
+            "not assumed",
+        )
+    owner_payload = repository.get("owner")
+    owner = _typed(owner_payload, "login", str)
+    owner_type = _typed(owner_payload, "type", str)
+    repository_admin = _typed(repository.get("permissions"), "admin", bool)
+    actor = _typed(gh_json(executable, "user"), "login", str)
+    observed: dict[str, object] = {
+        "owner": owner,
+        "owner_type": owner_type,
+        "actor": actor,
+        "repository_admin": repository_admin,
+        "organization_owner": None,
+    }
+    if owner is None or owner_type not in {"User", "Organization"}:
+        return renovate_result(
+            "fallback",
+            "Repository owner type is unknown; installation was not assumed",
+            observed=observed,
+        )
+    if actor is None or repository_admin is None:
+        return renovate_result(
+            "fallback",
+            "Actor or repository permission is unknown; installation was "
+            "not assumed",
+            observed=observed,
+        )
+    if not repository_admin:
+        return renovate_result(
+            "fallback",
+            "The current actor is not a repository administrator",
+            observed=observed,
+        )
+
+    if owner_type == "User":
+        if actor == owner:
+            return renovate_result(
+                "available",
+                "The personal repository owner can review an App installation",
+                observed=observed,
+            )
+        return renovate_result(
+            "request-owner",
+            "A repository collaborator cannot install an App for another "
+            "personal account",
+            observed=observed,
+        )
+
+    membership = gh_json(executable, f"orgs/{owner}/memberships/{actor}")
+    if membership is None:
+        return renovate_result(
+            "fallback",
+            "Organization ownership is unknown; installation was not assumed",
+            observed=observed,
+        )
+    organization_owner = (
+        membership.get("state") == "active"
+        and membership.get("role") == "admin"
+    )
+    if organization_owner:
+        return renovate_result(
+            "available",
+            "The current actor is an organization owner and repository "
+            "administrator",
+            observed={**observed, "organization_owner": True},
+        )
+    return renovate_result(
+        "request-owner",
+        "Renovate requests organization permissions, so a repository "
+        "admin who is only a member must ask an organization owner",
+        observed={**observed, "organization_owner": False},
+    )
+
+
+def report(
+    capabilities: dict[str, Capability],
+    source: str,
+    *,
+    policies: dict[str, Capability] | None = None,
+    operator_reason: str | None = None,
+    **extra: object,
+) -> dict[str, object]:
+    """Build the machine-readable decision record."""
+    policy = policies or {
+        "organization_policy": Capability("unknown", "not observed"),
+        "repository_setting": Capability("unknown", "not observed"),
+    }
+    effective_capabilities = dict(capabilities)
+    policy_blocks = [
+        name
+        for name in ("organization_policy", "repository_setting")
+        if policy[name].state == "blocked"
+    ]
+    if policy_blocks:
+        effective_capabilities["actions_pull_requests"] = Capability(
+            "blocked",
+            "Actions pull requests are blocked by " + ", ".join(policy_blocks),
+        )
+    mode, reason = select_release_mode(
+        effective_capabilities, operator_reason=operator_reason
+    )
+    token_permissions = {
+        name: asdict(capability)
+        for name, capability in sorted(capabilities.items())
+    }
+    return {
+        "schema_version": 1,
+        "observed_at": datetime.now(UTC).isoformat(),
+        "source": source,
+        "mode": mode,
+        "reason": reason,
+        "operator_override": operator_reason,
+        "organization_policy": asdict(policy["organization_policy"]),
+        "repository_setting": asdict(policy["repository_setting"]),
+        "token_permissions": token_permissions,
+        "effective": {
+            "mode": mode,
+            "reason": reason,
+            "actions_pull_requests": asdict(
+                effective_capabilities["actions_pull_requests"]
+            ),
+        },
+        # Compatibility alias for callers that predate the split evidence.
+        "capabilities": token_permissions,
+        **extra,
+    }
+
+
+def write_report(
+    payload: dict[str, object], output: Path | None, github_output: Path | None
+) -> None:
+    """Write JSON plus stable GitHub Actions outputs."""
+    rendered = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    if output is not None:
+        output.write_text(rendered, encoding="utf-8")
+    if github_output is not None:
+        with github_output.open("a", encoding="utf-8") as handle:
+            handle.write(f"mode={payload['mode']}\n")
+            handle.write(f"reason={payload['reason']}\n")
+            if payload.get("tag"):
+                handle.write(f"tag={payload['tag']}\n")
+    print(rendered, end="")  # noqa: T201
+
+
+def parser() -> argparse.ArgumentParser:
+    """Build the command-line parser."""
+
+    def _add(
+        command: argparse.ArgumentParser,
+        *flags: str,
+        **options: Any,  # noqa: ANN401
+    ) -> None:
+        """Add each flag to one subcommand with the same options."""
+        for flag in flags:
+            command.add_argument(flag, **options)
+
+    result = argparse.ArgumentParser()
+    subparsers = result.add_subparsers(dest="command", required=True)
+    root: dict[str, Any] = {"type": Path, "default": Path.cwd()}
+    outputs = ("--output", "--github-output")
+
+    _add(subparsers.add_parser("preflight"), "--repo", required=True)
+
+    detect = subparsers.add_parser("detect")
+    _add(detect, "--repo", "--sha", "--branch", required=True)
+    _add(detect, *outputs, type=Path)
+    detect.add_argument(
+        "--operator-reason",
+        default=None,
+        help="Why Actions or webhooks are unhealthy; forces Guided mode only.",
+    )
+
+    plan = subparsers.add_parser("plan")
+    plan.add_argument("--sha", default="HEAD")
+    plan.add_argument("--root", **root)
+    _add(plan, *outputs, type=Path)
+    plan.add_argument(
+        "--phase",
+        choices=release_phase.PHASES,
+        default=None,
+        help="Channel of a computed version; omit for the bare core.",
+    )
+    plan.add_argument(
+        "--checkpoint-role", choices=CHECKPOINT_ROLES, default="none"
+    )
+    plan.add_argument(
+        "--source-sha",
+        help="Exact reviewed source head of a supported squash merge.",
+    )
+    candidate = subparsers.add_parser("prepare-candidate")
+    candidate.add_argument("--sha", default="HEAD")
+    candidate.add_argument("--root", **root)
+    candidate.add_argument(
+        "--phase", choices=release_phase.PHASES, default=None
+    )
+    notes = subparsers.add_parser(
+        "security-notes",
+        help="Write one version's security section for its GitHub Release.",
+    )
+    notes.add_argument("--version", required=True)
+    notes.add_argument("--root", **root)
+    notes.add_argument("--output", type=Path, required=True)
+    verify = subparsers.add_parser("verify-version")
+    verify.add_argument("--tag")
+    verify.add_argument("--root", **root)
+    verify_candidate = subparsers.add_parser("verify-candidate-version")
+    verify_candidate.add_argument("--base-sha", required=True)
+    verify_candidate.add_argument("--root", **root)
+    # Delivery and promotion checks share one shape after their base flag.
+    for name, base in (
+        ("verify-delivery-version", "--base-sha"),
+        ("verify-promotion-version", "--source-sha"),
+    ):
+        version_check = subparsers.add_parser(name)
+        _add(version_check, base, "--head-sha", required=True)
+        version_check.add_argument("--root", **root)
+        version = version_check.add_mutually_exclusive_group(required=True)
+        version.add_argument("--phase", choices=release_phase.PHASES)
+        version.add_argument("--tag")
+        if name == "verify-delivery-version":
+            version_check.add_argument(
+                "--checkpoint-role", choices=CHECKPOINT_ROLES, default="none"
+            )
+            version_check.add_argument(
+                "--pr-title",
+                help="PR title; its intent must equal the top commit intent.",
+            )
+    retention = subparsers.add_parser(
+        "retention-plan",
+        help="List Releases to keep or delete; never deletes.",
+    )
+    retention.add_argument("--repo", required=True)
+    _add(retention, *outputs, type=Path)
+    follow_up = subparsers.add_parser("verify-release-follow-up")
+    _add(
+        follow_up,
+        "--repo",
+        "--head",
+        "--head-repo",
+        "--head-sha",
+        "--actor",
+        required=True,
+    )
+    follow_up.add_argument("--actor-permission", default="")
+    _add(follow_up, "--changed-files", "--commits", type=Path, required=True)
+    follow_up.add_argument("--root", **root)
+    return result
+
+
+def release_candidate() -> ModuleType:
+    """Load the CSARC release commands beside this file."""
+    name = (
+        "release_candidate"
+        if __package__ in {None, ""}
+        else f"{__package__}.release_candidate"
+    )
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        if error.name != name:
+            raise
+        raise SystemExit(
+            "ERROR: Release command: needs release_ownership: csarc-owned. "
+            "Set it and rerun Copier."
+        ) from error
+
+
+def __getattr__(name: str) -> object:
+    """Keep `release_policy.<release function>` reads working."""
+    if name.startswith("__"):
+        raise AttributeError(name)
+    return getattr(release_candidate(), name)
+
+
+def main(arguments: list[str] | None = None) -> int:
+    """Run capability preflight, or one CSARC release command."""
+    args = parser().parse_args(arguments)
+    if args.command == "preflight":
+        policies = preflight_policy_observations(args.repo)
+        write_report(
+            report(
+                preflight_capabilities(args.repo),
+                "cli-preflight",
+                policies=policies,
+                integrations=optional_integration_preflight(args.repo),
+                # Issue #667: advisory, non-blocking repo-hygiene review
+                # list -- never affects `mode`/`reason` above, and a
+                # transport failure degrades to "available": False rather
+                # than raising. See stale_branch_detection's module
+                # docstring for what this does and does not catch.
+                repo_hygiene=stale_branch_detection.stale_branch_report(
+                    args.repo
+                ),
+            ),
+            None,
+            None,
+        )
+        return 0
+    return release_candidate().dispatch(args)
+
+
+if __name__ == "__main__":
+    # Issue #1407: stop on native Windows before any Git or GitHub call.
+    if sys.platform == "win32":
+        raise SystemExit("ERROR: Native Windows: unsupported. Run in WSL2.")
+    raise SystemExit(main())

@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Check docs/portal against SPEC-012 before it reaches a docs package."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+
+PORTAL = "docs/portal"
+INDEX = f"{PORTAL}/portal.json"
+NAME = re.compile(r"[a-z0-9._/-]+")
+# Leading bytes of each allowed image format; WebP also needs bytes 8-12.
+IMAGES = {
+    ".png": b"\x89PNG\r\n\x1a\n",
+    ".jpg": b"\xff\xd8\xff",
+    ".webp": b"RIFF",
+}
+MAX_TOTAL, MAX_FILES = 5 * 1024 * 1024, 200
+MAX_MARKDOWN, MAX_IMAGE = 512 * 1024, 1024 * 1024
+# Inline links and images: [text](target) and ![alt](target).
+LINK = re.compile(r"(!?)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+CODE = re.compile(r"^(```|~~~).*?^\1|`[^`\n]*`", re.DOTALL | re.MULTILINE)
+SPEC = "Rewrite it as SPEC-012 describes"
+
+
+def check_name(relative: str) -> str | None:
+    """Return why one docs/portal path breaks the path rules, or None."""
+    if not NAME.fullmatch(relative):
+        return "the path has a character outside [a-z0-9._/-]"
+    if ".." in relative.split("/"):
+        return "the path has a '..' segment"
+    suffix = Path(relative).suffix
+    if relative == "portal.json" or suffix == ".md" or suffix in IMAGES:
+        return None
+    return (
+        "only .md, .png, .jpg, .webp, and the top-level portal.json are allowed"
+    )
+
+
+def check_link(root: Path, page: Path, image: str, target: str) -> str | None:
+    """Return why one link target is broken or forbidden, or None."""
+    if target.startswith("#"):
+        return None
+    if SCHEME.match(target) or target.startswith("//"):
+        return image and f"image '{target}' is external. Copy it into {PORTAL}"
+    if target.startswith("/"):
+        return f"link '{target}' is an absolute path. Use a relative path"
+    path = target.split("#", 1)[0].split("?", 1)[0]
+    resolved = Path(os.path.normpath(page.parent / path))
+    if not resolved.exists():
+        return f"link '{target}' points to a missing file. Fix the path"
+    if not resolved.resolve().is_relative_to(root.resolve()):
+        return f"link '{target}' leaves the repository. Link a file inside it"
+    return None
+
+
+def check_links(root: Path, page: Path, name: str) -> list[str]:
+    """Return one problem per broken or forbidden link on one page."""
+    try:
+        text = CODE.sub("", page.read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        return [f"{name}: the file is not UTF-8 text. Save it as UTF-8."]
+    found = (check_link(root, page, *link) for link in LINK.findall(text))
+    return [f"{name}: {reason}." for reason in found if reason]
+
+
+def check_index(portal: Path) -> list[str]:
+    """Return the problems of portal.json and the entry page."""
+    problems = []
+    if not (portal / "index.md").is_file():
+        problems.append(
+            f"{PORTAL}/index.md: the entry page is missing. Add it."
+        )
+    try:
+        data = json.loads((portal / "portal.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [
+            *problems,
+            f"{INDEX}: the file is missing. Add it as SPEC-012 describes.",
+        ]
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return [
+            *problems,
+            f"{INDEX}: the file is not valid JSON ({error}). Fix it.",
+        ]
+    pages = data.get("pages") if isinstance(data, dict) else None
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"title", "pages"}
+        or not isinstance(data["title"], str)
+        or not data["title"].strip()
+        or not isinstance(pages, list)
+        or not all(isinstance(page, str) for page in pages)
+    ):
+        return [
+            *problems,
+            f"{INDEX}: the file must hold exactly a non-empty 'title' "
+            f"and a 'pages' list of strings. {SPEC}.",
+        ]
+    if pages[:1] != ["index.md"]:
+        problems.append(
+            f"{INDEX}: 'pages' does not start with 'index.md'. Put it first."
+        )
+    if len(set(pages)) != len(pages):
+        problems.append(f"{INDEX}: 'pages' lists a page twice. Keep one entry.")
+    for page in pages:
+        if check_name(page) or not page.endswith(".md"):
+            problems.append(
+                f"{INDEX}: '{page}' is not an allowed Markdown path. "
+                "Use a relative '.md' path."
+            )
+        elif not (portal / page).is_file():
+            problems.append(
+                f"{INDEX}: '{page}' does not exist. "
+                "Add it or drop it from 'pages'."
+            )
+    return problems
+
+
+def check_entry(path: Path, relative: str) -> str | None:
+    """Return why one walked entry breaks SPEC-012, or None."""
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode):
+        return "the entry is a symlink. Replace it with the file itself"
+    if stat.S_ISDIR(info.st_mode):
+        bad = not NAME.fullmatch(relative) or ".." in relative.split("/")
+        return "the folder name is not allowed. Rename it" if bad else None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+        return (
+            "the entry is a hard link or a special file. Use an ordinary copy"
+        )
+    if reason := check_name(relative):
+        return f"{reason}. Rename or remove it"
+    limit = MAX_MARKDOWN if path.suffix == ".md" else MAX_IMAGE
+    if relative != "portal.json" and info.st_size > limit:
+        return (
+            f"the file is {info.st_size:,} bytes, over the "
+            f"{limit:,}-byte limit. Shrink or split it"
+        )
+    head = path.read_bytes()[:12] if path.suffix in IMAGES else b""
+    if head and (
+        not head.startswith(IMAGES[path.suffix])
+        or (path.suffix == ".webp" and head[8:] != b"WEBP")
+    ):
+        kind = path.suffix[1:]
+        return f"the content is not a {kind} image. Save it in that format"
+    return None
+
+
+def check(root: Path) -> list[str]:
+    """Return every SPEC-012 problem of root/docs/portal."""
+    portal = root / PORTAL
+    if portal.is_symlink() or not portal.is_dir():
+        return [f"{PORTAL}: it is not a directory. Use a real directory."]
+    problems, pages, sizes = [], [], []
+    for directory, folders, names in os.walk(portal):
+        for path in (Path(directory) / name for name in [*folders, *names]):
+            relative = path.relative_to(portal).as_posix()
+            if reason := check_entry(path, relative):
+                problems.append(f"{PORTAL}/{relative}: {reason}.")
+            elif path.is_file():
+                sizes.append(path.stat().st_size)
+                pages += [path] if path.suffix == ".md" else []
+    if len(sizes) > MAX_FILES:
+        problems.append(
+            f"{PORTAL}: it has {len(sizes)} files, over the "
+            f"{MAX_FILES}-file limit. Remove or merge files."
+        )
+    if sum(sizes) > MAX_TOTAL:
+        problems.append(
+            f"{PORTAL}: it holds {sum(sizes):,} bytes, over the "
+            f"{MAX_TOTAL:,}-byte limit. Remove or shrink files."
+        )
+    problems += check_index(portal)
+    for page in sorted(pages):
+        problems += check_links(
+            root, page, f"{PORTAL}/{page.relative_to(portal).as_posix()}"
+        )
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the docs/portal check and report every problem."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path())
+    problems = check(parser.parse_args(argv).root)
+    for problem in problems:
+        sys.stderr.write(f"ERROR: {problem}\n")
+    if not problems:
+        sys.stdout.write(f"OK: {PORTAL} follows SPEC-012.\n")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    # Issue #1407: stop on native Windows before any Git or GitHub call.
+    if sys.platform == "win32":
+        raise SystemExit("ERROR: Native Windows: unsupported. Run in WSL2.")
+    raise SystemExit(main())

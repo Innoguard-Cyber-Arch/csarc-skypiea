@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""Validate trusted hosted verification for one exact commit."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+REVERIFY = Path(__file__).resolve().parent / "dependabot_reverify.py"
+
+if TYPE_CHECKING:
+    from pr_lifecycle import GitHub
+
+
+def lifecycle() -> ModuleType:
+    """Load the PR lifecycle module only when a command needs GitHub.
+
+    Argument parsing and --help never import it, so the lifecycle and its
+    siblings stay optional for this entry point.
+    """
+    return importlib.import_module("pr_lifecycle")
+
+
+def field(value: object, key: str) -> object:
+    """Return one key of a GitHub API object, or None for a non-object."""
+    return value.get(key) if isinstance(value, dict) else None
+
+
+def require_trusted_verification(
+    *args: object, **kwargs: object
+) -> dict[str, object]:
+    """Validate hosted evidence through the lazily loaded lifecycle."""
+    return lifecycle().require_trusted_verification(*args, **kwargs)
+
+
+def trusted_required_check_runs(
+    *args: object, **kwargs: object
+) -> tuple[dict[tuple[str, int], dict[str, Any]], object]:
+    """Select trusted check rows through the lazily loaded lifecycle."""
+    return lifecycle().trusted_required_check_runs(*args, **kwargs)
+
+
+def emit(payload: dict[str, object]) -> None:
+    """Print one JSON result with sorted keys."""
+    # message-pattern: allow X1 JSON output
+    sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
+
+
+def write_outputs(path: Path | None, values: dict[str, object]) -> None:
+    """Append simple scalar results to one GitHub Actions output file."""
+    if path is None:
+        return
+    with path.open("a", encoding="utf-8") as output:
+        for key, value in values.items():
+            rendered = str(value).lower() if isinstance(value, bool) else value
+            output.write(f"{key}={rendered}\n")
+
+
+def find_reusable_evidence(
+    github: GitHub,
+    repo: str,
+    head_sha: str,
+    *,
+    tier: str,
+    scopes: str,
+    command: str,
+    base: str,
+    base_sha: str,
+    labels: str,
+    release_level: str,
+    exclude_run_id: int | None,
+    max_age_hours: float | None = None,
+) -> dict[str, object] | None:
+    """Find the newest same-head original execution for an identical route."""
+    expected = {
+        "tier": tier,
+        "scopes": sorted(filter(None, scopes.split(","))),
+        "command": command,
+        "base": base,
+        "base_sha": base_sha,
+        "labels": labels,
+        "release_level": release_level,
+    }
+    checks = github.collection(
+        repo,
+        f"commits/{head_sha}/check-runs?filter=all&per_page=100",
+        "check_runs",
+    )
+    matches: list[dict[str, object]] = []
+    for check in checks:
+        try:
+            evidence = require_trusted_verification(
+                github,
+                repo,
+                head_sha,
+                lifecycle().GITHUB_ACTIONS_APP_ID,
+                max_age_hours=max_age_hours,
+                check_runs=[check],
+            )
+        except RuntimeError:
+            continue
+        # Only an original execution outside the excluded run can be reused.
+        if (
+            evidence.get("reused") is not True
+            and (
+                exclude_run_id is None
+                or evidence.get("run_id") != exclude_run_id
+            )
+            and all(
+                evidence.get(key) == value for key, value in expected.items()
+            )
+        ):
+            matches.append(evidence)
+    if not matches:
+        return None
+    return max(matches, key=lambda item: int(item["check_run_id"]))
+
+
+def _merged_source(
+    github: GitHub, repo: str, commit: str, branch: str = "main"
+) -> tuple[dict[str, Any], str]:
+    """Return one merged commit's unique source PR and identical head tree."""
+    matches: list[dict[str, Any]] = [
+        pull
+        for pull in github.pages(repo, f"commits/{commit}/pulls?per_page=100")
+        if pull.get("merged_at")
+        and pull.get("merge_commit_sha") == commit
+        and isinstance(pull.get("base"), dict)
+        and pull["base"].get("ref") == branch
+    ]
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"Bad source: no one merged-{branch} source PR. "
+            "Pass a squash merge."
+        )
+    head_sha = field(matches[0].get("head"), "sha")
+    if not isinstance(head_sha, str):
+        raise RuntimeError(
+            "Source PR head is unavailable: no SHA. "
+            "Run 'gh auth status', then run it again."
+        )
+    merge_tree = field(github.get(repo, f"git/commits/{commit}"), "tree")
+    source_tree = field(github.get(repo, f"git/commits/{head_sha}"), "tree")
+    if (
+        not isinstance(merge_tree, dict)
+        or not isinstance(source_tree, dict)
+        or merge_tree.get("sha") != source_tree.get("sha")
+    ):
+        # Issue #1284: only the template repository ships this module.
+        if branch != "main" or not REVERIFY.is_file():
+            raise RuntimeError(
+                f"Merged {branch} tree does not match: source differs. "
+                "Verify the merge."
+            )
+        matches[0]["reverified"] = importlib.import_module(
+            REVERIFY.stem
+        ).merged(github, repo, commit)
+    return matches[0], head_sha
+
+
+def resolve_merge_source(
+    github: GitHub, repo: str, commit: str, branch: str = "main"
+) -> str:
+    """Resolve one merged commit on `branch` to its unique source PR head."""
+    return _merged_source(github, repo, commit, branch)[1]
+
+
+def resolve_release_source(
+    github: GitHub, repo: str, commit: str, branch: str = "main"
+) -> str:
+    """Select a reviewed source whose pre-squash history owns the version."""
+    pull, head_sha = _merged_source(github, repo, commit, branch)
+    if "reverified" in pull:
+        return ""
+    head = pull.get("head")
+    head_ref = field(head, "ref")
+    if isinstance(head_ref, str) and head_ref.startswith("promote/m"):
+        return head_sha
+
+    user = pull.get("user")
+    coordinates = (
+        field(user, "login"),
+        head_ref,
+        field(field(head, "repo"), "full_name"),
+    )
+    eligible, _ = importlib.import_module(
+        "authenticate_dependabot_head"
+    ).dependabot_coordinates_eligible(
+        *(str(value or "") for value in coordinates), repo
+    )
+    if not eligible or field(user, "type") != "Bot":
+        return ""
+
+    identity = (
+        lifecycle().DEPENDABOT_ELIGIBILITY_CONTEXT,
+        lifecycle().GITHUB_ACTIONS_APP_ID,
+    )
+    checks = github.collection(
+        repo,
+        f"commits/{head_sha}/check-runs?filter=latest&per_page=100",
+        "check_runs",
+    )
+    selected, _ = trusted_required_check_runs(
+        github, repo, head_sha, {identity}, checks
+    )
+    check = selected.get(identity)
+    if (
+        check is None
+        or check.get("status") != "completed"
+        or check.get("conclusion") != "success"
+    ):
+        raise RuntimeError(
+            "Dependabot source lacks trusted exact-head eligibility: no "
+            "pass. Wait for its 'verify' check."
+        )
+    return head_sha
+
+
+def main() -> None:
+    """Validate one trusted verification run and print its claims."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("commit")
+    parser.add_argument("--github-repo", required=True)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--resolve-merge-source", action="store_true")
+    source.add_argument("--resolve-release-source", action="store_true")
+    source.add_argument("--find-reusable", action="store_true")
+    parser.add_argument("--merge-branch", default="main")
+    # Issue #1075: the window is trusted policy; this flag may only tighten
+    # it, and a wider value fails closed in the shared freshness check.
+    parser.add_argument("--max-age-hours", type=float, default=None)
+    for flag in ("--required-tier", "--tier"):
+        parser.add_argument(flag, choices=("docs", "fast", "full"))
+    for flag in ("--scopes", "--command", "--base", "--base-sha", "--labels"):
+        parser.add_argument(flag, default="")
+    parser.add_argument("--release-level", default="none")
+    parser.add_argument("--exclude-run-id", type=int)
+    parser.add_argument("--github-output", type=Path)
+    args = parser.parse_args()
+    freshness = importlib.import_module("evidence_freshness")
+    args.max_age_hours = freshness.policy_max_age_hours(args.max_age_hours)
+    github = lifecycle().GitHub()
+    if args.resolve_release_source:
+        source_sha = resolve_release_source(
+            github, args.github_repo, args.commit, args.merge_branch
+        )
+        write_outputs(args.github_output, {"sha": source_sha})
+        emit({"sha": source_sha})
+        return
+    pull, head_sha = (
+        _merged_source(github, args.github_repo, args.commit, args.merge_branch)
+        if args.resolve_merge_source
+        else ({}, args.commit)
+    )
+    if "reverified" in pull:
+        evidence = pull["reverified"]
+        freshness.require_fresh(
+            evidence["completed_at"],
+            subject="Dependabot reverification",
+            max_age_hours=args.max_age_hours,
+        )
+        emit(evidence)
+        return
+    if args.find_reusable:
+        if (
+            args.resolve_merge_source
+            or args.required_tier is not None
+            or not all((args.tier, args.scopes, args.command, args.base))
+            or len(args.base_sha) != 40
+            or len(args.labels) != 64
+        ):
+            parser.error("reusable evidence requires one complete route")
+        evidence = find_reusable_evidence(
+            github,
+            args.github_repo,
+            head_sha,
+            tier=args.tier,
+            scopes=args.scopes,
+            command=args.command,
+            base=args.base,
+            base_sha=args.base_sha,
+            labels=args.labels,
+            release_level=args.release_level,
+            exclude_run_id=args.exclude_run_id,
+            max_age_hours=args.max_age_hours,
+        )
+        if evidence is None:
+            write_outputs(args.github_output, {"reuse": False})
+            emit({"reuse": False})
+            return
+        outputs = {
+            "reuse": True,
+            "source_run": evidence["run_id"],
+            "source_job": evidence["job_id"],
+            "source_check": evidence["check_run_id"],
+        }
+        write_outputs(args.github_output, outputs)
+        emit({**outputs, "evidence": evidence})
+        return
+    evidence = require_trusted_verification(
+        github,
+        args.github_repo,
+        head_sha,
+        lifecycle().GITHUB_ACTIONS_APP_ID,
+        max_age_hours=args.max_age_hours,
+        required_tier=args.required_tier,
+    )
+    # Reused evidence must come from a pull request into this exact branch.
+    if args.resolve_merge_source and evidence.get("base") != args.merge_branch:
+        raise RuntimeError(
+            f"Evidence base is wrong: {evidence.get('base')!r} is not "
+            f"{args.merge_branch!r}. Verify a PR into that branch."
+        )
+    emit(evidence)
+
+
+if __name__ == "__main__":
+    # Issue #1407: stop on native Windows before any Git or GitHub call.
+    if sys.platform == "win32":
+        raise SystemExit("ERROR: Native Windows: unsupported. Run in WSL2.")
+    try:
+        main()
+    except RuntimeError as error:
+        sys.stderr.write(f"ERROR: {error}\n")
+        raise SystemExit(1) from error

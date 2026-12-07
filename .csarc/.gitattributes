@@ -1,0 +1,3 @@
+# LF for every CSARC control file, even under core.autocrlf=true: a CRLF
+# shebang stops scripts in WSL2. The root .gitattributes stays the project's.
+* text=auto eol=lf
