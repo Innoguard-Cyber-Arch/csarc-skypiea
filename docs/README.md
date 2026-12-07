@@ -12,7 +12,7 @@
 
 從舊版公版更新的專案可能仍有 project-owned `docs/decisions/`；搜尋時一併讀取，新紀錄寫入 `docs/adr/`，不自動搬移或覆寫既有內容。
 
-目前只有設計文件，所有 ADR 的狀態都是 `Proposed`，以 Issue #1 和 PR #2 收進本 repo。
+所有 ADR 的狀態都是 `Proposed`，以 Issue #1 和 PR #2 收進本 repo。
 
 ## Decision records
 
