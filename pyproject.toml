@@ -16,6 +16,7 @@ Repository = "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea"
 
 [project.optional-dependencies]
 pdf = ["pypdf>=6,<7"]
+s3 = ["keyring>=25,<26"]
 
 [dependency-groups]
 dev = [

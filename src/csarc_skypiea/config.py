@@ -25,6 +25,8 @@ TLP_LABELS = (
     "TLP:AMBER+STRICT",
     "TLP:RED",
 )
+DEFAULT_CACHE_PATH = "~/.cache/csarc-skypiea"
+DEFAULT_CACHE_BYTES = 5 * 1024**3
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -66,6 +68,21 @@ class WorkspaceError(Exception):
 
 
 @dataclass(frozen=True)
+class CacheConfig:
+    """The local cache for blobs read from remote stores.
+
+    Attributes:
+        path: The cache folder.
+        max_bytes: The most bytes the cache keeps; older blobs go first.
+    """
+
+    path: Path = field(
+        default_factory=lambda: Path(DEFAULT_CACHE_PATH).expanduser()
+    )
+    max_bytes: int = DEFAULT_CACHE_BYTES
+
+
+@dataclass(frozen=True)
 class LocalStoreConfig:
     """A content store in a local folder."""
 
@@ -86,6 +103,7 @@ class S3StoreConfig:
     bucket: str
     credentials: str
     primary: bool = False
+    region: str = "auto"
     kind: str = field(default="s3", init=False)
 
 
@@ -137,6 +155,7 @@ class Config:
     workspaces: Mapping[str, Workspace]
     stores: Mapping[str, StoreConfig]
     policies: Mapping[str, WorkspacePolicy]
+    cache: CacheConfig = field(default_factory=CacheConfig)
 
     def select_workspace(self, requested: str | None = None) -> Workspace:
         """Return the requested workspace, or the default one.
@@ -231,8 +250,9 @@ class _Validator:
         self.known(
             data,
             "",
-            ("default_workspace", "workspaces", "stores", "policy"),
+            ("default_workspace", "workspaces", "stores", "policy", "cache"),
         )
+        cache = self.cache(self.table(data.get("cache", {}), "cache"))
         stores = self.stores(self.table(data.get("stores", {}), "stores"))
         workspaces = self.workspaces(
             self.table(data.get("workspaces", {}), "workspaces"), stores
@@ -250,7 +270,31 @@ class _Validator:
         )
         if self.issues:
             raise ConfigError(self.path, self.issues)
-        return Config(self.path, default, workspaces, stores, policies)
+        return Config(self.path, default, workspaces, stores, policies, cache)
+
+    def cache(self, raw: Mapping[str, Any]) -> CacheConfig:
+        self.known(raw, "cache", ("path", "max_bytes"))
+        result = CacheConfig()
+        if "path" in raw:
+            text = self.string(raw["path"], "cache.path")
+            path = Path(text).expanduser() if text else None
+            if path is not None and not path.is_absolute():
+                self.add(
+                    "cache.path", "must be an absolute path or start with '~'"
+                )
+            elif path is not None:
+                result = CacheConfig(path, result.max_bytes)
+        if "max_bytes" in raw:
+            size = raw["max_bytes"]
+            if (
+                isinstance(size, int)
+                and not isinstance(size, bool)
+                and size > 0
+            ):
+                result = CacheConfig(result.path, size)
+            else:
+                self.add("cache.max_bytes", "must be a positive integer")
+        return result
 
     # Value checks. Each returns None and records an issue on failure.
 
@@ -344,7 +388,8 @@ class _Validator:
                 "credentials",
             )
         )
-        self.known(raw, where, (*common, *specific))
+        optional = ("region",) if kind == "s3" else ()
+        self.known(raw, where, (*common, *specific, *optional))
         values = {
             key: self.string(raw.get(key), _key(where, key))
             for key in ("max_level", *specific)
@@ -352,6 +397,9 @@ class _Validator:
         primary = self.boolean(
             raw.get("primary", False), _key(where, "primary")
         )
+        region = "auto"
+        if kind == "s3" and "region" in raw:
+            region = self.string(raw["region"], _key(where, "region")) or "auto"
         credentials = values.get("credentials")
         if credentials and not credentials.startswith(SECRET_PREFIXES):
             self.add(
@@ -382,6 +430,7 @@ class _Validator:
             str(values["bucket"]),
             str(values["credentials"]),
             primary,
+            region,
         )
 
     def workspaces(

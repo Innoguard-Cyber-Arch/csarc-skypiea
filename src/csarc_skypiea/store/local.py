@@ -53,6 +53,17 @@ class LocalBackend:
                 "no such file. Add the file to the store first."
             ) from None
 
+    def read_range(self, key: str, start: int, length: int) -> bytes:
+        """Return up to ``length`` bytes of ``key`` from offset ``start``."""
+        if start < 0 or length < 1:
+            raise ValueError(
+                f"Range start {start}, length {length} is not valid: use a "
+                "start of 0 or more and a length of 1 or more."
+            )
+        with self.open(key) as handle:
+            handle.seek(start)
+            return handle.read(length)
+
     def create(self, key: str, chunks: Iterable[bytes], sha256: str) -> None:
         """Write a new read-only file at ``key``; never replace one."""
         target = self.path(key)

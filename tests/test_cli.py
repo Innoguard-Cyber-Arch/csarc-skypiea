@@ -58,6 +58,8 @@ ARGV_BY_COMMAND = {
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],
+        ["store", "range", DIGEST, "--length", "7"],
+        ["store", "get", DIGEST],
     ],
 }
 
@@ -87,8 +89,9 @@ def test_output_starts_with_workspace(
     args = ["--notes", str(tmp_path / "notes"), *args]
     if workspace is not None:
         args = ["--workspace", workspace, *args]
-    if args[-2:] == ["verify", DIGEST]:
-        run(*args[:-2], "put", str(source), "--level", level)
+    if "store" in args and DIGEST in args:
+        before = args[: args.index("store") + 1]
+        run(*before, "put", str(source), "--level", level)
     if "mark-manual" in args:
         before = args[: args.index("mark-manual")]
         run(*before, "intake", "2302.12173", "--level", level, http=fake_http)
