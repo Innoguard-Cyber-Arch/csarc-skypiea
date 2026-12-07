@@ -14,7 +14,7 @@
 ## 決定
 
 1. **設定檔放在 repo 外面**，預設路徑是 `~/.config/csarc-skypiea/config.toml`，可以用環境變數換掉。本機路徑只會出現在這個檔案裡。
-2. **格式是 TOML**（Python 3.11 內建 `tomllib` 就能讀），並有 JSON Schema 做驗證。
+2. **格式是 TOML**（標準庫的 `tomllib` 就能讀），並有 JSON Schema 做驗證。
 3. **主要的區段：**
 
 ```toml
