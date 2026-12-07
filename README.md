@@ -27,6 +27,29 @@ csarc-skypiea store verify sha256:<hex>
 - 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
 - `store put` 只寫到 `primary = true` 的 store。`kind = "s3"` 的 store 還不能用。
 
+## 收集來源
+
+來源卡放在筆記 repo 的 `sources/`，一個作品一張 YAML。指令預設把目前資料夾當成筆記 repo，`--notes` 可以換。
+
+```bash
+csarc-skypiea search indirect prompt injection --limit 5
+csarc-skypiea intake 2302.12173 10.1145/3605764.3623985 --level public --tlp TLP:CLEAR
+csarc-skypiea fetch
+csarc-skypiea queue --markdown manual-downloads.md
+csarc-skypiea mark-manual w:<短碼> --reason paywall --note "出版社付費"
+csarc-skypiea scan ~/Downloads/papers
+```
+
+- `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
+- `intake` 接受 DOI、arXiv ID 或 URL，從 arXiv 和 OpenAlex 補書目。DOI、arXiv ID（不含版本號）、OpenAlex ID 或 URL 相同時，更新同一張卡，不另建；只有標題相同時不合併，在卡上記 `possible_duplicates` 並發出警告。沒給 `--level`、`--tlp` 時，卡標成工作區最高等級和 `TLP:RED`。
+- `fetch` 依正式版、接受稿、預印本的順序找開放取用的 PDF，確認檔頭是 PDF 後寫進 primary store，並把 sha256 記在該版本。都找不到時，狀態改成「待人工下載」（`manual-download`）；連線失敗時狀態不變，之後再跑一次。
+- `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。
+- 待人工下載的卡用 `manual_reason` 記原因，`manual_note` 記自由文字說明。原因只有四種：`paywall`（需要付費）、`login-required`（要登入或機構帳號）、`not-found`（找不到任何版本）、`fetch-blocked`（網站擋自動下載，人可以手動拿）。`fetch` 依結果自動填：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；完全沒有開放版本、但有 DOI 是 `paywall`；其他是 `not-found`。已經有原因的卡不會被覆蓋。
+- `mark-manual <作品 ID> --reason paywall --note "..."` 由人設定或修改原因。檔案存進 store 後，原因和說明會清掉。
+- `scan` 讀資料夾裡的 PDF，先用檔名（`<短碼>.pdf` 或 `<短碼>@<版本標記>.pdf`）對卡，再用 PDF 的標題資訊或第一頁文字對卡。對不上或同時對到好幾張卡時，只列出來，不猜。
+- 卡的狀態有五種：`candidate`（候選）、`manual-download`（待人工下載）、`downloaded`（已下載）、`noted`（已寫筆記）、`rejected`（不採用）。
+- 對外請求只帶通用的 User-Agent，不送 email、帳號或 cookie。
+
 - 文件地圖與 ADR 索引：[docs/README.md](docs/README.md)
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)
 - 架構圖：[docs/assets/architecture-workspaces-and-repos.png](docs/assets/architecture-workspaces-and-repos.png)

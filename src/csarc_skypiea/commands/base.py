@@ -2,10 +2,13 @@
 
 import argparse
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TextIO
 
 from csarc_skypiea.config import Config, StoreConfig, Workspace
+from csarc_skypiea.net import HttpClient, UrllibClient
+from csarc_skypiea.store import ContentStore, StoreError, open_store
 
 WORKSPACE_HELP = "workspace to use instead of 'default_workspace'"
 
@@ -22,6 +25,8 @@ class Context:
     workspace: Workspace
     stdout: TextIO
     stderr: TextIO
+    notes: Path = field(default_factory=Path)
+    http: HttpClient = field(default_factory=UrllibClient)
 
     def out(self, line: str) -> None:
         """Write one line to standard output."""
@@ -34,6 +39,22 @@ class Context:
     def stores(self) -> tuple[StoreConfig, ...]:
         """Return the stores of the current workspace in read order."""
         return self.config.stores_for(self.workspace)
+
+    def primary_stores(self) -> list[ContentStore]:
+        """Open every primary store of the workspace.
+
+        Raises:
+            StoreError: The workspace has no primary store, or one of them
+                has no backend yet.
+        """
+        targets = [store for store in self.stores() if store.primary]
+        if not targets:
+            raise StoreError(
+                f"Workspace '{self.workspace.name}' has no primary store: "
+                "new files go only to primary stores. Set 'primary = true' "
+                "on a store of this workspace."
+            )
+        return [open_store(config, self.workspace) for config in targets]
 
 
 @dataclass(frozen=True)

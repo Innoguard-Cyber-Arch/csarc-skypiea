@@ -1,13 +1,21 @@
 """CLI subcommands.
 
-To add a subcommand, create a module that defines a
-:class:`~csarc_skypiea.commands.base.Command` named ``COMMAND`` and add it
-to :data:`COMMANDS`.
+To add a subcommand, define a :class:`~csarc_skypiea.commands.base.Command`
+in a module of this package and add it to :data:`COMMANDS`.
 """
 
-from csarc_skypiea.commands import store, workspace
+from csarc_skypiea.commands import sources, store, workspace
 from csarc_skypiea.commands.base import Command, Context, common_options
 
-COMMANDS: tuple[Command, ...] = (workspace.COMMAND, store.COMMAND)
+COMMANDS: tuple[Command, ...] = (
+    workspace.COMMAND,
+    store.COMMAND,
+    sources.SEARCH,
+    sources.INTAKE,
+    sources.FETCH,
+    sources.QUEUE,
+    sources.MARK_MANUAL,
+    sources.SCAN,
+)
 
 __all__ = ["COMMANDS", "Command", "Context", "common_options"]

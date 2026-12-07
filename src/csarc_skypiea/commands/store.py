@@ -7,7 +7,6 @@ from csarc_skypiea.commands.base import Command, Context, common_options
 from csarc_skypiea.store import (
     DIGEST_PREFIX,
     BlobNotFoundError,
-    StoreError,
     UnsupportedStoreError,
     open_store,
     parse_digest,
@@ -47,14 +46,7 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
 
 def put(ctx: Context, file: Path, level: str | None, sha256: str | None) -> int:
     """Add ``file`` to every primary store; refuse before any write fails."""
-    targets = [store for store in ctx.stores() if store.primary]
-    if not targets:
-        raise StoreError(
-            f"Workspace '{ctx.workspace.name}' has no primary store: "
-            "'store put' writes only to primary stores. Set "
-            "'primary = true' on a store of this workspace."
-        )
-    stores = [open_store(config, ctx.workspace) for config in targets]
+    stores = ctx.primary_stores()
     for store in stores:
         store.check_level(level)
     for store in stores:
