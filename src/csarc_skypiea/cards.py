@@ -459,7 +459,15 @@ class CardRepository:
         Raises:
             CardError: Any card is not valid. The error lists every problem.
         """
-        cards, problems = [], []
+        cards, problems = self.load_valid()
+        if problems:
+            raise CardError(problems)
+        return cards
+
+    def load_valid(self) -> tuple[list[SourceCard], list[str]]:
+        """Return the valid cards, sorted by ID, and every problem found."""
+        cards: list[SourceCard] = []
+        problems: list[str] = []
         for path in sorted(self.folder.glob(f"*{CARD_SUFFIX}")):
             where = f"{SOURCES_DIR}/{path.name}"
             try:
@@ -469,10 +477,9 @@ class CardRepository:
                 continue
             if path.stem != card.short:
                 problems.append(f"{where}: id: must match the file name")
+                continue
             cards.append(card)
-        if problems:
-            raise CardError(problems)
-        return sorted(cards, key=lambda c: c.id)
+        return sorted(cards, key=lambda c: c.id), problems
 
     def save(self, card: SourceCard) -> Path:
         """Write ``card`` atomically and return its path."""

@@ -1,0 +1,236 @@
+"""Check notes against source cards and the content stores.
+
+:func:`check` collects every problem at once. Errors make the check fail;
+warnings, such as possible duplicates, do not.
+"""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+
+from csarc_skypiea.cards import (
+    SourceCard,
+    Version,
+    normalize_title,
+)
+from csarc_skypiea.config import TLP_LABELS
+from csarc_skypiea.notes import Note
+from csarc_skypiea.store import ContentStore
+
+STORE_MODES = ("error", "warn", "skip")
+UNLABELED_TLP = "TLP:RED"
+# Normalized titles at least this similar are possible duplicates.
+SIMILAR_TITLE_RATIO = 0.9
+_WORK_ID = re.compile(r"w:[a-z0-9][a-z0-9._-]{0,119}")
+_VERSION_ID = re.compile(
+    r"v:([a-z0-9][a-z0-9._-]{0,119})@([a-z0-9][a-z0-9._-]{0,39})"
+)
+_PAGE_FILE = re.compile(r"page-(\d+)\.txt")
+
+
+@dataclass
+class Report:
+    """The outcome of a check: errors fail it, warnings do not."""
+
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        """Return whether the check found no errors."""
+        return not self.errors
+
+
+def tlp_rank(label: str) -> int:
+    """Return the position of a TLP label; higher is more restricted."""
+    return TLP_LABELS.index(label)
+
+
+def check(
+    cards: Sequence[SourceCard],
+    notes: Sequence[Note],
+    levels: Sequence[str],
+    stores: Sequence[ContentStore],
+    *,
+    store_mode: str = "error",
+    problems: Sequence[str] = (),
+) -> Report:
+    """Check cards, notes, citations, labels, and stored files.
+
+    Args:
+        cards: The valid source cards.
+        notes: The notes with their citations.
+        levels: The workspace levels, lowest first.
+        stores: The stores to look for files in.
+        store_mode: ``error`` or ``warn`` for a file missing from every
+            store, or ``skip`` to not look in stores, for example in CI.
+        problems: Problems already found while loading cards and notes.
+    """
+    report = Report(errors=list(problems))
+    _check_cards(cards, levels, report)
+    _check_duplicates(cards, report)
+    _check_notes(cards, notes, levels, stores, report)
+    if store_mode != "skip":
+        _check_files(cards, stores, store_mode, report)
+    return report
+
+
+def _check_cards(
+    cards: Sequence[SourceCard], levels: Sequence[str], report: Report
+) -> None:
+    owners: dict[tuple[str, str], str] = {}
+    for card in cards:
+        where = f"sources/{card.short}.yaml"
+        if card.classification not in levels:
+            report.errors.append(
+                f"{where}: classification: '{card.classification}' is not a "
+                "level of this workspace"
+            )
+        if card.status in ("downloaded", "noted") and not any(
+            v.files for v in card.versions
+        ):
+            report.errors.append(
+                f"{where}: status: '{card.status}' needs at least one file"
+            )
+        for pair in sorted(card.identity()):
+            other = owners.setdefault(pair, card.id)
+            if other != card.id:
+                kind, value = pair
+                report.errors.append(
+                    f"{where}: identifiers: {kind} '{value}' is also on "
+                    f"'{other}'; merge the cards by hand"
+                )
+
+
+def _check_duplicates(cards: Sequence[SourceCard], report: Report) -> None:
+    titles = [(c, normalize_title(c.title)) for c in cards]
+    for index, (card, title) in enumerate(titles):
+        for other, other_title in titles[index + 1 :]:
+            if not title or not other_title:
+                continue
+            if card.identity() & other.identity():
+                continue
+            ratio = SequenceMatcher(None, title, other_title).ratio()
+            if ratio >= SIMILAR_TITLE_RATIO:
+                report.warnings.append(
+                    f"'{card.id}' and '{other.id}' may be the same work: the "
+                    "titles are similar and no identifier is shared"
+                )
+
+
+def _check_notes(
+    cards: Sequence[SourceCard],
+    notes: Sequence[Note],
+    levels: Sequence[str],
+    stores: Sequence[ContentStore],
+    report: Report,
+) -> None:
+    by_id: dict[str, tuple[SourceCard, Version | None]] = {
+        c.id: (c, None) for c in cards
+    }
+    by_id |= {v.id: (c, v) for c in cards for v in c.versions}
+    page_counts: dict[str, int | None] = {}
+    for note in notes:
+        level = note.classification or levels[-1]
+        tlp = note.tlp or UNLABELED_TLP
+        if level not in levels:
+            report.errors.append(
+                f"{note.path}: classification: '{level}' is not a level of "
+                "this workspace"
+            )
+            continue
+        if tlp not in TLP_LABELS:
+            report.errors.append(
+                f"{note.path}: tlp: '{tlp}' is not a TLP label"
+            )
+            continue
+        for citation in note.citations:
+            where = f"{note.path}:{citation.line}"
+            pattern = _WORK_ID if citation.id.startswith("w:") else _VERSION_ID
+            if not pattern.fullmatch(citation.id):
+                report.errors.append(
+                    f"{where}: '{citation.id}' is not a work or version ID"
+                )
+                continue
+            target = by_id.get(citation.id)
+            if target is None:
+                report.errors.append(
+                    f"{where}: '{citation.id}' has no source card or version"
+                )
+                continue
+            _check_labels(
+                where, citation.id, level, tlp, target[0], levels, report
+            )
+            version = target[1]
+            if version is not None and citation.last_page is not None:
+                pages = _page_count(version, stores, page_counts)
+                if pages is not None and citation.last_page > pages:
+                    report.errors.append(
+                        f"{where}: page {citation.last_page} is past the "
+                        f"last page {pages} of '{citation.id}'"
+                    )
+
+
+def _check_labels(
+    where: str,
+    cited: str,
+    level: str,
+    tlp: str,
+    card: SourceCard,
+    levels: Sequence[str],
+    report: Report,
+) -> None:
+    """Refuse a note labeled lower than a source it cites."""
+    if card.classification in levels and levels.index(
+        card.classification
+    ) > levels.index(level):
+        report.errors.append(
+            f"{where}: note level '{level}' is lower than "
+            f"'{card.classification}' of '{cited}'; raise the note level"
+        )
+    if tlp_rank(card.tlp) > tlp_rank(tlp):
+        report.errors.append(
+            f"{where}: note TLP '{tlp}' is less restricted than "
+            f"'{card.tlp}' of '{cited}'; restrict the note"
+        )
+
+
+def _page_count(
+    version: Version,
+    stores: Sequence[ContentStore],
+    cache: dict[str, int | None],
+) -> int | None:
+    """Return the page count from extracted text, or None if unknown."""
+    if version.id in cache:
+        return cache[version.id]
+    count = None
+    for record in version.files:
+        for store in stores:
+            derived = store.get_derived(record.sha256, "text")
+            if derived is not None:
+                count = sum(
+                    1 for f in derived.files if _PAGE_FILE.fullmatch(f.name)
+                )
+                break
+        if count is not None:
+            break
+    cache[version.id] = count
+    return count
+
+
+def _check_files(
+    cards: Sequence[SourceCard],
+    stores: Sequence[ContentStore],
+    mode: str,
+    report: Report,
+) -> None:
+    target = report.errors if mode == "error" else report.warnings
+    for card in cards:
+        for version in card.versions:
+            for record in version.files:
+                if not any(store.has(record.sha256) for store in stores):
+                    target.append(
+                        f"sources/{card.short}.yaml: {version.id}: file "
+                        f"'{record.sha256}' is in no store of this workspace"
+                    )

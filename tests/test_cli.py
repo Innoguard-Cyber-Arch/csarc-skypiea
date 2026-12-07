@@ -51,6 +51,9 @@ ARGV_BY_COMMAND = {
         ]
     ],
     "scan": [["scan", "{folder}"]],
+    "check": [["check"]],
+    "inventory": [["inventory"]],
+    "extract": [["extract"]],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],

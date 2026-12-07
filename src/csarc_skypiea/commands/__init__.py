@@ -4,7 +4,7 @@ To add a subcommand, define a :class:`~csarc_skypiea.commands.base.Command`
 in a module of this package and add it to :data:`COMMANDS`.
 """
 
-from csarc_skypiea.commands import sources, store, workspace
+from csarc_skypiea.commands import notes, sources, store, workspace
 from csarc_skypiea.commands.base import Command, Context, common_options
 
 COMMANDS: tuple[Command, ...] = (
@@ -16,6 +16,9 @@ COMMANDS: tuple[Command, ...] = (
     sources.QUEUE,
     sources.MARK_MANUAL,
     sources.SCAN,
+    notes.CHECK,
+    notes.INVENTORY,
+    notes.EXTRACT,
 )
 
 __all__ = ["COMMANDS", "Command", "Context", "common_options"]
