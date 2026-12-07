@@ -1,21 +1,28 @@
 [project]
 name = "csarc-skypiea"
-version = "0.1.0b1"
+version = "0.1.0"
 description = "Research notes toolkit: content-addressed files, git-reviewed notes, workspaces, exchange audit and a city-state map"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.14,<3.15"
-dependencies = []
+dependencies = ["pyyaml>=6.0.2,<7"]
+
+[project.scripts]
+csarc-skypiea = "csarc_skypiea.cli:main"
 
 [project.urls]
 Repository = "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea"
+
+[project.optional-dependencies]
+pdf = ["pypdf>=6,<7"]
 
 [dependency-groups]
 dev = [
   "coverage[toml]>=7.10,<8",
   "diff-cover>=9.7,<13",
   "ty==0.0.76",
+  "pypdf>=6,<7",
   "pytest>=8.4,<10",
   "pytest-cov>=6.2,<8",
   "ruff>=0.12,<1",
@@ -50,6 +57,7 @@ include = ["src", "scripts", "tests"]
 
 [tool.pytest.ini_options]
 addopts = "-q --strict-markers"
+pythonpath = ["."]
 testpaths = ["tests"]
 markers = [
   "large: long-running end-to-end coverage reserved for the integrated full gate",
@@ -69,8 +77,8 @@ packages = ["src/csarc_skypiea"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-  "src/csarc_skypiea",
-"README.md",
-"LICENSE",
-  "pyproject.toml",
+  "/src/csarc_skypiea",
+  "/README.md",
+  "/LICENSE",
+  "/pyproject.toml",
 ]

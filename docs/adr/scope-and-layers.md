@@ -29,7 +29,7 @@
 | 層 | 做什麼 | ADR |
 | --- | --- | --- |
 | 檔案層 | 原檔、擷取快照、抽出的全文；以內容雜湊定址，可放本機或 S3 相容儲存 | [file-and-note-dual-track-storage](file-and-note-dual-track-storage.md)、[web-capture-provenance](web-capture-provenance.md) |
-| 筆記層 | 來源卡、筆記、專案；放在 git repo，以 PR 審閱 | 同上 |
+| 筆記層 | 來源卡、筆記、專案；放在 git repo，用 PR 合併，`check` 通過即合併 | 同上 |
 | 索引層 | 作品、版本、檔案的身分與關係；分級；工作區 | [document-identity-and-versions](document-identity-and-versions.md)、[classification-levels](classification-levels.md)、[workspaces](workspaces.md) |
 | 交換層 | 跨工作區交換文件清單與稽核紀錄 | [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md) |
 | 呈現層 | 城邦視覺化、RAG 匯出 | [city-state-visualization](city-state-visualization.md)、[rag-interface](rag-interface.md) |

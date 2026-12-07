@@ -2,7 +2,7 @@
 
 - **狀態：**Proposed
 - **日期：**2026-12-07
-- **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
+- **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)、[Issue #7](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/7)
 - **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
 
 ## 問題與限制
@@ -14,7 +14,9 @@
 
 ## 決定
 
-**語言**：Python 3.11 以上。核心（索引、check、交換、設定）盡量只用標準庫，跟 bibliopolis 一樣，安裝不卡相依套件。網路、PDF、S3 等功能放在選配的 extra 裡。
+**語言**：Python 3.14，和 repo 公版的 `requires-python`、`.python-version` 一致（2026-12-07 確認）。使用者用 uv 安裝時會自動取得 3.14，不必先有系統 Python。核心（索引、check、交換、設定）只用標準庫，唯一的例外是 PyYAML。網路、PDF、S3 等功能放在選配的 extra 裡。
+
+**來源卡格式**：YAML，用 PyYAML（MIT）讀寫，是核心唯一的必要依賴（2026-12-07 確認）。只用 `yaml.safe_load` 和 `yaml.safe_dump`，不用會建立任意物件的 loader。YAML 的隱式型別轉換（例如 `no` 變成 false、`1.10` 變成 1.1）由 `check` 依欄位型別驗證擋下；寫出時字串一律加引號。設定檔仍是 TOML（[config-toml](config-toml.md)）。PyYAML 在實作來源卡的 Issue（#4）才加進 `pyproject.toml`，不先加沒用到的依賴。
 
 **metadata 來源**，依序：
 
@@ -45,11 +47,16 @@ ownership 與驗證：本套件的維護者負責。CI 檢查依賴的授權清�
 
 ## 評估過的替代方案
 
+- Python 3.11 下限：較舊的機器不用另裝 Python，但要偏離公版的 `requires-python`，CI 也要多跑一個版本；uv 可以直接裝 3.14，所以不採用。
+- 來源卡改用 TOML：標準庫 `tomllib` 只能讀，寫回還是要加 tomli-w；巢狀清單和多行文字也比 YAML 難讀。
+- 自己寫只支援子集合的 YAML parser：零依賴，但要自己維護 parser 和它的邊界情況。
 - 只用 Google Scholar：沒有正式 API，爬取違反使用條款。
 - Semantic Scholar：也很好用，但 API 有速率限制和金鑰申請；先用 OpenAlex，需要時再加。
 - 核心全用第三方框架：相依多，安裝容易卡住，也跟「單台機器能跑、可閉源販售」的標準衝突。
 
 ## 重新評估條件
 
+- PyYAML 停止維護，或來源卡需要保留註解和欄位順序（round-trip）時，改評估 ruamel.yaml（MIT）。
+- 公版的 Python 下限改變時，跟著調整。
 - OpenAlex 如果改收費或改授權，換成 Crossref 加 Semantic Scholar。
 - 如果決定公開核心（像 bibliopolis 那樣），重新檢查依賴的授權是否相容。

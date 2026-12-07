@@ -1,0 +1,96 @@
+{
+  "id": "https://openalex.org/W4388886073",
+  "doi": "https://doi.org/10.1145/3605764.3623985",
+  "title": "Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection",
+  "display_name": "Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection",
+  "publication_year": 2023,
+  "publication_date": "2023-11-26",
+  "type": "conference-paper",
+  "ids": {
+    "openalex": "https://openalex.org/W4388886073",
+    "doi": "https://doi.org/10.1145/3605764.3623985",
+    "arxiv": "https://arxiv.org/abs/2302.12173"
+  },
+  "primary_location": {
+    "is_oa": true,
+    "landing_page_url": "https://doi.org/10.1145/3605764.3623985",
+    "pdf_url": "https://dl.acm.org/doi/pdf/10.1145/3605764.3623985",
+    "version": "publishedVersion"
+  },
+  "best_oa_location": {
+    "is_oa": true,
+    "landing_page_url": "https://doi.org/10.1145/3605764.3623985",
+    "pdf_url": "https://dl.acm.org/doi/pdf/10.1145/3605764.3623985",
+    "version": "publishedVersion"
+  },
+  "locations": [
+    {
+      "is_oa": true,
+      "landing_page_url": "https://doi.org/10.1145/3605764.3623985",
+      "pdf_url": "https://dl.acm.org/doi/pdf/10.1145/3605764.3623985",
+      "version": "publishedVersion"
+    },
+    {
+      "is_oa": true,
+      "landing_page_url": "http://arxiv.org/abs/2302.12173",
+      "pdf_url": "https://arxiv.org/pdf/2302.12173",
+      "version": "submittedVersion"
+    },
+    {
+      "is_oa": false,
+      "landing_page_url": "https://zenodo.org/records/23231066",
+      "pdf_url": null,
+      "version": "submittedVersion"
+    },
+    {
+      "is_oa": true,
+      "landing_page_url": "https://doi.org/10.60882/cispa.32833985",
+      "pdf_url": null,
+      "version": null
+    },
+    {
+      "is_oa": true,
+      "landing_page_url": "https://doi.org/10.60882/cispa.32833985.v1",
+      "pdf_url": null,
+      "version": null
+    }
+  ],
+  "open_access": {
+    "is_oa": true,
+    "oa_status": "bronze",
+    "oa_url": "https://dl.acm.org/doi/pdf/10.1145/3605764.3623985",
+    "any_repository_has_fulltext": true
+  },
+  "authorships": [
+    {
+      "author": {
+        "display_name": "Kai Greshake"
+      }
+    },
+    {
+      "author": {
+        "display_name": "Sahar Abdelnabi"
+      }
+    },
+    {
+      "author": {
+        "display_name": "Shailesh Mishra"
+      }
+    },
+    {
+      "author": {
+        "display_name": "Christoph Endres"
+      }
+    },
+    {
+      "author": {
+        "display_name": "Thorsten Holz"
+      }
+    },
+    {
+      "author": {
+        "display_name": "Mario Fritz"
+      }
+    }
+  ]
+}

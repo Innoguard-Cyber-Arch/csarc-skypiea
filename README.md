@@ -6,8 +6,89 @@
 >
 > — adapted from Plato, *Phaedo* 110d–111c (after Jowett)
 
-目前只有設計文件，程式還沒開始寫。授權：[Apache-2.0](LICENSE)。
+授權：[Apache-2.0](LICENSE)。
+
+## 設定與使用
+
+程式還在開發，目前可以讀設定、查看工作區，以及操作本機 store。
+
+設定檔放在 repo 外，預設是 `~/.config/csarc-skypiea/config.toml`；用環境變數 `CSARC_SKYPIEA_CONFIG` 或 `--config` 可以換路徑。格式見 [config-toml](docs/adr/config-toml.md)，範例見 [tests/fixtures/config.toml](tests/fixtures/config.toml)。設定有錯時，一次列出全部錯誤和位置：一般錯誤標 TOML 鍵路徑，語法錯誤標行號和欄號。
+
+```bash
+csarc-skypiea workspace
+csarc-skypiea --workspace team workspace
+csarc-skypiea store put paper.pdf --level personal
+csarc-skypiea store verify sha256:<hex>
+```
+
+- 每個指令輸出的第一行都是 `workspace: <名稱>`。沒給 `--workspace` 時用 `default_workspace`。
+- 本機 store 把檔案放在 `<path>/blobs/sha256/<前兩碼>/<雜湊>`，寫入後設為唯讀、不再修改；雜湊不符就拒絕寫入。
+- 衍生檔放在 `<path>/derived/<來源雜湊>/<種類>/`，`provenance.json` 記錄產生的工具和版本。
+- 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
+- `store put` 只寫到 `primary = true` 的 store。`kind = "s3"` 的 store 還不能用。
+
+## 收集來源
+
+來源卡放在筆記 repo 的 `sources/`，一個作品一張 YAML。指令預設把目前資料夾當成筆記 repo，`--notes` 可以換。
+
+```bash
+csarc-skypiea search indirect prompt injection --limit 5
+csarc-skypiea intake 2302.12173 10.1145/3605764.3623985 --level public --tlp TLP:CLEAR
+csarc-skypiea fetch
+csarc-skypiea queue --markdown manual-downloads.md
+csarc-skypiea mark-manual w:<短碼> --reason paywall --note "出版社付費"
+csarc-skypiea scan ~/Downloads/papers
+```
+
+- `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
+- `intake` 接受 DOI、arXiv ID 或 URL，從 arXiv 和 OpenAlex 補書目。DOI、arXiv ID（不含版本號）、OpenAlex ID 或 URL 相同時，更新同一張卡，不另建；只有標題相同時不合併，在卡上記 `possible_duplicates` 並發出警告。沒給 `--level`、`--tlp` 時，卡標成工作區最高等級和 `TLP:RED`。
+- `fetch` 依正式版、接受稿、預印本的順序找開放取用的 PDF，確認檔頭是 PDF 後寫進 primary store，並把 sha256 記在該版本。都找不到時，狀態改成「待人工下載」（`manual-download`）；連線失敗時狀態不變，之後再跑一次。
+- `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。
+- 待人工下載的卡用 `manual_reason` 記原因，`manual_note` 記自由文字說明。原因只有四種：`paywall`（需要付費）、`login-required`（要登入或機構帳號）、`not-found`（找不到任何版本）、`fetch-blocked`（網站擋自動下載，人可以手動拿）。`fetch` 依結果自動填：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；完全沒有開放版本、但有 DOI 是 `paywall`；其他是 `not-found`。已經有原因的卡不會被覆蓋。
+- `mark-manual <作品 ID> --reason paywall --note "..."` 由人設定或修改原因。檔案存進 store 後，原因和說明會清掉。
+- `scan` 讀資料夾裡的 PDF，先用檔名（`<短碼>.pdf` 或 `<短碼>@<版本標記>.pdf`）對卡，再用 PDF 的標題資訊或第一頁文字對卡。對不上或同時對到好幾張卡時，只列出來，不猜。
+- 卡的狀態有五種：`candidate`（候選）、`manual-download`（待人工下載）、`downloaded`（已下載）、`noted`（已寫筆記）、`rejected`（不採用）。
+- 對外請求只帶通用的 User-Agent，不送 email、帳號或 cookie。
+
+## 檢查與全文
+
+筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。
+
+```bash
+csarc-skypiea check
+csarc-skypiea check --store-check skip
+csarc-skypiea inventory
+csarc-skypiea extract
+```
+
+- `check` 一次列出全部錯誤，有錯時結束碼是 1：卡和筆記的格式、ID 格式、同一個識別碼出現在兩張卡、引用找不到卡或版本、筆記等級或 TLP 比引用的來源低、標成已下載卻沒有檔案、檔案不在任何 store、頁碼超過抽出的頁數。標題相似但識別碼不同的作品只發出警告，不合併。
+- `--store-check warn` 把「檔案不在 store」改成警告，`--store-check skip` 完全不看 store，給沒有 store 的 CI 用。
+- `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
+- `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
 
 - 文件地圖與 ADR 索引：[docs/README.md](docs/README.md)
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)
 - 架構圖：[docs/assets/architecture-workspaces-and-repos.png](docs/assets/architecture-workspaces-and-repos.png)
+
+## 推送前檢查內部資訊
+
+本 repo 公開，push 前用 [`scripts/scrub_gate.py`](scripts/scrub_gate.py) 檢查每個 commit 新增的行、檔名與 commit 訊息。它擋下本機絕對路徑、私有 IP、內部主機名稱（例如 `internal`、`lan`、`local`、`ts.net` 結尾），以及禁用字串清單裡的字。
+
+每個 clone 設定一次 pre-push（需要支援 `hook.<name>.event` 的 Git；公版的 `.githooks/pre-push` 照常執行）：
+
+```bash
+git config hook.skypiea-scrub-gate.event pre-push
+```
+
+```bash
+git config hook.skypiea-scrub-gate.command "scripts/scrub_gate.py --pre-push"
+```
+
+禁用字串清單本身是內部資訊，不放進 repo。一行一個字，不分大小寫，`#` 開頭是註解。gate 依序讀 `--denylist <路徑>`、環境變數 `SKYPIEA_SCRUB_DENYLIST` 指的檔案，最後是 `$XDG_CONFIG_HOME/csarc-skypiea/scrub-denylist`（未設定時是 `~/.config/csarc-skypiea/scrub-denylist`）；`SKYPIEA_SCRUB_TERMS` 可再加一行一個字。清單放在 repo 裡會直接失敗。沒有清單時只跑通用規則。命中清單時只印第幾個字，不印字本身。
+
+CI 有兩處跑同一支檢查，範圍都是分支相對 base 新增的 commit：
+
+- 產品自己的 workflow [`.github/workflows/scrub-gate.yml`](.github/workflows/scrub-gate.yml)：每個 PR 都跑，check 名稱是 `scrub-gate`。
+- required `verify` 經公版的產品 hook [`scripts/verify-product`](scripts/verify-product)：full 每次都跑；fast 只在產品路徑（例如 `scripts/`）有變更時跑，規則見 [`.csarc/docs/ci-policy.md`](.csarc/docs/ci-policy.md)。
+
+內容一 push 到公開 repo 就公開了，CI 只能事後補抓，所以 push 前的本機檢查才是主要防線。

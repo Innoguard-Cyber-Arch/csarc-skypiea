@@ -12,7 +12,7 @@
 
 從舊版公版更新的專案可能仍有 project-owned `docs/decisions/`；搜尋時一併讀取，新紀錄寫入 `docs/adr/`，不自動搬移或覆寫既有內容。
 
-目前只有設計文件，所有 ADR 的狀態都是 `Proposed`，以 Issue #1 和 PR #2 收進本 repo。
+所有 ADR 的狀態都是 `Proposed`，以 Issue #1 和 PR #2 收進本 repo。
 
 ## Decision records
 
@@ -33,7 +33,7 @@
 
 ## 待決定（各 ADR 的 Unresolved 彙整）
 
-已決定：名稱 `csarc-skypiea`、授權 Apache-2.0、rag 不包進套件、放在 `Innoguard-Cyber-Arch` 開源、團隊以外的工作區不把筆記和檔案放進 org、本機搜尋用 DuckDB。② 團隊內容 repo 叫 `csarc-skypiea-notes`，不套 repo 公版；① 套公版。
+已決定：名稱 `csarc-skypiea`、授權 Apache-2.0、rag 不包進套件、放在 `Innoguard-Cyber-Arch` 開源、團隊以外的工作區不把筆記和檔案放進 org、本機搜尋用 DuckDB、Python 3.14、來源卡用 YAML（PyYAML，核心唯一的必要依賴）。② 團隊內容 repo 叫 `csarc-skypiea-notes`，不套 repo 公版；① 套公版。
 
 還沒決定：
 

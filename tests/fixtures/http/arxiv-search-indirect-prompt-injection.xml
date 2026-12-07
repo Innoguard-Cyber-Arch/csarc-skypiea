@@ -1,0 +1,65 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/RfNTGWX1OfMSpoD3ixN4zMPMPto</id>
+  <title>arXiv Query: search_query=all:"indirect prompt injection"&amp;id_list=&amp;start=0&amp;max_results=2</title>
+  <updated>2026-12-07T07:32:03Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22indirect+prompt+injection%22&amp;start=0&amp;max_results=2&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>2</opensearch:itemsPerPage>
+  <opensearch:totalResults>261</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2403.14720v1</id>
+    <title>Defending Against Indirect Prompt Injection Attacks With Spotlighting</title>
+    <updated>2024-03-20T15:26:23Z</updated>
+    <link href="https://arxiv.org/abs/2403.14720v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2403.14720v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large Language Models (LLMs), while powerful, are built and trained to process a single text input. In common applications, multiple inputs can be processed by concatenating them together into a single stream of text. However, the LLM is unable to distinguish which sections of prompt belong to various input sources. Indirect prompt injection attacks take advantage of this vulnerability by embedding adversarial instructions into untrusted data being processed alongside user commands. Often, the LLM will mistake the adversarial instructions as user commands to be followed, creating a security vulnerability in the larger system. We introduce spotlighting, a family of prompt engineering techniques that can be used to improve LLMs' ability to distinguish among multiple sources of input. The key insight is to utilize transformations of an input to provide a reliable and continuous signal of its provenance. We evaluate spotlighting as a defense against indirect prompt injection attacks, and find that it is a robust defense that has minimal detrimental impact to underlying NLP tasks. Using GPT-family models, we find that spotlighting reduces the attack success rate from greater than {50}\% to below {2}\% in our experiments with minimal impact on task efficacy.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-03-20T15:26:23Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Keegan Hines</name>
+    </author>
+    <author>
+      <name>Gary Lopez</name>
+    </author>
+    <author>
+      <name>Matthew Hall</name>
+    </author>
+    <author>
+      <name>Federico Zarfati</name>
+    </author>
+    <author>
+      <name>Yonatan Zunger</name>
+    </author>
+    <author>
+      <name>Emre Kiciman</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.04795v1</id>
+    <title>Defense Against Indirect Prompt Injection via Tool Result Parsing</title>
+    <updated>2026-01-08T10:21:56Z</updated>
+    <link href="https://arxiv.org/abs/2601.04795v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.04795v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>As LLM agents transition from digital assistants to physical controllers in autonomous systems and robotics, they face an escalating threat from indirect prompt injection. By embedding adversarial instructions into the results of tool calls, attackers can hijack the agent's decision-making process to execute unauthorized actions. This vulnerability poses a significant risk as agents gain more direct control over physical environments. Existing defense mechanisms against Indirect Prompt Injection (IPI) generally fall into two categories. The first involves training dedicated detection models; however, this approach entails high computational overhead for both training and inference, and requires frequent updates to keep pace with evolving attack vectors. Alternatively, prompt-based methods leverage the inherent capabilities of LLMs to detect or ignore malicious instructions via prompt engineering. Despite their flexibility, most current prompt-based defenses suffer from high Attack Success Rates (ASR), demonstrating limited robustness against sophisticated injection attacks. In this paper, we propose a novel method that provides LLMs with precise data via tool result parsing while effectively filtering out injected malicious code. Our approach achieves competitive Utility under Attack (UA) while maintaining the lowest Attack Success Rate (ASR) to date, significantly outperforming existing methods. Code is available at GitHub.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.MA" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-08T10:21:56Z</published>
+    <arxiv:comment>20 pages, 3 figures, 5 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Qiang Yu</name>
+    </author>
+    <author>
+      <name>Xinran Cheng</name>
+    </author>
+    <author>
+      <name>Chuanyi Liu</name>
+    </author>
+  </entry>
+</feed>

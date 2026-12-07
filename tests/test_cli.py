@@ -1,0 +1,271 @@
+import hashlib
+import io
+import subprocess
+import sys
+from importlib.metadata import entry_points
+from pathlib import Path
+
+import pytest
+from conftest import FakeHttp
+
+from csarc_skypiea.cli import main
+from csarc_skypiea.commands import COMMANDS
+from csarc_skypiea.config import CONFIG_ENV
+
+DATA = b"example source file\n"
+DIGEST = hashlib.sha256(DATA).hexdigest()
+
+
+def run(*argv: str, http: FakeHttp | None = None) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    status = main(list(argv), stdout=out, stderr=err, http=http or FakeHttp())
+    return status, out.getvalue(), err.getvalue()
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> Path:
+    path = tmp_path / "paper.pdf"
+    path.write_bytes(DATA)
+    return path
+
+
+def test_console_script_is_registered() -> None:
+    (script,) = entry_points(group="console_scripts", name="csarc-skypiea")
+    assert script.value == "csarc_skypiea.cli:main"
+
+
+# AC2: every command names the current workspace.
+
+ARGV_BY_COMMAND = {
+    "workspace": [["workspace"]],
+    "search": [["search", "indirect", "prompt", "injection", "--limit", "2"]],
+    "intake": [["intake", "2302.12173", "--level", "{level}"]],
+    "fetch": [["fetch"]],
+    "queue": [["queue"]],
+    "mark-manual": [
+        [
+            "mark-manual",
+            "w:greshake-2023-not-what-you-ve",
+            "--reason",
+            "paywall",
+        ]
+    ],
+    "scan": [["scan", "{folder}"]],
+    "check": [["check"]],
+    "inventory": [["inventory"]],
+    "extract": [["extract"]],
+    "store": [
+        ["store", "put", "{source}", "--level", "{level}"],
+        ["store", "verify", DIGEST],
+    ],
+}
+
+
+def test_every_command_has_a_workspace_case() -> None:
+    assert set(ARGV_BY_COMMAND) == {c.name for c in COMMANDS}
+
+
+@pytest.mark.usefixtures("example_config")
+@pytest.mark.parametrize(
+    "argv",
+    [argv for cases in ARGV_BY_COMMAND.values() for argv in cases],
+    ids=lambda argv: " ".join(argv[:2]),
+)
+@pytest.mark.parametrize("workspace", [None, "solo", "team"])
+def test_output_starts_with_workspace(
+    argv: list[str],
+    workspace: str | None,
+    source: Path,
+    tmp_path: Path,
+    fake_http: FakeHttp,
+) -> None:
+    level = "open" if workspace == "team" else "public"
+    folder = tmp_path / "drop"
+    folder.mkdir()
+    args = [a.format(source=source, level=level, folder=folder) for a in argv]
+    args = ["--notes", str(tmp_path / "notes"), *args]
+    if workspace is not None:
+        args = ["--workspace", workspace, *args]
+    if args[-2:] == ["verify", DIGEST]:
+        run(*args[:-2], "put", str(source), "--level", level)
+    if "mark-manual" in args:
+        before = args[: args.index("mark-manual")]
+        run(*before, "intake", "2302.12173", "--level", level, http=fake_http)
+    status, out, err = run(*args, http=fake_http)
+    assert status == 0, err
+    assert out.splitlines()[0] == f"workspace: {workspace or 'solo'}"
+
+
+@pytest.mark.usefixtures("example_config")
+def test_workspace_option_after_subcommand(source: Path) -> None:
+    status, out, _ = run(
+        "store", "put", str(source), "--workspace", "team", "--level", "open"
+    )
+    assert status == 0
+    assert out.splitlines()[0] == "workspace: team"
+
+
+@pytest.mark.usefixtures("example_config")
+def test_workspace_command_lists_details() -> None:
+    status, out, _ = run("workspace")
+    assert status == 0
+    assert out.splitlines() == [
+        "workspace: solo",
+        "classification: public < personal < private < secret",
+        "notes: git@example.invalid:owner/notes.git",
+        "store: solo-local (local, max_level=secret, primary)",
+        "store: solo-archive (local, max_level=personal)",
+        "store: solo-s3 (s3, max_level=personal)",
+    ]
+
+
+@pytest.mark.usefixtures("example_config")
+def test_unknown_workspace_fails() -> None:
+    status, out, err = run("--workspace", "nobody", "workspace")
+    assert status == 1
+    assert out == ""
+    assert err.startswith("ERROR: Workspace 'nobody' is unknown")
+
+
+# AC1 through the CLI: every problem is listed.
+
+
+def test_config_errors_are_listed_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        'default_workspace = "ghost"\n'
+        "[workspaces.solo]\n"
+        'classification = ["public"]\n'
+        'stores = ["nowhere"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(CONFIG_ENV, str(path))
+    status, out, err = run("workspace")
+    assert status == 1
+    assert out == ""
+    lines = err.splitlines()
+    assert lines[0].startswith("ERROR: Configuration")
+    assert "2 problems found" in lines[0]
+    assert lines[1].startswith("  workspaces.solo.stores[0]: ")
+    assert lines[2].startswith("  default_workspace: ")
+
+
+def test_config_option_overrides_environment(
+    example_config: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(CONFIG_ENV, str(tmp_path / "absent.toml"))
+    status, out, _ = run("--config", str(example_config), "workspace")
+    assert status == 0
+    assert out.startswith("workspace: solo\n")
+
+
+def test_missing_config_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(CONFIG_ENV, str(tmp_path / "absent.toml"))
+    status, _, err = run("workspace")
+    assert status == 1
+    assert "file: not found" in err
+
+
+# AC3 and AC4 through the CLI.
+
+
+@pytest.mark.usefixtures("example_config")
+def test_store_put_and_verify(source: Path, isolated_home: Path) -> None:
+    status, out, _ = run("store", "put", str(source), "--level", "public")
+    assert status == 0
+    assert f"OK: Stored 'sha256:{DIGEST}' in 'solo-local'." in out
+    blob = (
+        isolated_home
+        / "stores"
+        / "solo"
+        / "blobs"
+        / "sha256"
+        / DIGEST[:2]
+        / DIGEST
+    )
+    assert blob.read_bytes() == DATA
+    status, out, _ = run("store", "put", str(source), "--level", "public")
+    assert status == 0
+    assert "already has" in out
+    status, out, err = run("store", "verify", "sha256:" + DIGEST)
+    assert status == 0
+    assert f"OK: Store 'solo-local' has 'sha256:{DIGEST}'" in out
+    assert "NOTICE: Store 'solo-archive' has no" in out
+    assert err.startswith("WARNING: Store 'solo-s3' is not available")
+
+
+@pytest.mark.usefixtures("example_config")
+def test_store_put_refuses_level_above_limit(
+    source: Path, isolated_home: Path
+) -> None:
+    status, out, err = run(
+        "--workspace",
+        "team",
+        "store",
+        "put",
+        str(source),
+        "--level",
+        "restricted",
+    )
+    assert status == 1
+    assert out == "workspace: team\n"
+    assert "refused level 'restricted'" in err
+    assert not (isolated_home / "stores" / "team").exists()
+
+
+@pytest.mark.usefixtures("example_config")
+def test_store_put_refuses_wrong_digest(source: Path) -> None:
+    status, _, err = run("store", "put", str(source), "--sha256", "0" * 64)
+    assert status == 1
+    assert err.startswith("ERROR: Write to store 'solo-local' was refused")
+
+
+@pytest.mark.usefixtures("example_config")
+def test_store_verify_missing_blob() -> None:
+    status, _, err = run("store", "verify", DIGEST)
+    assert status == 1
+    assert "is missing" in err
+
+
+@pytest.mark.usefixtures("example_config")
+def test_store_verify_bad_digest() -> None:
+    status, _, err = run("store", "verify", "not-a-digest")
+    assert status == 1
+    assert "is not valid" in err
+
+
+def test_module_entry_point_runs() -> None:
+    done = subprocess.run(
+        [sys.executable, "-m", "csarc_skypiea", "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0
+    assert done.stdout.startswith("csarc-skypiea ")
+
+
+def test_store_put_needs_a_primary_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        'default_workspace = "solo"\n'
+        "[workspaces.solo]\n"
+        'classification = ["public"]\n'
+        'stores = ["archive"]\n'
+        "[stores.archive]\n"
+        'kind = "local"\n'
+        'path = "~/archive"\n'
+        'max_level = "public"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(CONFIG_ENV, str(path))
+    status, out, err = run("store", "put", str(source))
+    assert status == 1
+    assert out == "workspace: solo\n"
+    assert "has no primary store" in err

@@ -1,0 +1,40 @@
+{
+  "id": "https://openalex.org/W1000000001",
+  "doi": "https://doi.org/10.5555/closed-example",
+  "title": "A Closed Access Example on Model Evaluation",
+  "display_name": "A Closed Access Example on Model Evaluation",
+  "publication_year": 2024,
+  "publication_date": "2024-03-01",
+  "type": "article",
+  "ids": {
+    "openalex": "https://openalex.org/W1000000001",
+    "doi": "https://doi.org/10.5555/closed-example"
+  },
+  "authorships": [
+    {
+      "author": {
+        "display_name": "Ada Example"
+      }
+    }
+  ],
+  "open_access": {
+    "is_oa": false,
+    "oa_status": "closed",
+    "oa_url": null
+  },
+  "primary_location": {
+    "is_oa": false,
+    "landing_page_url": "https://doi.org/10.5555/closed-example",
+    "pdf_url": null,
+    "version": "publishedVersion"
+  },
+  "best_oa_location": null,
+  "locations": [
+    {
+      "is_oa": false,
+      "landing_page_url": "https://doi.org/10.5555/closed-example",
+      "pdf_url": null,
+      "version": "publishedVersion"
+    }
+  ]
+}
