@@ -33,7 +33,7 @@
 
 ## 待決定（各 ADR 的 Unresolved 彙整）
 
-已決定：名稱 `csarc-skypiea`、授權 Apache-2.0、rag 不包進套件、放在 `Innoguard-Cyber-Arch` 開源、團隊以外的工作區不把筆記和檔案放進 org、本機搜尋用 DuckDB。② 團隊內容 repo 叫 `csarc-skypiea-notes`，不套 repo 公版；① 套公版。
+已決定：名稱 `csarc-skypiea`、授權 Apache-2.0、rag 不包進套件、放在 `Innoguard-Cyber-Arch` 開源、團隊以外的工作區不把筆記和檔案放進 org、本機搜尋用 DuckDB、Python 3.14、來源卡用 YAML（PyYAML，核心唯一的必要依賴）。② 團隊內容 repo 叫 `csarc-skypiea-notes`，不套 repo 公版；① 套公版。
 
 還沒決定：
 
