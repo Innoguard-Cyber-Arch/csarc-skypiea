@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TextIO
 
 from csarc_skypiea import __version__
+from csarc_skypiea.cards import CardError
 from csarc_skypiea.commands import COMMANDS, Command, Context
 from csarc_skypiea.commands.base import WORKSPACE_HELP, common_options
 from csarc_skypiea.config import (
@@ -16,6 +17,9 @@ from csarc_skypiea.config import (
     config_path,
     load_config,
 )
+from csarc_skypiea.identifiers import IdentifierError
+from csarc_skypiea.net import HttpClient, NetworkError, UrllibClient
+from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import StoreError
 
 EXIT_OK = 0
@@ -40,6 +44,12 @@ def build_parser(
         "~/.config/csarc-skypiea/config.toml",
     )
     parser.add_argument("--workspace", default=None, help=WORKSPACE_HELP)
+    parser.add_argument(
+        "--notes",
+        type=Path,
+        default=Path(),
+        help="checkout of the notes repository; default: current folder",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
     for command in commands:
         sub = subparsers.add_parser(
@@ -56,6 +66,7 @@ def main(
     env: Mapping[str, str] | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    http: HttpClient | None = None,
 ) -> int:
     """Run one command and return the exit status.
 
@@ -76,11 +87,31 @@ def main(
     except WorkspaceError as error:
         err.write(f"ERROR: {error}\n")
         return EXIT_ERROR
-    ctx = Context(config, workspace, out, err)
+    ctx = Context(
+        config,
+        workspace,
+        out,
+        err,
+        notes=args.notes,
+        http=UrllibClient() if http is None else http,
+    )
     # message-pattern: allow X1 scripts read the workspace line
     ctx.out(f"workspace: {workspace.name}")
     try:
         return args.handler(ctx, args)
-    except (StoreError, OSError) as error:
+    except (
+        StoreError,
+        CardError,
+        SourceError,
+        NetworkError,
+        IdentifierError,
+        OSError,
+    ) as error:
+        if isinstance(error, CardError):
+            err.write(f"ERROR: {error}\n")
+            for problem in error.problems:
+                # message-pattern: allow X5 one line of the card report
+                err.write(f"  {problem}\n")
+            return EXIT_ERROR
         err.write(f"ERROR: {error}\n")
         return EXIT_ERROR

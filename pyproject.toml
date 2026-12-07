@@ -6,7 +6,7 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.14,<3.15"
-dependencies = []
+dependencies = ["pyyaml>=6.0.2,<7"]
 
 [project.scripts]
 csarc-skypiea = "csarc_skypiea.cli:main"

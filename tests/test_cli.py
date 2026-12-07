@@ -6,6 +6,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 
 import pytest
+from conftest import FakeHttp
 
 from csarc_skypiea.cli import main
 from csarc_skypiea.commands import COMMANDS
@@ -15,9 +16,9 @@ DATA = b"example source file\n"
 DIGEST = hashlib.sha256(DATA).hexdigest()
 
 
-def run(*argv: str) -> tuple[int, str, str]:
+def run(*argv: str, http: FakeHttp | None = None) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
-    status = main(list(argv), stdout=out, stderr=err)
+    status = main(list(argv), stdout=out, stderr=err, http=http or FakeHttp())
     return status, out.getvalue(), err.getvalue()
 
 
@@ -37,6 +38,11 @@ def test_console_script_is_registered() -> None:
 
 ARGV_BY_COMMAND = {
     "workspace": [["workspace"]],
+    "search": [["search", "indirect", "prompt", "injection", "--limit", "2"]],
+    "intake": [["intake", "2302.12173", "--level", "{level}"]],
+    "fetch": [["fetch"]],
+    "queue": [["queue"]],
+    "scan": [["scan", "{folder}"]],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],
@@ -56,16 +62,23 @@ def test_every_command_has_a_workspace_case() -> None:
 )
 @pytest.mark.parametrize("workspace", [None, "solo", "team"])
 def test_output_starts_with_workspace(
-    argv: list[str], workspace: str | None, source: Path
+    argv: list[str],
+    workspace: str | None,
+    source: Path,
+    tmp_path: Path,
+    fake_http: FakeHttp,
 ) -> None:
     level = "open" if workspace == "team" else "public"
-    args = [a.format(source=source, level=level) for a in argv]
+    folder = tmp_path / "drop"
+    folder.mkdir()
+    args = [a.format(source=source, level=level, folder=folder) for a in argv]
+    args = ["--notes", str(tmp_path / "notes"), *args]
     if workspace is not None:
         args = ["--workspace", workspace, *args]
     if args[-2:] == ["verify", DIGEST]:
         run(*args[:-2], "put", str(source), "--level", level)
-    status, out, _ = run(*args)
-    assert status == 0
+    status, out, err = run(*args, http=fake_http)
+    assert status == 0, err
     assert out.splitlines()[0] == f"workspace: {workspace or 'solo'}"
 
 
