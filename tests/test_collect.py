@@ -424,3 +424,104 @@ def test_fake_http_records_every_request(cli: Run, fake_http: FakeHttp) -> None:
     assert not any(
         "mailto" in url or "@" in url for url, _ in fake_http.requests
     )
+
+
+# Manual-download reasons.
+
+
+@pytest.mark.parametrize(
+    ("acm", "arxiv", "reason"),
+    [
+        (401, 404, "login-required"),
+        (403, 404, "fetch-blocked"),
+        (b"<html>sign in</html>", 404, "fetch-blocked"),
+        (404, 404, "not-found"),
+    ],
+)
+def test_fetch_records_a_reason(
+    cli: Run,
+    notes: Path,
+    fake_http: FakeHttp,
+    acm: object,
+    arxiv: object,
+    reason: str,
+) -> None:
+    cli("intake", "2302.12173")
+    fake_http.routes[ACM_PDF] = acm
+    fake_http.routes[ARXIV_PDF] = arxiv
+    cli("fetch")
+    data = card_data(notes)
+    assert (data["status"], data["manual_reason"]) == (
+        "manual-download",
+        reason,
+    )
+
+
+def test_closed_work_is_a_paywall(cli: Run, notes: Path) -> None:
+    cli("intake", CLOSED_DOI)
+    cli("fetch")
+    data = card_data(notes, "example-2024-closed-access-example-model")
+    assert data["manual_reason"] == "paywall"
+
+
+def test_mark_manual_and_grouped_queue(
+    cli: Run, notes: Path, tmp_path: Path
+) -> None:
+    cli("intake", CLOSED_DOI)
+    cli("intake", "2302.12173")
+    status, out, _ = cli(
+        "mark-manual",
+        "example-2024-closed-access-example-model",
+        "--reason",
+        "login-required",
+        "--note",
+        "Needs a library account | tried 2026-12-07",
+    )
+    assert status == 0
+    assert "(login-required)" in out
+    status, out, _ = cli("mark-manual", WORK)
+    assert "(unspecified)" in out
+    markdown = tmp_path / "queue.md"
+    status, out, _ = cli("queue", "--markdown", str(markdown))
+    assert status == 0
+    lines = out.splitlines()
+    assert lines[1] == (
+        "[login-required] the file needs a login or an institution account"
+    )
+    assert lines[3] == "    note: Needs a library account | tried 2026-12-07"
+    assert lines[4] == "[unspecified] no reason recorded"
+    assert lines[-1] == f"OK: Wrote the Markdown list to '{markdown}'."
+    text = markdown.read_text()
+    assert text.startswith("## Manual downloads\n")
+    assert (
+        "### `login-required`: the file needs a login or an institution "
+        "account (1)" in text
+    )
+    assert (
+        "| `w:example-2024-closed-access-example-model` | "
+        "`example-2024-closed-access-example-model.pdf` | "
+        f"<https://doi.org/{CLOSED_DOI}> | "
+        "A Closed Access Example on Model Evaluation | "
+        "Needs a library account \\| tried 2026-12-07 |" in text
+    )
+    assert "### `unspecified`: no reason recorded (1)" in text
+
+
+def test_mark_manual_refuses_downloaded_card(cli: Run) -> None:
+    cli("intake", "2302.12173")
+    cli("fetch")
+    status, _, err = cli("mark-manual", WORK, "--reason", "paywall")
+    assert status == 1
+    assert "its status is 'downloaded'" in err
+
+
+@pytest.mark.usefixtures("waiting")
+def test_scan_clears_the_reason(cli: Run, notes: Path, tmp_path: Path) -> None:
+    assert card_data(notes)["manual_reason"] == "not-found"
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    (drop / f"{SHORT}.pdf").write_bytes(make_pdf("x"))
+    assert cli("scan", str(drop))[0] == 0
+    data = card_data(notes)
+    assert data["status"] == "downloaded"
+    assert "manual_reason" not in data

@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from csarc_skypiea.cards import CardRepository, SourceCard
+from csarc_skypiea.cards import MANUAL_REASONS, CardRepository, SourceCard
 from csarc_skypiea.collect import (
     Sources,
     fetch_card,
@@ -25,6 +25,7 @@ from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import ClassificationError
 
 DEFAULT_TLP = "TLP:RED"
+UNSPECIFIED = "unspecified"
 
 
 def _add_label_options(parser: argparse.ArgumentParser) -> None:
@@ -205,21 +206,110 @@ def run_fetch(ctx: Context, args: argparse.Namespace) -> int:
     return 1 if retry else 0
 
 
-# queue.
+# queue and mark-manual.
+
+
+def configure_queue(parser: argparse.ArgumentParser) -> None:
+    """Add the queue arguments."""
+    parser.add_argument(
+        "--markdown",
+        type=Path,
+        metavar="FILE",
+        help="also write the list as Markdown to FILE",
+    )
+
+
+def _groups(cards: list[SourceCard]) -> list[tuple[str, list[SourceCard]]]:
+    order = [*MANUAL_REASONS, None]
+    waiting = [c for c in cards if c.status == "manual-download"]
+    groups = []
+    for reason in order:
+        members = [c for c in waiting if c.manual_reason == reason]
+        if members:
+            groups.append((reason or UNSPECIFIED, members))
+    return groups
+
+
+def _describe(reason: str) -> str:
+    return MANUAL_REASONS.get(reason, "no reason recorded")
+
+
+def queue_markdown(groups: list[tuple[str, list[SourceCard]]]) -> str:
+    """Return the manual-download list as Markdown, grouped by reason."""
+
+    def cell(text: str) -> str:
+        return text.replace("|", "\\|").replace("\n", " ")
+
+    lines = ["## Manual downloads", ""]
+    for reason, members in groups:
+        lines += [
+            f"### `{reason}`: {_describe(reason)} ({len(members)})",
+            "",
+            "| Card | File name | Link | Title | Note |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for card in members:
+            link = card.landing_url()
+            lines.append(
+                f"| `{card.id}` | `{suggested_name(card)}` | "
+                f"{f'<{link}>' if link else '-'} | {cell(card.title)} | "
+                f"{cell(card.manual_note or '-')} |"
+            )
+        lines.append("")
+    return "\n".join(lines)
 
 
 def run_queue(ctx: Context, args: argparse.Namespace) -> int:
-    """List cards that need a manual download, with file names for scan."""
-    del args
-    cards = CardRepository(ctx.notes).load_all()
-    waiting = [c for c in cards if c.status == "manual-download"]
-    if not waiting:
+    """List cards that need a manual download, grouped by reason."""
+    groups = _groups(CardRepository(ctx.notes).load_all())
+    if not groups:
         ctx.out("NOTICE: No card needs a manual download.")
         return 0
-    for card in waiting:
-        link = card.landing_url() or "-"
-        # message-pattern: allow X5 one row of the queue
-        ctx.out(f"{card.id}  {suggested_name(card)}  {link}  {card.title}")
+    # message-pattern: allow-begin X5 the grouped queue report
+    for reason, members in groups:
+        ctx.out(f"[{reason}] {_describe(reason)}")
+        for card in members:
+            link = card.landing_url() or "-"
+            ctx.out(
+                f"  {card.id}  {suggested_name(card)}  {link}  {card.title}"
+            )
+            if card.manual_note:
+                ctx.out(f"    note: {card.manual_note}")
+    # message-pattern: allow-end
+    if args.markdown is not None:
+        args.markdown.write_text(queue_markdown(groups), encoding="utf-8")
+        ctx.out(f"OK: Wrote the Markdown list to '{args.markdown}'.")
+    return 0
+
+
+def configure_mark_manual(parser: argparse.ArgumentParser) -> None:
+    """Add the mark-manual arguments."""
+    parser.add_argument("card", metavar="WORK_ID", help="card to mark")
+    parser.add_argument(
+        "--reason",
+        choices=tuple(MANUAL_REASONS),
+        help="why a person must download the file",
+    )
+    parser.add_argument("--note", help="free text, for example who tried")
+
+
+def run_mark_manual(ctx: Context, args: argparse.Namespace) -> int:
+    """Put a card on the manual-download list with a reason."""
+    repository = CardRepository(ctx.notes)
+    (card,) = _select(repository.load_all(), [args.card])
+    if card.status not in ("candidate", "manual-download"):
+        raise SourceError(
+            f"Card '{card.id}' was not marked: its status is '{card.status}'. "
+            "Mark only 'candidate' or 'manual-download' cards."
+        )
+    card.status = "manual-download"
+    if args.reason is not None:
+        card.manual_reason = args.reason
+    if args.note is not None:
+        card.manual_note = args.note
+    repository.save(card)
+    reason = card.manual_reason or UNSPECIFIED
+    ctx.out(f"OK: Marked '{card.id}' for manual download ({reason}).")
     return 0
 
 
@@ -285,10 +375,16 @@ INTAKE = Command(
 FETCH = Command(
     "fetch", "download open PDFs into the store", configure_fetch, run_fetch
 )
+MARK_MANUAL = Command(
+    "mark-manual",
+    "put a card on the manual-download list with a reason",
+    configure_mark_manual,
+    run_mark_manual,
+)
 QUEUE = Command(
     "queue",
-    "list sources that need a manual download",
-    lambda p: None,
+    "list sources that need a manual download, grouped by reason",
+    configure_queue,
     run_queue,
 )
 SCAN = Command(

@@ -152,3 +152,17 @@ def test_make_short() -> None:
         == "greshake-2023-not-what-you-ve"
     )
     assert make_short("", [], None) == "untitled"
+
+
+def test_manual_reason_vocabulary_and_status() -> None:
+    card = sample()
+    card.manual_reason = "paywall"
+    with pytest.raises(CardError, match="1 problem"):
+        parse_card(dump_card(card))
+    card.status = "manual-download"
+    card.manual_note = "Publisher charges"
+    assert parse_card(dump_card(card)) == card
+    card.manual_reason = "lost"
+    with pytest.raises(CardError) as caught:
+        parse_card(dump_card(card))
+    assert "'lost' is not one of paywall" in caught.value.problems[0]
