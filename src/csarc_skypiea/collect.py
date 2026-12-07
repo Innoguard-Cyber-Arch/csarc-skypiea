@@ -207,6 +207,7 @@ def attach_file(
     now: datetime,
 ) -> None:
     """Record a stored PDF on ``version`` and mark the card downloaded."""
+    version.fetch_status = None
     if not any(f.sha256 == result.address for f in version.files):
         version.files.append(
             FileRecord(
@@ -247,7 +248,8 @@ def fetch_card(
 
     The card status becomes ``downloaded``, or ``manual-download`` when no
     version has an open PDF. A network failure leaves the status unchanged.
-    The caller saves the card.
+    Each version that the server refused gets a ``fetch_status``, also when
+    fetch then stores a lower-priority version. The caller saves the card.
     """
     notes: list[str] = []
     failed = False
@@ -263,6 +265,7 @@ def fetch_card(
             continue
         if not response.ok:
             statuses.append(response.status)
+            version.fetch_status = fetch_status(response.status)
             notes.append(
                 f"'{version.pdf_url}' returned HTTP {response.status}."
             )
@@ -270,6 +273,7 @@ def fetch_card(
         if not is_pdf(response.body):
             # A web page instead of a PDF is usually a login or bot wall.
             statuses.append(403)
+            version.fetch_status = "fetch-blocked"
             notes.append(f"'{version.pdf_url}' did not return a PDF file.")
             continue
         results = put_everywhere(stores, response.body, card.classification)
@@ -281,6 +285,15 @@ def fetch_card(
     if card.manual_reason is None:
         card.manual_reason = manual_reason(card, statuses)
     return FetchResult(card, "manual-download", notes)
+
+
+def fetch_status(status: int) -> str:
+    """Return the ``fetch_status`` of a version for an HTTP error status."""
+    if status == 401:
+        return "login-required"
+    if status in (403, 429):
+        return "fetch-blocked"
+    return "not-found"
 
 
 def manual_reason(card: SourceCard, statuses: Sequence[int]) -> str:
@@ -301,9 +314,22 @@ def manual_reason(card: SourceCard, statuses: Sequence[int]) -> str:
 # queue and scan.
 
 
-def suggested_name(card: SourceCard) -> str:
-    """Return the file name that scan matches to ``card``."""
+def suggested_name(card: SourceCard, version: Version | None = None) -> str:
+    """Return the file name that scan matches to ``card`` or ``version``."""
+    if version is not None:
+        return f"{card.short}@{version.label}.pdf"
     return f"{card.short}.pdf"
+
+
+def blocked_versions(card: SourceCard) -> list[Version]:
+    """Return the refused versions of a card that has another stored version.
+
+    An example is a publisher PDF that returned HTTP 403 when fetch stored
+    the preprint instead. A person can still get the refused version.
+    """
+    if card.status == "rejected" or not any(v.files for v in card.versions):
+        return []
+    return [v for v in card.versions if v.fetch_status and not v.files]
 
 
 @dataclass

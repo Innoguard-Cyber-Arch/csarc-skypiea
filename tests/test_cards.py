@@ -178,3 +178,17 @@ def test_manual_reason_vocabulary_and_status() -> None:
     with pytest.raises(CardError) as caught:
         parse_card(dump_card(card))
     assert "'lost' is not one of paywall" in caught.value.problems[0]
+
+
+def test_fetch_status_is_optional_and_checked() -> None:
+    card = sample()
+    old = dump_card(card)
+    assert "fetch_status" not in old
+    assert parse_card(old).versions[0].fetch_status is None
+    card.versions[0].fetch_status = "fetch-blocked"
+    assert parse_card(dump_card(card)) == card
+    card.versions[0].fetch_status = "lost"
+    with pytest.raises(CardError) as caught:
+        parse_card(dump_card(card))
+    problem = caught.value.problems[0]
+    assert "versions[0].fetch_status: 'lost' is not one of" in problem
