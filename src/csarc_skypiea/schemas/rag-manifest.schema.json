@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/blob/main/src/csarc_skypiea/schemas/rag-manifest.schema.json",
+  "title": "csarc-skypiea RAG sync manifest",
+  "description": "The documents that each knowledge base of one workspace should hold, and the documents to add, update, and delete since the previous manifest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "workspace", "max_level", "collections"],
+  "properties": {
+    "schema": {"const": 1},
+    "workspace": {"type": "string", "minLength": 1},
+    "max_level": {
+      "description": "The highest level that the knowledge bases hold.",
+      "type": "string",
+      "minLength": 1
+    },
+    "collections": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {"$ref": "#/$defs/collection"}
+    }
+  },
+  "$defs": {
+    "doc_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:@-]+$",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["doc_id", "sha256"],
+      "properties": {
+        "doc_id": {"$ref": "#/$defs/doc_id"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "path": {
+          "description": "The note path in the notes repository.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["doc_id", "sha256", "previous_sha256"],
+      "properties": {
+        "doc_id": {"$ref": "#/$defs/doc_id"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "path": {"type": "string", "minLength": 1},
+        "previous_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "documents", "changes"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "kind": {"enum": ["notes", "sources"]},
+        "documents": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/document"}
+        },
+        "changes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["add", "update", "delete"],
+          "properties": {
+            "add": {"type": "array", "items": {"$ref": "#/$defs/document"}},
+            "update": {"type": "array", "items": {"$ref": "#/$defs/update"}},
+            "delete": {"type": "array", "items": {"$ref": "#/$defs/document"}}
+          }
+        }
+      }
+    }
+  }
+}

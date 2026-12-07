@@ -54,6 +54,7 @@ ARGV_BY_COMMAND = {
     "check": [["check"]],
     "inventory": [["inventory"]],
     "extract": [["extract"]],
+    "rag-manifest": [["rag-manifest", "--output", "{folder}/manifest.json"]],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],
