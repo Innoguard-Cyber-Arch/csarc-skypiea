@@ -32,11 +32,9 @@ def field(value: object, key: str) -> object:
     return value.get(key) if isinstance(value, dict) else None
 
 
-def require_trusted_verification(
-    *args: object, **kwargs: object
-) -> dict[str, object]:
+def require_verified_run(*args: object, **kwargs: object) -> dict[str, object]:
     """Validate hosted evidence through the lazily loaded lifecycle."""
-    return lifecycle().require_trusted_verification(*args, **kwargs)
+    return lifecycle().require_verified_run(*args, **kwargs)
 
 
 def trusted_required_check_runs(
@@ -95,7 +93,7 @@ def find_reusable_evidence(
     matches: list[dict[str, object]] = []
     for check in checks:
         try:
-            evidence = require_trusted_verification(
+            evidence = require_verified_run(
                 github,
                 repo,
                 head_sha,
@@ -303,7 +301,7 @@ def main() -> None:
         write_outputs(args.github_output, outputs)
         emit({**outputs, "evidence": evidence})
         return
-    evidence = require_trusted_verification(
+    evidence = require_verified_run(
         github,
         args.github_repo,
         head_sha,
