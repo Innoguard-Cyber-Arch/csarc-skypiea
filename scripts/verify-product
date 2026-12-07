@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Product verification hook. The template's verify and verify-fast run it
+# (see .csarc/docs/ci-policy.md). It runs the scrub gate on the commits that
+# this branch adds to its base (Issue #8).
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+base="${CSARC_CI_BASE:-main}"
+base="${base#refs/heads/}"
+base_ref=""
+for candidate in "refs/remotes/origin/$base" "refs/heads/$base"; do
+  if git rev-parse --verify --quiet "$candidate^{commit}" >/dev/null; then
+    base_ref="$candidate"
+    break
+  fi
+done
+if [[ -z "$base_ref" ]]; then
+  echo "ERROR: Scrub gate failed: base '$base' is unknown. Run 'git fetch origin $base' or set CSARC_CI_BASE." >&2
+  exit 1
+fi
+merge_base="$(git merge-base "$base_ref" HEAD)"
+python3 scripts/scrub_gate.py --base "$merge_base"

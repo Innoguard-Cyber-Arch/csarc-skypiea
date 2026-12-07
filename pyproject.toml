@@ -50,6 +50,7 @@ include = ["src", "scripts", "tests"]
 
 [tool.pytest.ini_options]
 addopts = "-q --strict-markers"
+pythonpath = ["."]
 testpaths = ["tests"]
 markers = [
   "large: long-running end-to-end coverage reserved for the integrated full gate",
