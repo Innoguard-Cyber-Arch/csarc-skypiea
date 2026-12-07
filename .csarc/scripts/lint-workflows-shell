@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Issue #1318: tools and settings come from this checkout; a trusted
+# check root names the tree it checks in CSARC_VERIFICATION_SUBJECT_ROOT.
+repo_root="$(cd "${CSARC_VERIFICATION_SUBJECT_ROOT:-$script_root}" && pwd)"
+actionlint_bin="$("$script_root/.csarc/scripts/install-tool" actionlint)"
+shellcheck_bin="$("$script_root/.csarc/scripts/install-tool" shellcheck)"
+
+workflow_files=()
+while IFS= read -r -d '' file_path; do
+  workflow_files+=("$file_path")
+done < <(
+  find "$repo_root/.github/workflows" -type f \
+    \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null || true
+)
+# A trusted root uses its own settings (/dev/null if none), never the
+# subject's, and lists the inline suppressions the subject adds.
+actionlint_args=(-shellcheck="$shellcheck_bin")
+shellcheck_args=(--external-sources)
+if [[ "$repo_root" != "$script_root" ]]; then
+  rc="$script_root/.shellcheckrc" config="$script_root/.github/actionlint.yaml"
+  [[ -f "$rc" ]] || rc=/dev/null
+  [[ -f "$config" ]] || config=/dev/null
+  shellcheck_args+=(--rcfile "$rc")
+  actionlint_args+=(-config-file "$config")
+  base="${CSARC_CI_BASE:-}" base="${base#refs/heads/}"
+  if [[ -z "$base" ]]; then
+    echo "NOTICE: Suppression review skipped: CSARC_CI_BASE is unset."
+  elif ! merge_base="$(git -C "$repo_root" merge-base "origin/$base" HEAD 2>/dev/null ||
+    git -C "$repo_root" merge-base "$base" HEAD)"; then
+    echo "ERROR: No merge base: '$base' and HEAD. Fetch more history." >&2
+    exit 2
+  else
+    git -C "$repo_root" diff --no-ext-diff --no-textconv --no-renames -U0 \
+      "$merge_base" HEAD | awk '/^\+\+\+ /{f=substr($0,7);next}
+      /^@@/{split($3,h,",");n=substr(h[1],2)+0;next}
+      /^\+/{if($0~/shellcheck[[:space:]]+disable|zizmor:[[:space:]]*ignore/)
+      printf "::warning file=%s,line=%d::Inline suppression added.\nNOTICE: Inline suppression added: %s:%d.\n",f,n,f,n;n++}'
+  fi
+fi
+if ((${#workflow_files[@]})); then
+  "$actionlint_bin" "${actionlint_args[@]}" "${workflow_files[@]}"
+fi
+# Issue #1680: zizmor audits every workflow and action offline, with no
+# token. Settings come from this checkout's zizmor.yml, never the subject's.
+actions="$(find "$repo_root" \( -name .git -o -name node_modules \) -prune \
+  -o \( -name action.yml -o -name action.yaml \) -print -quit)"
+if ((${#workflow_files[@]})) || [[ -n "$actions" ]]; then
+  zizmor_config=(--no-config)
+  [[ ! -f "$script_root/zizmor.yml" ]] ||
+    zizmor_config=(--config "$script_root/zizmor.yml")
+  zizmor_bin="$("$script_root/.csarc/scripts/install-tool" zizmor)"
+  (cd "$repo_root" && "$zizmor_bin" --offline "${zizmor_config[@]}" .)
+fi
+
+shell_files=()
+while IFS= read -r -d '' file_path; do
+  if IFS= read -r first_line < "$file_path" && \
+    [[ "$first_line" == '#!/usr/bin/env bash' ]]; then
+    shell_files+=("$file_path")
+  fi
+done < <(find "$repo_root/.csarc/scripts" -maxdepth 1 -type f -print0 2>/dev/null || true)
+if ((${#shell_files[@]})); then
+  "$shellcheck_bin" "${shellcheck_args[@]}" "${shell_files[@]}"
+fi

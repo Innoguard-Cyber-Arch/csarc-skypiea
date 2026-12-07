@@ -1,0 +1,811 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Issue #1340: bash reads a script while it runs, so candidate code could
+# rewrite the rest of this file. The group below is parsed whole first.
+# Functions in it run through traps and verification_step.
+# shellcheck disable=SC2329
+{
+
+# control_root holds this entry point and its configuration reader;
+# repo_root is the tree under verification (see verify-fast).
+control_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$control_root/.csarc/scripts/verification-step"
+verification_enter
+pnpm_store_dir="$cache_root/pnpm/store"
+
+record_project_verification_status() {
+  local status_fd="${_CSARC_PROJECT_VERIFICATION_STATUS_FD:-}"
+  if [[ -n "$status_fd" ]]; then
+    if [[ ! "$status_fd" =~ ^[0-9]+$ ]] ||
+      ! printf '%s\n' "$1" >&"$status_fd"; then
+      echo "ERROR: Verification status descriptor is invalid: no write. Unset _CSARC_PROJECT_VERIFICATION_STATUS_FD." >&2
+      exit 1
+    fi
+  fi
+}
+record_project_verification_status not-run
+
+mode="${1:-full}"
+# Issue #1683: `verify project-scanner` runs only the project scanner.
+scanner_only=false
+[[ "$mode" != "project-scanner" ]] || { scanner_only=true; mode=full; }
+if [[ "$mode" != "full" && "$mode" != "go" && "$mode" != "python" &&
+  "$mode" != "python-compatibility" && "$mode" != "release" &&
+  "$mode" != "python-lower-bounds" &&
+  "$mode" != "languages" && "$mode" != "metadata" &&
+  "$mode" != "typescript" && "$mode" != "rust" && "$mode" != "sast" ]]; then
+  echo "ERROR: Unknown mode: '$mode'. Use full|go|python|python-compatibility|python-lower-bounds|release|typescript|rust|sast|languages|metadata." >&2
+  exit 2
+fi
+unset _CSARC_VERIFICATION_BASE _CSARC_VERIFICATION_BASE_SHA
+
+for workflow in .github/workflows/{pr-policy,ci}.yml; do
+  [[ -f "$workflow" ]] || continue
+  if grep -Eq 'secrets\.(CSARC_SYNC_TOKEN|CSARC_ADMIN_TOKEN|GH_ADMIN_TOKEN|ADMIN_TOKEN)' \
+    "$workflow"; then
+    echo "ERROR: $workflow leaks an admin token: the event is untrusted. Remove the secret." >&2
+    exit 1
+  fi
+done
+
+verify_python=true
+verify_typescript="${CSARC_VERIFY_TYPESCRIPT:-false}"
+verify_rust=false
+verify_go=false
+temporary_paths=()
+cleanup() {
+  local path
+  for path in "${temporary_paths[@]:-}"; do
+    [[ -n "$path" ]] && rm -rf "$path"
+  done
+  return 0
+}
+trap cleanup EXIT
+# A check outside verification_step stops the run silently under set -e;
+# name it so csarc update can report the failed step (Issue #1146 AC5).
+trap 'printf "[verify-step] FAILED verify line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
+
+verify_typescript_package_import() (
+  cd "$1"
+  node --input-type=module -e "import('csarc-skypiea')"
+)
+
+verify_typescript_module() {
+  verification_step "Node.js availability" command -v node
+  verification_step "pnpm availability" command -v pnpm
+  verification_step "Node.js version" \
+    test "$(node -p 'Number(process.versions.node.split(".")[0]) >= 24')" = "true"
+  verification_step "pnpm version" test "$(pnpm --version | cut -d. -f1)" = "11"
+  verification_step "TypeScript locked install" \
+    pnpm install --store-dir "$pnpm_store_dir" --frozen-lockfile --ignore-scripts
+  verification_step "TypeScript lint" \
+    pnpm exec biome ci typescript vitest.config.ts package.json
+  verification_step "TypeScript type check" pnpm exec tsc --noEmit
+  verification_step "TypeScript coverage" pnpm exec vitest run --coverage
+  verification_step "TypeScript build" pnpm run build
+  mkdir -p dist
+  find dist -maxdepth 1 -type f -name '.gitignore' -delete
+  find dist -maxdepth 1 -type f -name '*.tgz' -delete
+  verification_step "TypeScript package" pnpm pack --pack-destination dist
+  typescript_tarball="$(find dist -maxdepth 1 -type f -name '*.tgz' -print -quit)"
+  test -n "$typescript_tarball"
+  typescript_install_root="$(mktemp -d)"
+  temporary_paths+=("$typescript_install_root")
+  verification_step "TypeScript isolated install" \
+    pnpm --dir "$typescript_install_root" add \
+    "$repo_root/$typescript_tarball" --store-dir "$pnpm_store_dir" \
+    --ignore-scripts --silent
+  verification_step "TypeScript package import" \
+    verify_typescript_package_import "$typescript_install_root"
+}
+
+
+# Issue #1678: SAST with the pinned Opengrep engine and the rules below,
+# offline. The engine, rules, and exceptions come from the control root;
+# the subject supplies only the files scanned. Inline nosemgrep comments and
+# .semgrepignore never hide a finding. ERROR findings block; the rest are
+# listed (ADR self-hosted-security-coverage).
+verify_sast() {
+  local engine rules
+  engine="$("$checks/install-tool" opengrep)"
+  rules="$(mktemp)"
+  temporary_paths+=("$rules")
+  cat >"$rules" <<'YAML'
+rules:
+- id: csarc.python.shell-injection
+  languages: [python]
+  severity: ERROR
+  message: A shell runs a built command. Pass an argument list without shell=True.
+  pattern-either:
+  - patterns:
+    - pattern: subprocess.$F(..., shell=True, ...)
+    - pattern-not: subprocess.$F("...", ...)
+  - patterns:
+    - pattern-either:
+      - pattern: os.system($X)
+      - pattern: os.popen($X, ...)
+    - pattern-not: os.$F("...", ...)
+- id: csarc.python.code-injection
+  languages: [python]
+  severity: ERROR
+  message: eval or exec runs a non-literal string. Parse the data instead.
+  patterns:
+  - pattern-either:
+    - pattern: eval($X, ...)
+    - pattern: exec($X, ...)
+  - pattern-not: $F("...", ...)
+- id: csarc.python.unsafe-deserialization
+  languages: [python]
+  severity: ERROR
+  message: This loader can run code from its input. Use yaml.safe_load.
+  pattern-either:
+  - pattern: yaml.unsafe_load(...)
+  - pattern: yaml.load(..., Loader=yaml.Loader, ...)
+  - pattern: yaml.load(..., Loader=yaml.UnsafeLoader, ...)
+  - pattern: yaml.load(..., Loader=yaml.FullLoader, ...)
+- id: csarc.python.sql-injection
+  languages: [python]
+  severity: ERROR
+  message: SQL is built from a string. Pass the values as query parameters.
+  pattern-either:
+  - pattern: $C.execute(f"...", ...)
+  - pattern: $C.execute("..." % $V, ...)
+  - pattern: $C.execute("...".format(...), ...)
+  - pattern: $C.execute("..." + $V, ...)
+  - pattern: $C.executemany(f"...", ...)
+- id: csarc.python.tls-verification-off
+  languages: [python]
+  severity: ERROR
+  message: TLS certificate checks are off. Remove verify=False.
+  pattern-either:
+  - pattern: requests.$F(..., verify=False, ...)
+  - pattern: httpx.$F(..., verify=False, ...)
+  - pattern: ssl._create_unverified_context(...)
+- id: csarc.python.pickle
+  languages: [python]
+  severity: WARNING
+  message: pickle runs code from its input. Load only data this program wrote.
+  pattern-either:
+  - pattern: pickle.load(...)
+  - pattern: pickle.loads(...)
+- id: csarc.python.weak-hash
+  languages: [python]
+  severity: WARNING
+  message: MD5 and SHA-1 are broken. Use SHA-256, or pass usedforsecurity=False.
+  patterns:
+  - pattern-either:
+    - pattern: hashlib.md5(...)
+    - pattern: hashlib.sha1(...)
+  - pattern-not: hashlib.$F(..., usedforsecurity=False, ...)
+- id: csarc.python.insecure-temp-file
+  languages: [python]
+  severity: WARNING
+  message: tempfile.mktemp races. Use mkstemp or NamedTemporaryFile.
+  pattern: tempfile.mktemp(...)
+YAML
+  verification_step "Static analysis (SAST)" \
+    python3 -I - "$engine" "$rules" "$check_root" .py .pyi <<'PY'
+import datetime
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+engine, rules, control, *suffixes = sys.argv[1:]
+name = ".csarc/sast-exceptions.json"
+skipped = {".csarc", ".git", ".venv", "build", "dist", "node_modules", "target", "vendor", "venv"}
+today = datetime.datetime.now(datetime.UTC).date()
+
+
+def fail(message):
+    print(f"ERROR: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def exceptions(path):
+    """Return (rule, path, line, expires) for each valid exception, or fail."""
+    if not path.is_file():
+        return []
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))["exceptions"]
+        found = []
+        for entry in entries:
+            # Issue #1826: an optional line narrows the exception to one finding.
+            line = entry.get("line")
+            text = {key: value for key, value in entry.items() if key != "line"}
+            if set(text) != {"rule", "path", "reason", "expires"} or not all(
+                isinstance(value, str) and value.strip() for value in text.values()
+            ):
+                raise ValueError("an entry needs rule, path, reason, and expires")
+            if "line" in entry and (type(line) is not int or line < 1):
+                raise ValueError("line must be a positive whole number")
+            expires = datetime.date.fromisoformat(entry["expires"])
+            if expires > today + datetime.timedelta(days=366):
+                raise ValueError(f"{entry['expires']} is more than a year away")
+            found.append((entry["rule"], entry["path"], line, expires))
+        return found
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        fail(f"SAST exceptions are invalid: {error}. Fix {name} in the base branch.")
+
+
+trusted = Path(control, name)
+allowed = exceptions(trusted)
+copies = [path.read_bytes() if path.is_file() else None for path in (trusted, Path(name))]
+if Path(control).resolve() != Path.cwd().resolve() and copies[0] != copies[1]:
+    print(f"NOTICE: SAST ignores this tree's {name}; a change applies after merge.")
+inside = subprocess.run(
+    ["git", "rev-parse", "--is-inside-work-tree"], capture_output=True, check=False
+)
+if inside.stdout.strip() == b"true":
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        check=False,
+    )
+    if listed.returncode:
+        fail("SAST cannot list files: git failed. Repair the Git work tree.")
+    paths = {os.fsdecode(raw) for raw in listed.stdout.split(b"\0") if raw}
+else:
+    # Issue #1748: `csarc init` verifies a new project before `git init`.
+    paths = set()
+    for top, dirs, files in os.walk("."):
+        dirs[:] = [entry for entry in dirs if entry not in skipped]
+        paths.update(os.path.relpath(os.path.join(top, file)) for file in files)
+targets = sorted(
+    path
+    for path in paths
+    if path.endswith(tuple(suffixes))
+    and not skipped & set(Path(path).parts[:-1])
+    and os.path.isfile(path)
+    and not os.path.islink(path)
+)
+results = []
+for start in range(0, len(targets), 400):
+    run = subprocess.run(
+        [engine, "scan", "--config", rules, "--json", "--quiet", "--disable-nosem",
+         "--disable-version-check", "--no-rewrite-rule-ids", "--",
+         *targets[start:start + 400]],
+        capture_output=True,
+        check=False,
+    )
+    if run.returncode:
+        sys.stderr.write(run.stderr.decode("utf-8", "replace")[-4000:])
+        fail(f"Opengrep failed: exit status {run.returncode}. Read its output above.")
+    report = json.loads(run.stdout)
+    results += report["results"]
+    for error in report["errors"]:
+        print(f"NOTICE: Opengrep skipped part of {error.get('path', 'a file')}: {error.get('type', 'error')}.")
+blocking, used = 0, set()
+for result in sorted(results, key=lambda r: (r["path"], r["start"]["line"], r["check_id"])):
+    rule, path, severity = result["check_id"], result["path"], result["extra"]["severity"]
+    line = result["start"]["line"]
+    where = f"{path}:{line} {rule}"
+    live = [e for e in allowed if e[:2] == (rule, path) and e[2] in (None, line) and e[3] >= today]
+    if live:
+        used.add(live[0][:3])
+        print(f"NOTICE: SAST exception applies until {live[0][3]}: {where}.")
+        continue
+    blocking += severity == "ERROR"
+    print(f"  {severity} {where}: {result['extra']['message']}")
+for rule, path, line, expires in allowed:
+    where = path if line is None else f"{path}:{line}"
+    if expires < today:
+        print(f"WARNING: SAST exception expired on {expires}: {rule} {where}. Fix the finding or renew it.", file=sys.stderr)
+    elif (rule, path, line) not in used:
+        print(f"NOTICE: SAST exception matches nothing: {rule} {where}.")
+print(f"NOTICE: SAST scanned {len(targets)} files and found {len(results)} findings.")
+if blocking:
+    fail(f"SAST found {blocking} blocking findings: severity ERROR. Fix them, or add a reviewed exception to {name}.")
+PY
+}
+# Issue #1325: the import check must load the installed wheel, not a
+# same-named source tree in the current directory.
+wheel_import_check='import pathlib, sys
+import csarc_skypiea as package
+origin = pathlib.Path(package.__file__).resolve()
+if "site-packages" not in origin.parts:
+    sys.exit(f"ERROR: Package import is not from the wheel: {origin}. Install the built wheel.")'
+
+verify_python_module() {
+  python_version="${CSARC_PYTHON_VERSION:-3.14}"
+  export UV_PYTHON="$python_version"
+  verification_step "Locked Python environment" \
+    uv sync --locked --python "$python_version"
+  verification_step "Python formatting" uv run ruff format --check .
+  verification_step "Python lint" uv run ruff check .
+  verification_step "Python type check" uv run ty check
+  # -P: the package must come from the environment, not the current
+  # directory (#1325).
+  verification_step "Python version contract" uv run python -P - <<'PY'
+from importlib import import_module
+from importlib.metadata import version
+
+package_version = getattr(import_module("csarc_skypiea"), "__version__", None)
+installed_version = version("csarc-skypiea")
+if package_version != installed_version:
+    raise SystemExit(
+        "Python package __version__ does not match pyproject.toml: "
+        f"{package_version} != {installed_version}"
+    )
+PY
+
+  verification_step "Python coverage" \
+    uv run pytest --cov --cov-report=term-missing --cov-report=xml
+  compare_branch="${DIFF_COVER_COMPARE_BRANCH:-origin/main}"
+  if ! git rev-parse --verify --quiet "$compare_branch" >/dev/null; then
+    echo "ERROR: Unknown ref: '$compare_branch'. Fix DIFF_COVER_COMPARE_BRANCH." >&2
+    exit 1
+  fi
+  verification_step "Python diff coverage" \
+    uv run diff-cover coverage.xml --compare-branch="$compare_branch" --fail-under=80
+
+  verification_step "Python package build" uv build --clear
+  python_sdist="$(find dist -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
+  test -n "$python_sdist"
+  python_sdist_entries="$(tar -tzf "$python_sdist")"
+  grep -q '/src/csarc_skypiea/' <<<"$python_sdist_entries"
+  if grep -Eq '/(\.github|policies|scripts|tests|typescript)/' <<<"$python_sdist_entries"; then
+    echo "ERROR: Python sdist is too broad: it has CI or test files. Exclude them in pyproject.toml." >&2
+    exit 1
+  fi
+  verification_step "Python package import" \
+    uv run --isolated --no-project --no-config --with ./dist/*.whl \
+    python -P -c "$wheel_import_check"
+  verification_step "Python package metadata" \
+    uv run --isolated --no-project --no-config --with twine twine check dist/*
+}
+
+# Issue #1548: full and the fast `python-lower-bounds` mode share these
+# steps and their failure messages.
+verify_python_lower_bounds() {
+  lower_bounds_root="$(mktemp -d)"
+  temporary_paths+=("$lower_bounds_root")
+  if ! verification_step "Resolve Python dependency lower bounds" \
+    uv pip compile \
+    pyproject.toml \
+    --group dev \
+    --resolution lowest-direct \
+    --python-version "$python_version" \
+    --output-file "$lower_bounds_root/requirements-min.txt"; then
+    echo "ERROR: Lower bounds failed: no resolution on Python $python_version. Raise them in pyproject.toml." >&2
+    exit 1
+  fi
+  uv venv --python "$python_version" "$lower_bounds_root/.venv"
+  if ! verification_step "Install Python dependency lower bounds" \
+    uv pip install \
+    --python "$lower_bounds_root/.venv/bin/python" \
+    --requirements "$lower_bounds_root/requirements-min.txt"; then
+    echo "ERROR: Lower bounds failed: no install on Python $python_version. Raise them in pyproject.toml." >&2
+    exit 1
+  fi
+  verification_step "Install project at Python lower bounds" \
+    uv pip install \
+    --python "$lower_bounds_root/.venv/bin/python" \
+    --no-deps \
+    --editable .
+  verification_step "Check Python lower-bound environment" \
+    uv pip check --python "$lower_bounds_root/.venv/bin/python"
+  # Keep the lower-bound run independent from the primary coverage database.
+  rm -f .coverage .coverage.* coverage.xml
+
+  if ! verification_step "Test Python dependency lower bounds" \
+    "$lower_bounds_root/.venv/bin/python" -P -m pytest \
+    --cov \
+    --cov-report=term-missing \
+    --cov-report=xml; then
+    echo "ERROR: Lower bounds failed: tests fail on Python $python_version. Raise them in pyproject.toml." >&2
+    exit 1
+  fi
+  verification_step "Python lower-bound diff coverage" \
+    "$lower_bounds_root/.venv/bin/diff-cover" coverage.xml \
+    --compare-branch="${compare_branch:-${DIFF_COVER_COMPARE_BRANCH:-origin/main}}" \
+    --fail-under=80
+
+}
+# Issue #1476: full and the `release` mode (fast) share these steps.
+verify_release_versions() {
+  local json_file
+  for json_file in \
+    .csarc/release-please-config.json \
+    .csarc/release-please-manifest.json; do
+    verification_step "JSON syntax: $json_file" \
+      python3 -I -m json.tool "$json_file"
+  done
+  verification_step "Release version consistency" \
+    python3 -I - "$checks/release_phase.py" <<'PY'
+import json
+import runpy
+import sys
+import tomllib
+from pathlib import Path
+
+# .csarc/scripts/release_phase.py's `normalize()` so a Python packaging
+# surface's PEP 440-normalized value (e.g. pyproject.toml's "0.16.0b1")
+# compares equal to every other surface's canonical value (e.g. the release
+# manifest's "0.16.0-beta.1") -- they are the same
+# version, just written differently, not a real mismatch.
+release_phase = runpy.run_path(sys.argv[1])
+normalize = release_phase["normalize"]
+
+versions = {
+    "release manifest": json.loads(
+        Path(".csarc/release-please-manifest.json").read_text(encoding="utf-8")
+    )["."]
+}
+if Path("pyproject.toml").exists():
+    versions["pyproject.toml"] = tomllib.loads(
+        Path("pyproject.toml").read_text(encoding="utf-8")
+    )["project"]["version"]
+if Path("package.json").exists():
+    versions["package.json"] = json.loads(
+        Path("package.json").read_text(encoding="utf-8")
+    )["version"]
+if Path("Cargo.toml").exists():
+    versions["Cargo.toml"] = tomllib.loads(
+        Path("Cargo.toml").read_text(encoding="utf-8")
+    )["package"]["version"]
+# Only the simple release type writes version.txt (Issue #1789).
+config = json.loads(Path(".csarc/release-please-config.json").read_text())
+root = config.get("packages", {}).get(".", {})
+kind = root.get("release-type", config.get("release-type"))
+stale = kind in {"node", "python", "rust"}
+if Path(".csarc/version.txt").exists() and not stale:
+    versions[".csarc/version.txt"] = Path(".csarc/version.txt").read_text(
+        encoding="utf-8"
+    ).strip()
+normalized = {source: normalize(value) for source, value in versions.items()}
+if len(set(normalized.values())) != 1:
+    raise SystemExit(f"Release versions do not match: {versions}")
+print(f"release version: {next(iter(normalized.values()))}")
+PY
+}
+
+if [[ "$mode" == "release" ]]; then
+  verify_release_versions
+  exit 0
+fi
+
+# Issue #1472: the language profile and project metadata checks were
+# separate scripts that only this entry point ran. They read the subject
+# (the current directory) and the control root's settings, as before.
+check_language_profile() {
+  local detected="" declared scan_only=",,"
+  # Issue #1785: a scan-only language needs no manifest, so its manifest is
+  # neither required nor counted as a language module.
+  [[ -f go.mod && "$scan_only" != *,go,* ]] && detected+=,go
+  [[ -f pyproject.toml && "$scan_only" != *,python,* ]] && detected+=,python
+  [[ -f Cargo.toml ]] && detected+=,rust
+  [[ -f package.json && "$scan_only" != *,typescript,* ]] && detected+=,typescript
+  detected="${detected#,}"
+  if [[ "${1:-}" == "--suggest" ]]; then
+    printf '%s\n' "${detected:-ci}"
+    return 0
+  fi
+  # Issue #1792: the trusted reader reads the subject's saved languages, the
+  # setting that its manifests must match; the control root's settings
+  # describe the base, which a pull request that changes languages differs from.
+  if [[ ! -f "$repo_root/.csarc/config.yml" ]]; then
+    echo "ERROR: Settings are missing: no .csarc/config.yml. Run 'csarc update'." >&2
+    return 1
+  fi
+  if ! declared="$(python3 "$checks/csarc_config.py" --config "$repo_root/.csarc/config.yml" languages)"; then
+    if [[ "$repo_root" != "$control_root" ]]; then
+      echo "ERROR: Saved languages are unreadable: the trusted reader rejects the checked settings. Merge the template update that adds the setting into the base first." >&2
+    fi
+    return 1
+  fi
+  if [[ "$declared" != "$detected" ]]; then
+    echo "ERROR: Languages differ: saved '$declared', found '$detected'. Run 'csarc update'." >&2
+    return 1
+  fi
+  printf 'language modules: %s\n' "${declared:-ci}"
+}
+
+reject_placeholder() {
+  if grep -Fq -- "$3" "$1"; then
+    echo "ERROR: $1 has unfinished $2: '$3'. Replace it with real text." >&2
+    metadata_status=1
+  fi
+}
+
+reject_controlled_placeholder() {
+  if awk -v start="<!-- csarc-$3:start -->" -v end="<!-- csarc-$3:end -->" '
+    { sub(/\r$/, "") }
+    $0 == start { controlled = 1; next }
+    $0 == end { controlled = 0; next }
+    controlled {
+      value = tolower($0)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+      if (value == "todo" || value == "tbd" || value == "placeholder") {
+        found = 1
+      }
+    }
+    END { exit !found }
+  ' "$1"; then
+    echo "ERROR: $1 has unfinished $2: a placeholder. Replace it with real text." >&2
+    metadata_status=1
+  fi
+}
+
+check_project_metadata() {
+  local required_file documentation_mode
+  local required_files=(.github/SECURITY.md)
+  metadata_status=0
+  documentation_mode="$(python3 "$checks/csarc_config.py" --config "$control_root/.csarc/config.yml" documentation_mode)"
+  if [[ "$documentation_mode" != "off" ]]; then
+    required_files+=(README.md)
+  fi
+  for required_file in "${required_files[@]}"; do
+    if [[ ! -f "$required_file" ]]; then
+      echo "ERROR: $required_file is missing: metadata needs it. Run 'csarc update' to add it." >&2
+      metadata_status=1
+    fi
+  done
+  ((metadata_status == 0)) || return "$metadata_status"
+  if [[ -f README.md ]]; then
+    reject_placeholder README.md "project description" "A Cyber-Arch project"
+    reject_placeholder README.md "project description" "請在這裡補上主要使用者"
+    reject_placeholder README.md "run command" "請在這裡補上產品最短"
+    reject_placeholder README.md "repository URL" "<repository-url>"
+    reject_placeholder README.md "CI badge" "<org>/<repo>"
+    reject_controlled_placeholder README.md "project description" \
+      "project-description"
+    reject_controlled_placeholder README.md "run command" "project-run-command"
+  fi
+  reject_placeholder .github/SECURITY.md "security reporting channel" \
+    "Project owner: replace"
+  reject_controlled_placeholder .github/SECURITY.md "security reporting channel" \
+    "security-reporting-channel"
+  if [[ -f pyproject.toml ]]; then
+    reject_placeholder pyproject.toml "repository URL" "<repository-url>"
+  fi
+  if [[ -f package.json ]]; then
+    reject_placeholder package.json "repository URL" "<repository-url>"
+  fi
+  python3 "$checks/check_license_metadata.py"
+  return "$metadata_status"
+}
+
+if [[ "$mode" == "languages" ]]; then
+  check_language_profile "${2:-}"
+  exit 0
+fi
+
+if [[ "$mode" == "metadata" ]]; then
+  check_project_metadata
+  exit 0
+fi
+
+if [[ "$mode" == "python" ]]; then
+  if ! $verify_python; then
+    echo "ERROR: Python is off: not in the profile. Add 'python' to 'languages'." >&2
+    exit 2
+  fi
+  verify_python_module
+  exit 0
+fi
+
+if [[ "$mode" == python-* ]]; then
+  if ! $verify_python; then
+    echo "ERROR: Python is off: not in the profile. Add 'python' to 'languages'." >&2
+    exit 2
+  fi
+python_version="${CSARC_PYTHON_VERSION:-3.14}"
+  export UV_PYTHON="$python_version"
+  if [[ "$mode" == python-lower-bounds ]]; then
+    verify_python_lower_bounds
+    exit 0
+  fi
+  verification_step "Locked Python compatibility environment" \
+    uv sync --locked --python "$python_version"
+  verification_step "Python runtime contract" \
+    uv run pytest -m "runtime and not large"
+  verification_step "Python compatibility package build" uv build --clear
+  verification_step "Python compatibility package import" \
+    uv run --isolated --no-project --no-config --with ./dist/*.whl \
+    python -P -c "$wheel_import_check"
+  verification_step "Python compatibility package metadata" \
+    uv run --isolated --no-project --no-config --with twine twine check dist/*
+exit 0
+fi
+
+if [[ "$mode" == "typescript" ]]; then
+  if [[ "$verify_typescript" != "true" ]]; then
+    echo "ERROR: TypeScript is off: not in the profile. Add 'typescript' to 'languages'." >&2
+    exit 2
+  fi
+  verify_typescript_module
+  exit 0
+fi
+
+if [[ "$mode" == "go" ]]; then
+  if ! $verify_go; then
+    echo "ERROR: Go is off: not in the profile. Add 'go' to 'languages'." >&2
+    exit 2
+  fi
+  verify_go_module
+  exit 0
+fi
+
+if [[ "$mode" == "rust" ]]; then
+  if ! $verify_rust; then
+    echo "ERROR: Rust is off: not in the profile. Add 'rust' to 'languages'." >&2
+    exit 2
+  fi
+  verify_rust_module
+  exit 0
+fi
+
+if $scanner_only; then
+  echo "ERROR: Project scanner is off: no project_scanner_command. Set it with csarc update --data." >&2
+  exit 2
+fi
+
+if [[ "$mode" == "sast" ]]; then
+  verify_sast
+  exit 0
+fi
+
+"${subject[@]}" "$checks/check-update-conflicts"
+verification_step "Message pattern check" "$checks/check-message-style"
+"${subject[@]}" "$checks/verify-dependencies"
+verification_step "Dependency existence check" \
+  "${subject[@]}" python3 -I "$checks/dependency_existence.py"
+check_project_metadata
+check_language_profile
+# Repository-template self-tests run in the template's own CI, never in a
+# generated project's verification.
+"${subject[@]}" "$checks/lint-workflows-shell"
+verification_step "GitHub Actions pin check" \
+  python3 "$checks/check_action_pins.py" --root .
+verify_sast
+
+if $verify_python; then
+  verify_python_module
+fi
+
+if [[ "$verify_typescript" == "true" ]]; then
+  verify_typescript_module
+fi
+
+if $verify_rust; then
+  verify_rust_module
+fi
+
+if $verify_go; then
+  verify_go_module
+fi
+
+
+# Issue #1325: trusted helpers run in an isolated interpreter (-I), so
+# neither the subject's files in the current directory nor its virtual
+# environment or uv settings can replace a standard-library module.
+platform_python=(python3 -I)
+# SPEC-012: docs/portal stays within the docs package rules.
+if [[ -d docs/portal ]]; then
+  verification_step "Portal docs check" \
+    "${platform_python[@]}" "$checks/check-portal-docs"
+fi
+verification_step "Specification validation" \
+  "${platform_python[@]}" "$checks/spec_to_issue.py" validate
+test -f docs/adr/README.md
+# The Durable Project Memory map lives in a CSARC-owned document; the
+# project-owned docs/README.md is never checked (Issue #1146 AC4).
+memory_map=.csarc/docs/documentation-policy.md
+grep -q 'Durable Project Memory' "$memory_map"
+grep -q 'Spec-Driven Development' "$memory_map"
+grep -q 'Architecture Decision Records' "$memory_map"
+grep -q 'Test-Driven Development' "$memory_map"
+grep -q 'Behavior-Driven Development' "$memory_map"
+grep -q 'docs/decisions/' "$memory_map"
+verification_step "Generated configuration contract" \
+  "${platform_python[@]}" - "$checks/csarc_config.py" "$control_root" "$repo_root" <<'PY'
+import runpy
+import sys
+
+# The reader comes from check_root; the subject's settings are checked.
+load_config = runpy.run_path(sys.argv[1])["load_config"]
+
+config = load_config()
+# Issues #1792 and #1800: a staged control set is the base's render, so a
+# subject that changes languages or scan_only_languages cannot match it here.
+# The language check compares the subject's saved languages with its
+# manifests instead.
+if sys.argv[2] != sys.argv[3]:
+    config = {
+        **config,
+        "languages": ["python"],
+        "scan_only_languages": [],
+    }
+expected_languages = set(["python"])
+if set(config.get("languages", [])) != expected_languages:
+    raise SystemExit("Configured languages do not match the rendered template")
+if set(config.get("scan_only_languages", [])) != set([]):
+    raise SystemExit("Configured scan-only languages do not match the rendered template")
+if config.get("governance_mode") not in {"managed", "observe"}:
+    raise SystemExit("governance_mode must be managed or observe")
+if set(config.get("lifecycle", [])) - {"issues", "milestones"}:
+    raise SystemExit("lifecycle contains an unsupported capability")
+if config.get("container") is not False:
+    raise SystemExit("Configured container does not match the rendered template")
+PY
+for json_file in \
+  .csarc/policies/repository.json \
+  .csarc/policies/issue-creation.json \
+  .csarc/policies/security-scanning.json \
+  .csarc/policies/actions.json \
+  .csarc/policies/labels.json \
+  .csarc/policies/rulesets.json \
+  .csarc/policies/rulesets-required-checks.json; do
+  verification_step "JSON syntax: $json_file" \
+    "${platform_python[@]}" -m json.tool "$json_file"
+done
+verify_release_versions
+test -x .csarc/scripts/apply-repository-settings.sh
+test -x .csarc/scripts/pr_lifecycle.py
+grep -q '.csarc/scripts/pr_lifecycle.py' .csarc/docs/agent-workflow.md
+grep -q '^## PR lifecycle single-writer$' .csarc/docs/ci-policy.md
+grep -q '^## 版本、發版、交付與部署矩陣$' .csarc/docs/ci-policy.md
+verification_step "PR writer ownership" \
+  "${platform_python[@]}" "$checks/pr_lifecycle.py" scan-writers --root .
+
+test -f AGENTS.md
+test "$(cat .claude/CLAUDE.md)" = "@../AGENTS.md"
+# project_mode is immutable provenance, rendered once (SPEC-009).
+template_mode="existing"
+# The step selection reads check_root's settings (#1318).
+verification_check_controls
+documentation_mode="$("${platform_python[@]}" "$control_root/.csarc/scripts/csarc_config.py" \
+  --config "$check_root/.csarc/config.yml" documentation_mode)"
+if [[ "$template_mode" == "new" && "$documentation_mode" != "off" ]]; then
+  test "$(wc -l < AGENTS.md)" -le 200
+  required_readme_headings=(
+"特色"
+    "安裝"
+    "快速開始"
+    "文件"
+    "相容性"
+    "授權"
+)
+  for heading in "${required_readme_headings[@]}"; do
+    if ! grep -qFx "## $heading" README.md; then
+      echo "ERROR: README.md lacks a section: '## $heading'. Add that heading." >&2
+      exit 1
+    fi
+  done
+fi
+unsupported_instruction_paths=(
+  .cursorrules
+  .windsurfrules
+  .clinerules
+  GEMINI.md
+  .github/copilot-instructions.md
+  .cursor/rules
+  .claude/rules
+)
+for unsupported_path in "${unsupported_instruction_paths[@]}"; do
+  test ! -e "$unsupported_path"
+done
+
+verification_step "Final secret scan" "${subject[@]}" "$checks/scan-secrets"
+
+if $verify_python; then
+  verify_python_lower_bounds
+fi
+verified_hook="$(verification_project_hook '')"
+if [[ -n "$verified_hook" ]]; then
+  record_project_verification_status started
+  if verification_step "Project verification hook" \
+    verification_run_project_hook "$verified_hook"; then
+    record_project_verification_status passed
+  else
+    hook_status=$?
+    record_project_verification_status failed
+    exit "$hook_status"
+  fi
+fi
+# This is the generated project's full-verification path. Scoped modes exit
+# earlier; reaching this point means every selected check and any optional
+# project verification hook passed.
+}; exit

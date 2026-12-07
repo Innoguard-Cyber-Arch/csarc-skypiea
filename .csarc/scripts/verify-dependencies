@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Issue #1318: tools and settings come from this checkout; a trusted
+# check root names the tree it checks in CSARC_VERIFICATION_SUBJECT_ROOT.
+repo_root="$(cd "${CSARC_VERIFICATION_SUBJECT_ROOT:-$script_root}" && pwd)"
+osv_scanner="${CSARC_OSV_SCANNER:-$("$script_root/.csarc/scripts/install-tool" osv-scanner)}"
+if [[ ! -x "$osv_scanner" ]]; then
+  echo "ERROR: OSV-Scanner is unusable: '$osv_scanner' is not executable. Run 'chmod +x' on it." >&2
+  exit 1
+fi
+
+cd "$repo_root"
+# A trusted root reads its own OSV settings, never the subject's.
+scan=(scan source)
+if [[ "$repo_root" != "$script_root" ]]; then
+  config=/dev/null
+  [[ ! -f "$script_root/osv-scanner.toml" ]] || config="$script_root/osv-scanner.toml"
+  scan+=(--config "$config")
+fi
+# Issue #1582: scan every supported lockfile in the tree, not only the root
+# ones. Git-ignored files and vendored or tool trees are skipped.
+lockfiles=()
+while IFS= read -r -d '' path; do
+  path="${path#./}"
+  case "${path##*/}" in
+    uv.lock | pnpm-lock.yaml | package-lock.json | yarn.lock | Cargo.lock | go.mod) ;;
+    *) continue ;;
+  esac
+  if [[ -f "$path" && ! "/$path" =~ /(\.git|node_modules|\.venv|venv|target|vendor)/ ]]; then
+    lockfiles+=(--lockfile "$path")
+  fi
+done < <(
+  if [[ "$(git rev-parse --show-toplevel 2>/dev/null)" == "$(pwd -P)" ]]; then
+    git ls-files -z --cached --others --exclude-standard
+  else
+    find . -type f -print0
+  fi | LC_ALL=C sort -z -u
+)
+if [[ "${#lockfiles[@]}" -eq 0 ]]; then
+  # A project that selects no language declares it has no dependencies.
+  settings=(python3 "$script_root/.csarc/scripts/csarc_config.py" --config "$script_root/.csarc/config.yml")
+  languages="$("${settings[@]}" languages)"
+  if [[ -z "$languages" ]]; then
+    # Issue #1785: scan-only languages need no lockfile; OSV scans one
+    # when it exists.
+    scan_only="$("${settings[@]}" scan_only_languages)"
+    if [[ -n "$scan_only" ]]; then
+      echo "NOTICE: OSV scan skipped: no lockfile to scan for scan-only languages '$scan_only'."
+      exit 0
+    fi
+    echo "NOTICE: OSV scan skipped: no lockfile, and '.csarc/config.yml' selects no language."
+    exit 0
+  fi
+  echo "ERROR: Dependency scan found no lockfile: languages '$languages' need one for OSV-Scanner. Commit the lockfile, or clear 'languages' in '.csarc/config.yml' and run 'csarc update'." >&2
+  exit 1
+fi
+# Issue #1679: extra arguments, such as an output format, go to the scanner.
+exec "$osv_scanner" "${scan[@]}" "$@" "${lockfiles[@]}"

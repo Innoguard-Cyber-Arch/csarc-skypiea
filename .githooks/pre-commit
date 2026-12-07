@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Block machine-local paths in added lines (Issue #1817).
+
+One pattern list and one checker serve two callers:
+
+  .githooks/pre-commit                    check the staged diff
+  .githooks/pre-commit --files-json FILE  check GitHub pull request files
+                                          ('-' reads standard input)
+
+Install the hook once per clone with `git config core.hooksPath .githooks`.
+The PR policy runs the second form from the trusted base, so a clone
+without the hook is still checked. Only added lines count, so existing
+content never fails. A pattern followed by a `<placeholder>`, such as
+`/home/<user>`, is not a hit. A file that must keep path strings, such as
+a test fixture, is exempt when one line of `.machine-path-allowlist` at
+the repository root matches its repository-relative path as a glob (`*`
+also matches `/`; `#` starts a comment).
+
+Shared verbatim between `.githooks/` and `template/.githooks/`; keep both
+copies byte-identical. This file must parse under the Python 3.12 grammar
+and use only the standard library.
+"""
+
+import argparse
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+ALLOWLIST = ".machine-path-allowlist"
+# Each `[/]` keeps the pattern source itself from matching. A lookbehind
+# skips URL paths such as `example.com/home/x`; a lookahead skips a
+# following `<placeholder>`.
+PATTERNS = re.compile(
+    "|".join(
+        (
+            r"(?<![\w.-])/Users[/](?!<)",
+            r"(?<![\w.-])/home[/][a-z_][a-z0-9_-]*",
+            r"~[/]dev(?![\w-]|/<)",
+            r"\$(?:HOME|\{HOME\})[/]dev(?![\w-]|/<)",
+            r"(?<![\w.-])/private[/](?:var|tmp)[/](?!<)",
+            r"(?<![\w.-])/var[/]folders[/](?!<)",
+            r"(?i:\b[a-z]:(?:\\\\|\\|/)Users)(?![\w-]|(?:\\\\|\\|/)<)",
+        )
+    )
+)
+# The rest of the path after a hit, shown so the reader can find it.
+TAIL = re.compile(r"[^\s'\"`<>(){}\[\],;|]*")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+Hit = tuple[str, int, str]
+
+
+def added_lines(patch: str) -> Iterator[tuple[int, str]]:
+    """Yield the new line number and text of each added line in a patch."""
+    number = 0
+    for line in patch.splitlines():
+        if match := HUNK.match(line):
+            number = int(match.group(1))
+        elif line.startswith("+"):
+            yield number, line[1:]
+            number += 1
+        elif line.startswith(" "):
+            number += 1
+
+
+def hits(path: str, patch: str) -> Iterator[Hit]:
+    """Yield each machine-local path that a patch adds to `path`."""
+    for number, text in added_lines(patch):
+        for match in PATTERNS.finditer(text):
+            tail = TAIL.match(text, match.end())
+            shown = match.group() + (tail.group() if tail else "")
+            yield path, number, shown[:120]
+
+
+def allowed(path: str, globs: Iterable[str]) -> bool:
+    """Return whether one allowlist glob matches the repository path."""
+    return any(fnmatch.fnmatchcase(path, glob) for glob in globs)
+
+
+def parse_allowlist(text: str) -> list[str]:
+    """Return the globs of an allowlist, without comments or blank lines."""
+    lines = (line.split("#", 1)[0].strip() for line in text.splitlines())
+    return [line for line in lines if line]
+
+
+def git(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+    """Run one Git command in `root` and capture its output."""
+    return subprocess.run(  # noqa: S603
+        ["git", "-C", str(root), *arguments],  # noqa: S607
+        capture_output=True,
+        check=False,
+    )
+
+
+def unquote(name: str) -> str:
+    """Return a path that Git printed in C-style quotes as plain text."""
+    if not name.startswith('"'):
+        return name
+    raw = name[1:-1].encode("latin-1", "backslashreplace")
+    return raw.decode("unicode_escape").encode("latin-1").decode("utf-8")
+
+
+def split_diff(text: str) -> Iterator[tuple[str, str]]:
+    """Yield each new path and its hunks from a `git diff` output."""
+    path, hunks = "", []
+    for line in [*text.splitlines(), "diff --git"]:
+        if line.startswith("diff --git"):
+            if path and hunks:
+                yield path, "\n".join(hunks)
+            path, hunks = "", []
+        elif not hunks and line.startswith("+++ "):
+            name = unquote(line[4:])
+            path = name[2:] if name.startswith("b/") else ""
+        elif path and (hunks or line.startswith("@@")):
+            hunks.append(line)
+
+
+def staged(root: Path) -> tuple[list[Hit], list[str]]:
+    """Return hits in the staged diff, and the files left unchecked."""
+    allowlist = git(root, "show", f":{ALLOWLIST}")
+    globs = parse_allowlist(
+        allowlist.stdout.decode("utf-8", "replace")
+        if allowlist.returncode == 0
+        else ""
+    )
+    diff = git(
+        root,
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--cached",
+        "--find-renames",
+        "--unified=0",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ).stdout.decode("utf-8", "replace")
+    found: list[Hit] = []
+    for name, patch in split_diff(diff):
+        if not allowed(name, globs):
+            found.extend(hits(name, patch))
+    return found, []
+
+
+def pull_files(text: str) -> list[dict[str, object]]:
+    """Return GitHub pull request files from a stream of JSON values.
+
+    Accepts one array, the `--slurp` pages that the PR policy reads (an
+    array of arrays), or a stream of objects, one per line.
+    """
+    decoder = json.JSONDecoder()
+    files: list[dict[str, object]] = []
+    position = 0
+    text = text.strip()
+    while position < len(text):
+        value, position = decoder.raw_decode(text, position)
+        while position < len(text) and text[position].isspace():
+            position += 1
+        stack = [value]
+        while stack:
+            item = stack.pop(0)
+            if isinstance(item, list):
+                stack[:0] = item
+            elif isinstance(item, dict):
+                files.append(item)
+    return files
+
+
+def pull_request(root: Path, text: str) -> tuple[list[Hit], list[str]]:
+    """Return hits in pull request file patches, and unchecked files."""
+    files = pull_files(text)
+    base = root / ALLOWLIST
+    globs = parse_allowlist(base.read_text("utf-8") if base.is_file() else "")
+    # Globs the pull request itself adds also count; reviewers see them.
+    for item in files:
+        if item.get("filename") == ALLOWLIST:
+            patch = str(item.get("patch") or "")
+            globs += parse_allowlist(
+                "\n".join(t for _, t in added_lines(patch))
+            )
+    found: list[Hit] = []
+    unchecked: list[str] = []
+    for item in files:
+        name = str(item.get("filename") or "")
+        if item.get("status") == "removed" or allowed(name, globs):
+            continue
+        patch = item.get("patch")
+        if isinstance(patch, str):
+            found.extend(hits(name, patch))
+        elif item.get("additions"):
+            unchecked.append(name)
+    return found, unchecked
+
+
+def main(argv: list[str]) -> int:
+    """Check the staged diff, or pull request files; return 1 on a hit."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--files-json", help="GitHub pull files JSON; '-' is stdin"
+    )
+    arguments = parser.parse_args(argv)
+    top = git(Path.cwd(), "rev-parse", "--show-toplevel").stdout.strip()
+    root = Path(top.decode()) if top else Path.cwd()
+    if arguments.files_json is None:
+        found, unchecked = staged(root)
+    elif arguments.files_json == "-":
+        found, unchecked = pull_request(root, sys.stdin.read())
+    else:
+        text = Path(arguments.files_json).read_text("utf-8")
+        found, unchecked = pull_request(root, text)
+    for name in unchecked:
+        sys.stdout.write(
+            f"NOTICE: Machine-local path check skipped '{name}': GitHub "
+            "returned no patch for it.\n"
+        )
+    for path, number, shown in found:
+        sys.stderr.write(
+            f"ERROR: Machine-local path: '{path}:{number}' adds '{shown}'. "
+            "Remove it or use a repository-relative path, "
+            "'git rev-parse --show-toplevel', an environment variable, or a "
+            "placeholder such as '<user>', not another local path; list a "
+            f"fixture's path glob in '{ALLOWLIST}'.\n"
+        )
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

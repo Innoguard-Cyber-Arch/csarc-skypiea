@@ -2,8 +2,8 @@
 
 - **狀態：**Proposed
 - **日期：**2026-12-07
-- **來源 Issue：**尚未建立（POC 建立 repo 後補上）
-- **實作 PR：**尚未建立
+- **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
+- **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
 
 ## 問題與限制
 
@@ -52,6 +52,15 @@
 
 ownership：本套件的維護者負責這些 ADR；之後每次改分層，都要更新本 ADR。
 
+## repo 歸屬（2026-12-07）
+
+- 本套件放在 org `Innoguard-Cyber-Arch`，以開源釋出。
+- 名稱是 `csarc-skypiea`，見 [csarc-skypiea-naming-and-architecture](csarc-skypiea-naming-and-architecture.md)。本系列 ADR 內文的「本套件」都指它。
+- 授權用 Apache-2.0（2026-12-07）：外部貢獻有明確的專利授權與專利報復條款，也明寫不授權商標。相依套件（DuckDB、Docling 為 MIT，Haystack、Qdrant 為 Apache-2.0）都相容。
+- 團隊工作區的筆記 repo 是 org 裡的 private repo；PDF 放 R2。
+- 團隊以外的工作區，筆記 repo 和檔案不放進 org，由各自的擁有者保管；本套件只透過 `config.toml` 指到它們。
+- 因為要開源，repo 內不能有任何內部資訊：主機名稱、路徑、內部代號、客戶資料、Issue 編號以外的內部連結。push 前要先過一道檢查（做法類似 bibliopolis 的 scrub gate）。
+
 ## 評估過的替代方案
 
 - 直接用 bibliopolis-open 當引擎：它只做視覺化，不管檔案、版本、工作區、分級；而且還在早期、只有一位作者。也決定不直接引用它。
@@ -63,13 +72,3 @@ ownership：本套件的維護者負責這些 ADR；之後每次改分層，都�
 
 - 如果開源後有某一層不適合公開，就拆成另一個套件，並更新本 ADR。
 - 如果 Zotero 或 papis 之後支援工作區與分級，重新比較。
-
-## repo 歸屬（2026-12-07）
-
-- 本套件放在 org `Innoguard-Cyber-Arch`，以開源釋出。
-- 名稱是 `csarc-skypiea`，見 [csarc-skypiea-naming-and-architecture](csarc-skypiea-naming-and-architecture.md)。本系列 ADR 內文的「本套件」都指它。
-- 授權用 Apache-2.0（2026-12-07）：外部貢獻有明確的專利授權與專利報復條款，也明寫不授權商標。相依套件（DuckDB、Docling 為 MIT，Haystack、Qdrant 為 Apache-2.0）都相容。
-- 團隊工作區的筆記 repo 是 org 裡的 private repo；PDF 放 R2。
-- 團隊以外的工作區，筆記 repo 和檔案不放進 org，由各自的擁有者保管；本套件只透過 `config.toml` 指到它們。
-- 因為要開源，repo 內不能有任何內部資訊：主機名稱、路徑、內部代號、客戶資料、Issue 編號以外的內部連結。push 前要先過一道檢查（做法類似 bibliopolis 的 scrub gate）。
-

@@ -1,6 +1,18 @@
 # 文件地圖
 
-csarc-skypiea 目前只有設計文件。所有 ADR 的狀態都是 `Proposed`，「來源 Issue」和「實作 PR」之後補上。
+本專案用 **Durable Project Memory（持久化專案記憶）** 保存跨 session、跨 agent 與跨時間都要留下的專案知識。
+
+| 問題 | Canonical source |
+| --- | --- |
+| 現在必須做到什麼？ | `docs/specs/` 的 living Spec-Driven Development（SDD）契約 |
+| 為什麼這樣選？ | `docs/adr/` 的 Architecture Decision Records（ADR） |
+| 何時提案與交付？ | GitHub Issue、PR 與 commit |
+| 行為是否仍成立？ | Test-Driven Development（TDD）、Behavior-Driven Development（BDD）、CI 與 release evidence |
+| Agent 如何開始？ | `AGENTS.md` 與本頁 |
+
+從舊版公版更新的專案可能仍有 project-owned `docs/decisions/`；搜尋時一併讀取，新紀錄寫入 `docs/adr/`，不自動搬移或覆寫既有內容。
+
+目前只有設計文件，所有 ADR 的狀態都是 `Proposed`，以 Issue #1 和 PR #2 收進本 repo。
 
 ## Decision records
 
@@ -30,9 +42,21 @@ csarc-skypiea 目前只有設計文件。所有 ADR 的狀態都是 `Proposed`�
 3. 網頁擷取要不要送外部存證（例如 Wayback Machine）：送出就公開了。
 4. 團隊的 rag 服務搬到獨立 repo 的時程。
 
-## 其他文件
+## 其他入口
 
-| 文件 | 內容 |
+| 類型 | 路徑 |
 | --- | --- |
-| [bibliopolis-open-review](bibliopolis-open-review.md) | bibliopolis-open 的選型研究，以及可以借用和要小心的地方 |
-| [architecture-workspaces-and-repos.png](assets/architecture-workspaces-and-repos.png) | 架構圖（`.svg` 是同一張圖的原始檔，改圖時改 SVG 再匯出 PNG） |
+| Delivery Milestone 格式 | `.csarc/docs/milestone-description.md` |
+| 文件治理 | `.csarc/docs/documentation-policy.md` |
+| 架構圖 | `docs/assets/architecture-workspaces-and-repos.png`；`.svg` 是原始檔，改圖時改 SVG 再匯出 PNG |
+| bibliopolis-open 選型研究 | `docs/bibliopolis-open-review.md` |
+
+## 維護方式
+
+1. 先讀相關 current spec，再搜尋 ADR、既有 `docs/decisions/` 與 open／closed Issues。
+2. 在 work item 記錄已確認的限制、替代方案與舊決策 disposition。
+3. 以 scoped PR 更新 current spec、ADR 與對外文件；不保存完整聊天逐字稿或未確認推論。
+
+## 手冊與內部發布
+
+模板不提供手冊，也不代管內部文件網站。手冊或說明文件要在組織內部發布時，交給 csarc-devops 維護，或交給未來獨立的內部實驗網站。文件只寫入口名稱與路徑，不寫網站的主機名稱。

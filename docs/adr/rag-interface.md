@@ -2,8 +2,8 @@
 
 - **狀態：**Proposed
 - **日期：**2026-12-07
-- **來源 Issue：**尚未建立（POC 建立 repo 後補上）
-- **實作 PR：**尚未建立
+- **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
+- **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
 
 ## 問題與限制
 
@@ -31,6 +31,10 @@
 
 ownership 與驗證：呈現層的維護者負責同步清單；rag 端的拉取功能由 rag 的 repo 負責。測試驗證清單的 ID 格式、分級過濾，以及刪除項目確實出現在清單裡。
 
+## Unresolved
+
+- rag 搬到獨立 repo 的時程還沒排。
+
 ## 評估過的替代方案
 
 - 全部放一個知識庫，用 metadata 區分：rag 目前不支援自訂 metadata；而且一個知識庫混了工作區，分級很難把關。
@@ -45,7 +49,3 @@ ownership 與驗證：呈現層的維護者負責同步清單；rag 端的拉取
 
 - rag 支援頁碼和自訂欄位以後，把頁碼、分級、工作區寫進 metadata，引用就能精確到頁。
 - 如果 rag 搬到獨立 repo 的時程延後，團隊工作區的同步暫時只做清單和乾跑。
-
-## Unresolved
-
-- rag 搬到獨立 repo 的時程還沒排。

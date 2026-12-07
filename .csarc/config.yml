@@ -1,0 +1,32 @@
+# CSARC repository settings (SPEC-009 schema 2). Change them only through csarc update --data KEY=VALUE.
+_commit: ca950759711c62a03e05b9819f4c74b506f7cccb
+_src_path: https://github.com/Innoguard-Cyber-Arch/csarc-repo-template.git
+backup_owner: ''
+code_owner: ''
+container: false
+copilot_review: allowed
+coverage_mode: diff
+coverage_threshold: 80
+documentation_languages: zh-tw+en
+documentation_mode: content-only
+enable_codeql: true
+github_project_url: ''
+governance_mode: managed
+languages:
+- python
+lifecycle:
+- issues
+- milestones
+project_maturity: early
+project_owner: matheme-justyn
+project_verification_hook: ''
+python_floor: latest
+release_ownership: verification-only
+release_trigger: main
+scheduled_checks:
+- governance-drift
+- dependency-scan
+schema_version: 2
+security_reporting_channel: mailto:justyn.jt.chen@tw.ey.com
+verification_mode_private: hosted
+verification_mode_public: hosted
