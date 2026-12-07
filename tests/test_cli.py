@@ -58,6 +58,7 @@ ARGV_BY_COMMAND = {
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],
         ["store", "range", DIGEST, "--length", "7"],
+        ["store", "get", DIGEST],
     ],
 }
 

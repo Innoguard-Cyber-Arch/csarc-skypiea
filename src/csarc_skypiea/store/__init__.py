@@ -22,6 +22,7 @@ from csarc_skypiea.store.addressing import (
     parse_digest,
 )
 from csarc_skypiea.store.backend import Backend
+from csarc_skypiea.store.cache import BlobCache, CacheLimitError, local_copy
 from csarc_skypiea.store.content import (
     Classification,
     ContentStore,
@@ -50,7 +51,9 @@ from csarc_skypiea.store.s3 import S3Backend, Transport
 __all__ = [
     "DIGEST_PREFIX",
     "Backend",
+    "BlobCache",
     "BlobNotFoundError",
+    "CacheLimitError",
     "Classification",
     "ClassificationError",
     "ContentStore",
@@ -72,6 +75,7 @@ __all__ = [
     "blob_key",
     "derived_key",
     "derived_prefix",
+    "local_copy",
     "open_store",
     "parse_digest",
 ]

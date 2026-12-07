@@ -170,3 +170,20 @@ def test_select_without_default(tmp_path: Path) -> None:
     with pytest.raises(WorkspaceError, match="No workspace selected"):
         config.select_workspace()
     assert config.select_workspace("solo").name == "solo"
+
+
+def test_cache_defaults_and_errors(tmp_path: Path) -> None:
+    from csarc_skypiea.config import DEFAULT_CACHE_BYTES, parse_config
+
+    config = parse_config({}, tmp_path / "c.toml")
+    assert config.cache.max_bytes == DEFAULT_CACHE_BYTES
+    assert config.cache.path.is_absolute()
+    with pytest.raises(ConfigError) as caught:
+        parse_config(
+            {"cache": {"path": "relative", "max_bytes": 0, "size": 1}},
+            tmp_path / "c.toml",
+        )
+    issues = {i.location: i.message for i in caught.value.issues}
+    assert "absolute path" in issues["cache.path"]
+    assert "positive integer" in issues["cache.max_bytes"]
+    assert "unknown key" in issues["cache.size"]

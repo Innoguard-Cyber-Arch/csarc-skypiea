@@ -7,10 +7,12 @@ from pathlib import Path
 from csarc_skypiea.commands.base import Command, Context, common_options
 from csarc_skypiea.store import (
     DIGEST_PREFIX,
+    BlobCache,
     BlobNotFoundError,
     ContentStore,
     StoreError,
     StoreUnavailableError,
+    local_copy,
     open_store,
     parse_digest,
 )
@@ -19,7 +21,7 @@ DEFAULT_LINK_SECONDS = 900
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
-    """Add the ``put``, ``verify``, ``link``, and ``range`` subcommands."""
+    """Add the ``put``, ``verify``, ``get``, ``link``, and ``range`` actions."""
     actions = parser.add_subparsers(dest="action", required=True)
     put = actions.add_parser(
         "put",
@@ -40,6 +42,12 @@ def configure(parser: argparse.ArgumentParser) -> None:
         help="check a blob against its digest in every workspace store",
     )
     verify.add_argument("digest", help="sha256 digest of the blob")
+    get = actions.add_parser(
+        "get",
+        parents=[common_options()],
+        help="make checked local copies of blobs, through the cache",
+    )
+    get.add_argument("digests", nargs="+", metavar="DIGEST", help="sha256")
     link = actions.add_parser(
         "link",
         parents=[common_options()],
@@ -73,6 +81,8 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
     """Run the selected subcommand."""
     if args.action == "put":
         return put(ctx, args.file, args.level, args.sha256)
+    if args.action == "get":
+        return get_copies(ctx, args.digests)
     if args.action == "link":
         return link(ctx, args.digest, args.expires, args.store)
     if args.action == "range":
@@ -133,9 +143,9 @@ def _open(
         if (name is None or c.name == name) and (kind is None or c.kind == kind)
     ]
     if not configs:
-        wanted = f"'{name}'" if name else f"of kind '{kind}'"
+        wanted = f" '{name}'" if name else f" of kind '{kind}'" if kind else ""
         raise StoreError(
-            f"Workspace '{ctx.workspace.name}' has no store {wanted}. "
+            f"Workspace '{ctx.workspace.name}' has no store{wanted}. "
             "Run 'csarc-skypiea workspace' to list its stores."
         )
     stores = []
@@ -147,6 +157,19 @@ def _open(
                 raise
             ctx.err(f"WARNING: {error}")
     return stores
+
+
+def get_copies(ctx: Context, digests: list[str]) -> int:
+    """Print a checked local path for each blob, in configuration order."""
+    stores = _open(ctx, None, None)
+    cache = BlobCache(ctx.config.cache.path, ctx.config.cache.max_bytes)
+    for digest in digests:
+        path, store = local_copy(stores, cache, digest)
+        ctx.out(
+            f"OK: '{DIGEST_PREFIX}{parse_digest(digest)}' from "
+            f"'{store.name}' is at '{path}'."
+        )
+    return 0
 
 
 def link(ctx: Context, digest: str, expires: int, name: str | None) -> int:

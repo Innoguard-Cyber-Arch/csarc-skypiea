@@ -55,6 +55,20 @@ csarc-skypiea store range sha256:<hex> --start 0 --length 65536 --out part.bin
 - `store link` 印出一個短效連結（S3 presigned URL，1 秒到 7 天，預設 900 秒）。拿到連結的人可以用 HTTP Range 只拉需要的部分，不用下載整個檔案。本機 store 不能發連結。
 - `store range` 用 Range 請求讀一段，並印出花了多少時間。伺服器忽略 Range、回整個檔案時會報錯。
 
+### 多個 store 與本機快取
+
+- 一個工作區可以設好幾個 store。`store put` 寫到每個 `primary = true` 的 store；讀取依工作區 `stores` 清單的順序找，第一個有這個檔案的 store 為準。
+- `store get <雜湊>...` 依同樣的順序找檔案，印出本機路徑。本機 store 的檔案驗證雜湊後直接用；S3 store 的檔案先拉進本機快取。一次給多個雜湊就是整批預載。
+- 快取預設在 `~/.cache/csarc-skypiea`，上限 5 GiB，可以在設定檔改：
+
+```toml
+[cache]
+path = "~/.cache/csarc-skypiea"
+max_bytes = 5368709120
+```
+
+- 每次從快取讀都重算 sha256，不符就刪掉重拉。超過上限時，最久沒讀的檔案先刪。單一檔案比上限還大時不放進快取，並報錯。
+
 ## 收集來源
 
 來源卡放在筆記 repo 的 `sources/`，一個作品一張 YAML。指令預設把目前資料夾當成筆記 repo，`--notes` 可以換。
