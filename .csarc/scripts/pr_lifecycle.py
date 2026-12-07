@@ -215,8 +215,8 @@ def __getattr__(name: str) -> object:
 declared_required_contexts = _hosted_only("declared_required_contexts")
 non_required_check_failures = _hosted_only("non_required_check_failures")
 require_successful_checks = _hosted_only("require_successful_checks")
-require_trusted_dependabot_head = _hosted_only(
-    "require_trusted_dependabot_head"
+require_verified_dependabot_head = _hosted_only(
+    "require_verified_dependabot_head"
 )
 
 
@@ -2853,7 +2853,7 @@ def authenticated_dependabot_commit(
             else {}
         )
         child, child_reason, _, _ = (
-            dependabot_auth.trusted_sync_child_candidate(
+            dependabot_auth.sync_child_candidate_from_base(
                 pull,
                 commit,
                 chain[0],
@@ -3224,7 +3224,7 @@ def merge_snapshot(  # noqa: C901
             github, repo, pull, str(head_sha), str(lease["base_sha"])
         )
     elif require_dependabot_head:
-        dependabot_head = require_trusted_dependabot_head(
+        dependabot_head = require_verified_dependabot_head(
             github, repo, pull, str(head_sha), str(lease["base_sha"])
         )
     elif head_ref.startswith("dependabot/"):

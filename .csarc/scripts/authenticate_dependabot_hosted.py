@@ -19,7 +19,7 @@ else:
 
 authenticated_dependabot_head = library.authenticated_dependabot_head
 dependabot_sync_eligibility = library.dependabot_sync_eligibility
-trusted_sync_child_candidate = library.trusted_sync_child_candidate
+sync_child_candidate_from_base = library.sync_child_candidate_from_base
 validated_dependabot_snapshot = library.validated_dependabot_snapshot
 
 
@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
             child_reason,
             sync_sha,
             dependabot_sha,
-        ) = trusted_sync_child_candidate(
+        ) = sync_child_candidate_from_base(
             pull_request,
             commit,
             parent_commit,
