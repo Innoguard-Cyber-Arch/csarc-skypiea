@@ -225,7 +225,7 @@ def _github_actions_commit(
     return True, "", parent_sha
 
 
-def trusted_sync_child_candidate(
+def sync_child_candidate_from_base(
     pull_request: dict[str, Any],
     commit: dict[str, Any],
     sync_commit: dict[str, Any],

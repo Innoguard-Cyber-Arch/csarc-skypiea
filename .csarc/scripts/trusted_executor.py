@@ -288,9 +288,9 @@ def load_plan(path: Path) -> dict[str, object] | None:
 
 def self_test_report(
     *,
-    trusted_plan: dict[str, object] | None,
+    base_plan: dict[str, object] | None,
     candidate_plan: dict[str, object] | None,
-    trusted_ownership: str,
+    base_ownership: str,
     candidate_ownership: str,
     changed_files: list[str],
 ) -> list[str]:
@@ -308,24 +308,24 @@ def self_test_report(
             "Candidate changes trusted control files (effective only after "
             "merge): " + ", ".join(changed_gate)
         )
-    if trusted_plan is None:
+    if base_plan is None:
         lines.append("Trusted plan is unavailable; no comparison was made.")
         return lines
     if candidate_plan is None:
         lines.append("Candidate router produced no readable plan.")
     else:
         for key in ("tier", "scopes", "run_project"):
-            trusted_value = trusted_plan.get(key)
+            base_value = base_plan.get(key)
             candidate_value = candidate_plan.get(key)
-            if trusted_value != candidate_value:
+            if base_value != candidate_value:
                 lines.append(
-                    f"Router difference {key}: trusted={trusted_value!r} "
+                    f"Router difference {key}: trusted={base_value!r} "
                     f"candidate={candidate_value!r}"
                 )
-    if trusted_ownership != candidate_ownership:
+    if base_ownership != candidate_ownership:
         lines.append(
             "Config reader difference release_ownership: "
-            f"trusted={trusted_ownership!r} candidate={candidate_ownership!r}"
+            f"trusted={base_ownership!r} candidate={candidate_ownership!r}"
         )
     if len(lines) == 1 + bool(changed_gate):
         lines.append("Candidate router and config reader agree with trusted.")
@@ -1300,8 +1300,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     compare.add_argument("--candidate-root", type=Path, required=True)
     compare.add_argument("--router-args", type=Path, required=True)
-    compare.add_argument("--trusted-plan", type=Path, required=True)
-    compare.add_argument("--trusted-ownership", default="")
+    compare.add_argument(
+        "--trusted-plan",
+        dest="base_plan",
+        metavar="TRUSTED_PLAN",
+        type=Path,
+        required=True,
+    )
+    compare.add_argument(
+        "--trusted-ownership",
+        dest="base_ownership",
+        metavar="TRUSTED_OWNERSHIP",
+        default="",
+    )
     compare.add_argument("--changed-files", type=Path)
     compare.add_argument("--summary", type=Path)
     reader = commands.add_parser(
@@ -1375,9 +1386,9 @@ def main(argv: list[str] | None = None) -> int:
             args.candidate_root.resolve(), router_args
         )
     lines = self_test_report(
-        trusted_plan=load_plan(args.trusted_plan),
+        base_plan=load_plan(args.base_plan),
         candidate_plan=candidate_plan,
-        trusted_ownership=args.trusted_ownership,
+        base_ownership=args.base_ownership,
         candidate_ownership=candidate_ownership,
         changed_files=read_changed_files(args.changed_files),
     )
