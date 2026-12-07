@@ -20,7 +20,7 @@ pdf = ["pypdf>=6,<7"]
 [dependency-groups]
 dev = [
   "coverage[toml]>=7.10,<8",
-  "diff-cover>=9.7,<12",
+  "diff-cover>=9.7,<13",
   "ty==0.0.76",
   "pypdf>=6,<7",
   "pytest>=8.4,<10",
