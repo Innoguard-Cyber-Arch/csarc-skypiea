@@ -21,7 +21,7 @@ csarc-skypiea store put paper.pdf --level personal
 csarc-skypiea store verify sha256:<hex>
 ```
 
-- 每個指令輸出的第一行都是 `workspace: <名稱>`。沒給 `--workspace` 時用 `default_workspace`。
+- 每個指令輸出的第一行都是 `workspace: <名稱>`，加 `--json` 時例外（見 [JSON 輸出](#json-輸出)）。沒給 `--workspace` 時用 `default_workspace`。
 - 本機 store 把檔案放在 `<path>/blobs/sha256/<前兩碼>/<雜湊>`，寫入後設為唯讀、不再修改；雜湊不符就拒絕寫入。
 - 衍生檔放在 `<path>/derived/<來源雜湊>/<種類>/`，`provenance.json` 記錄產生的工具和版本。
 - 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
@@ -129,7 +129,7 @@ jobs:
 
 - 給了 `--levels` 就不讀設定檔。這時一定要加 `--store-check skip`，因為沒有設定檔就不知道有哪些 store。
 - `--levels` 只接受等級名稱：英文字母、數字、`.`、`_`、`-`。路徑、`key=value` 設定、憑證參照、空白項目或重複的等級都會報錯，所以這份清單放不進設定或憑證。
-- 輸出的第一行是 `workspace: -`；加 `--workspace <名稱>` 時印那個名稱。
+- 輸出的第一行是 `workspace: -`；加 `--workspace <名稱>` 時印那個名稱。加 `--json` 時，這個名稱放在 JSON 的 `workspace` 鍵。
 - `<版本>` 用含 `--levels` 的版本，也就是 v0.2.0 之後的版本；actions 照慣例固定在完整的 commit SHA。
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
@@ -158,7 +158,7 @@ csarc-skypiea queue --island prompt-injection
 - `island conclude <島代號> <結論筆記>` 把島標成 `concluded`，結論筆記的路徑相對於島的資料夾，必須是已經存在的 `.md`。結案的島還在，仍然列得出來。
 - `island archive` 把島標成 `archived`。封存的島不出現在 `island list` 和 `queue` 的預設輸出；只在封存島上的卡，`queue` 也不列，加 `--all` 才列出。資料夾不搬、不刪，筆記的連結不會斷。`island reopen` 把結案或封存的島改回 `active`。沒有刪島的指令：要刪就用 git 刪資料夾，在 PR 裡審。
 - `island show` 算出這座島的來源卡、主題、待人工下載的佇列、島上筆記的引用和進度：卡數、已存檔、已抽全文、被島上筆記引用的卡、沒有引用的段落數，長期島另外列檢視週期。這些都是算出來的，不寫回 `island.yaml`。`--skip-store` 不讀 store，已存檔和已抽全文顯示 `not checked`。
-- `inventory --island` 和 `queue --island` 只列這座島的卡。
+- `inventory --island` 和 `queue --island` 只列這座島的卡。`island list`、`island show` 加 `--json` 時印成一份 JSON，鍵見下面的「JSON 輸出」。
 
 `island.yaml` 的欄位：
 
@@ -195,8 +195,34 @@ csarc-skypiea layout --max-level personal
 - 房子是一張來源卡，帶狀態：`stored`（store 裡有檔案）、`empty`（空屋）、`queued`（等人工下載，附原因）、`warning`（卡不存在，或 `check` 對這張卡、這座島上的這張卡報了問題）。房子也記被島上幾份筆記引用；卡的每個版本是房子裡的一個房間。
 - 版面 JSON 只有卡 ID、版本 ID、島代號、分級名稱、幾何和狀態，沒有標題、研究問題、主題名稱或其他文字。路和房子的主題寫成編號，就是 `island show` 列出的主題順序，從 0 開始。
 - 封存的島預設不畫，加 `--all` 才畫；`--island` 只畫那一座島，封存的也可以。`--max-level` 不畫高於這個等級的卡；版面標出它包含的卡中最高的等級，卡的等級不是工作區的等級、或卡不存在時，當成最高等級。
-- 輸出只有 JSON，不印 `workspace:` 那一行，工作區寫在 JSON 的 `workspace`。同樣的輸入產生逐位元組相同的輸出。JSON Schema 在 [`src/csarc_skypiea/schemas/layout.schema.json`](src/csarc_skypiea/schemas/layout.schema.json)，`schema` 是格式版本，目前是 `1`。
+- 輸出只有 JSON，加不加 `--json` 都一樣；和其他命令的 `--json` 一樣不印 `workspace:` 那一行，工作區寫在 JSON 的 `workspace`。同樣的輸入產生逐位元組相同的輸出。JSON Schema 在 [`src/csarc_skypiea/schemas/layout.schema.json`](src/csarc_skypiea/schemas/layout.schema.json)，`schema` 是格式版本，目前是 `1`。
 - 島變成城邦的比喻參考 bibliopolis-open（MIT，copper0722）的概念；版面引擎、格式和數值都是本套件自己設計的，沒有使用它的程式、格式或演算法。
+
+## JSON 輸出
+
+`workspace`、`inventory`、`queue`、`check`、`island list`、`island show` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
+
+```bash
+csarc-skypiea workspace --json
+csarc-skypiea inventory --skip-store --json
+csarc-skypiea queue --json
+csarc-skypiea check --store-check skip --json
+csarc-skypiea island list --all --json
+csarc-skypiea island show prompt-injection --json
+```
+
+- stdout 只有一份 JSON，不印 `workspace: <名稱>` 那一行；工作區名稱放在 `workspace` 鍵。
+- 每份都帶 `schema`，目前是 `1`。鍵改了意思或拿掉時才升版，新增鍵不升版。
+- 鍵依字母排序，縮排兩格。清單的順序固定：卡和版本依作品 ID 排序；`queue` 的 `groups` 照文字輸出的原因順序，`unspecified` 在最後；`check` 的 `errors`、`warnings` 照文字輸出的順序。同樣的輸入產生逐位元組相同的輸出。
+- JSON 只放文字輸出已經有的資料，不多帶卡上的其他欄位，例如 TLP 和識別碼。`workspace` 只列目前工作區的 store。
+- 各命令的鍵：
+  - `workspace`：`classification`、`notes`、`stores`；每個 store 有 `name`、`kind`、`max_level`、`primary`。
+  - `inventory`：`cards`；每張卡有 `id`、`status`、`classification`、`versions`、`files`、`files_in_store`。加 `--skip-store` 時 `files_in_store` 是 `null`。
+  - `queue`：`groups` 和 `blocked`。每組有 `reason`、`description`、`cards`，卡有 `id`、`file_name`、`link`、`title`、`note`；`blocked` 的每個版本有 `id`、`file_name`、`link`、`title`、`fetch_status`、`description`。沒有連結或說明時是 `null`。`--json` 不能和 `--markdown` 一起用。
+  - `check`：`ok`、`cards`、`notes`、`islands`（檢查了幾張卡、幾則筆記、幾座格式正確的島）、`errors`、`warnings`。結束碼和文字輸出相同，有錯時是 1。錯誤和警告只放在 JSON 裡，不另外印到 stderr；store 無法使用的警告照樣印到 stderr。
+  - `island list`：`islands` 和 `archived_hidden`（沒列出的封存島數）。每座島有 `code`、`title`、`kind`、`status`、`cards`、`review_due`，依島代號排序。
+  - `island show`：`island`（`code`、`title`、`question`、`kind`、`status`、`created`、`review_every`、`last_reviewed`、`conclusion`，`conclusion` 是相對於筆記 repo 的路徑）、`progress`、`cards`、`topics`、`queue`、`citations`。卡和進度裡的 `stored`、`extracted` 在加 `--skip-store` 時是 `null`；找不到來源卡的卡 `missing` 是 `true`。
+- 設定有錯或命令失敗時，stdout 沒有 JSON，錯誤照樣印到 stderr，結束碼是 1。
 
 ## RAG 同步清單
 

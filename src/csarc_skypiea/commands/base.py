@@ -1,16 +1,28 @@
 """Shared types for CLI commands."""
 
 import argparse
+import dataclasses
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TextIO
+from typing import Any, ClassVar, Protocol, TextIO
 
 from csarc_skypiea.config import Config, StoreConfig, Workspace
 from csarc_skypiea.net import HttpClient, UrllibClient
 from csarc_skypiea.store import ContentStore, StoreError, open_store
 
 WORKSPACE_HELP = "workspace to use instead of 'default_workspace'"
+# The version of the ``--json`` output. Raise it when a key changes meaning
+# or goes away; adding a key keeps the version.
+JSON_SCHEMA = 1
+JSON_HELP = "print the result as JSON instead of text"
+
+
+class DataclassInstance(Protocol):
+    """Any dataclass instance."""
+
+    __dataclass_fields__: ClassVar[dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -35,6 +47,14 @@ class Context:
     def err(self, line: str) -> None:
         """Write one line to standard error."""
         self.stderr.write(line + "\n")
+
+    def json(self, data: DataclassInstance) -> None:
+        """Write ``data``, a dataclass, as the ``--json`` document."""
+        document = json_document(self.workspace.name, data)
+        self.stdout.write(
+            json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True)
+            + "\n"
+        )
 
     def stores(self) -> tuple[StoreConfig, ...]:
         """Return the stores of the current workspace in read order."""
@@ -85,3 +105,21 @@ def common_options() -> argparse.ArgumentParser:
         "--workspace", default=argparse.SUPPRESS, help=WORKSPACE_HELP
     )
     return parser
+
+
+def add_json_option(parser: argparse.ArgumentParser) -> None:
+    """Add ``--json``, which prints the result as one JSON document."""
+    parser.add_argument("--json", action="store_true", help=JSON_HELP)
+
+
+def json_document(workspace: str, data: DataclassInstance) -> dict[str, Any]:
+    """Return the ``--json`` document for ``data``, a dataclass.
+
+    The document has the keys of ``data`` plus ``schema`` and
+    ``workspace``. It holds only what the text output shows.
+    """
+    return {
+        "schema": JSON_SCHEMA,
+        "workspace": workspace,
+        **dataclasses.asdict(data),
+    }

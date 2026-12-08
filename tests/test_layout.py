@@ -732,6 +732,8 @@ def test_layout_prints_one_json_document(cli: Run) -> None:
     assert document["schema"] == 1
     assert document["workspace"] == "solo"
     assert out == dump_layout(document)
+    # '--json' is accepted like on other commands and changes nothing.
+    assert cli("layout", "--json")[1] == out
 
 
 @pytest.mark.usefixtures("workspace")

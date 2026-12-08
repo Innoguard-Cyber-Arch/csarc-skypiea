@@ -1,21 +1,27 @@
 """The ``layout`` command: print the island layout JSON of the workspace.
 
 The command prints what :func:`csarc_skypiea.layout.workspace_layout`
-returns. The output is one JSON document, so the command does not print
-the ``workspace:`` line; the document has a ``workspace`` key instead.
+returns. JSON is the only output: ``--json`` is accepted like on other
+commands but changes nothing. As with ``--json``, the command does not
+print the ``workspace:`` line; the document has a ``workspace`` key.
+
+The document is not written with ``Context.json()``: that method takes a
+dataclass and sets ``schema`` to the ``--json`` version, while the layout
+document carries the version of its own format and JSON Schema.
 """
 
 import argparse
 
-from csarc_skypiea.commands.base import Command, Context
+from csarc_skypiea.commands.base import Command, Context, add_json_option
 from csarc_skypiea.layout import dump_layout, workspace_layout
 from csarc_skypiea.store import StoreUnavailableError, open_store
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
     """Add the layout arguments."""
-    # The output is always JSON; cli.main reads this to leave out the
-    # workspace line.
+    add_json_option(parser)
+    # The output is always JSON, with or without '--json'; cli.main reads
+    # this default to leave out the workspace line.
     parser.set_defaults(json=True)
     parser.add_argument(
         "--island",
