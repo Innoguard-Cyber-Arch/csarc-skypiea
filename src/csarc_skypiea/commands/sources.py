@@ -1,11 +1,19 @@
 """Commands that collect sources: search, intake, fetch, queue, and scan."""
 
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
 
-from csarc_skypiea.cards import MANUAL_REASONS, CardRepository, SourceCard
+from csarc_skypiea.cards import (
+    FETCH_STATUSES,
+    MANUAL_REASONS,
+    CardRepository,
+    SourceCard,
+    Version,
+)
 from csarc_skypiea.collect import (
     Sources,
+    blocked_versions,
     fetch_card,
     intake_record,
     lookup,
@@ -26,6 +34,7 @@ from csarc_skypiea.store import ClassificationError
 
 DEFAULT_TLP = "TLP:RED"
 UNSPECIFIED = "unspecified"
+BLOCKED_HEADING = "another version is stored; fetch could not get these"
 
 
 def _add_label_options(parser: argparse.ArgumentParser) -> None:
@@ -230,11 +239,18 @@ def _groups(cards: list[SourceCard]) -> list[tuple[str, list[SourceCard]]]:
     return groups
 
 
+def _blocked(cards: list[SourceCard]) -> list[tuple[SourceCard, Version]]:
+    return [(c, v) for c in cards for v in blocked_versions(c)]
+
+
 def _describe(reason: str) -> str:
     return MANUAL_REASONS.get(reason, "no reason recorded")
 
 
-def queue_markdown(groups: list[tuple[str, list[SourceCard]]]) -> str:
+def queue_markdown(
+    groups: list[tuple[str, list[SourceCard]]],
+    blocked: Sequence[tuple[SourceCard, Version]] = (),
+) -> str:
     """Return the manual-download list as Markdown, grouped by reason."""
 
     def cell(text: str) -> str:
@@ -256,13 +272,34 @@ def queue_markdown(groups: list[tuple[str, list[SourceCard]]]) -> str:
                 f"{cell(card.manual_note or '-')} |"
             )
         lines.append("")
+    if blocked:
+        lines += [
+            f"### `blocked-version`: {BLOCKED_HEADING} ({len(blocked)})",
+            "",
+            "| Version | File name | Link | Title | Fetch status |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for card, version in blocked:
+            link = card.landing_url()
+            lines.append(
+                f"| `{version.id}` | `{suggested_name(card, version)}` | "
+                f"{f'<{link}>' if link else '-'} | {cell(card.title)} | "
+                f"`{version.fetch_status}` |"
+            )
+        lines.append("")
     return "\n".join(lines)
 
 
 def run_queue(ctx: Context, args: argparse.Namespace) -> int:
-    """List cards that need a manual download, grouped by reason."""
-    groups = _groups(CardRepository(ctx.notes).load_all())
-    if not groups:
+    """List cards that need a manual download, grouped by reason.
+
+    Versions that fetch could not get, on cards with another stored
+    version, follow in their own group.
+    """
+    cards = CardRepository(ctx.notes).load_all()
+    groups = _groups(cards)
+    blocked = _blocked(cards)
+    if not groups and not blocked:
         ctx.out("NOTICE: No card needs a manual download.")
         return 0
     # message-pattern: allow-begin X5 the grouped queue report
@@ -275,9 +312,18 @@ def run_queue(ctx: Context, args: argparse.Namespace) -> int:
             )
             if card.manual_note:
                 ctx.out(f"    note: {card.manual_note}")
+    if blocked:
+        ctx.out(f"[blocked-version] {BLOCKED_HEADING}")
+    for card, version in blocked:
+        link = card.landing_url() or "-"
+        name = suggested_name(card, version)
+        ctx.out(f"  {version.id}  {name}  {link}  {card.title}")
+        status = version.fetch_status or ""
+        ctx.out(f"    fetch_status: {status}: {FETCH_STATUSES[status]}")
     # message-pattern: allow-end
     if args.markdown is not None:
-        args.markdown.write_text(queue_markdown(groups), encoding="utf-8")
+        text = queue_markdown(groups, blocked)
+        args.markdown.write_text(text, encoding="utf-8")
         ctx.out(f"OK: Wrote the Markdown list to '{args.markdown}'.")
     return 0
 

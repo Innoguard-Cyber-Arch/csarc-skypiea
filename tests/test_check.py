@@ -146,8 +146,24 @@ def test_clean_repository_passes(cli: Run) -> None:
     assert status == 0, err
     assert out.splitlines() == [
         "workspace: solo",
-        "OK: Checked 1 source cards and 1 notes.",
+        "OK: Checked 1 source card and 1 note.",
     ]
+
+
+@pytest.mark.usefixtures("clean")
+def test_check_summary_uses_plurals(cli: Run, notes: Path) -> None:
+    CardRepository(notes).save(make_card("beta-2024", title="Beta"))
+    write_note(notes, "beta.md", LABELS + "No citations.\n")
+    status, out, err = cli("check")
+    assert status == 0, err
+    assert out.splitlines()[-1] == "OK: Checked 2 source cards and 2 notes."
+    for path in (notes / "sources").glob("*.yaml"):
+        path.unlink()
+    for path in (notes / "notes").glob("*.md"):
+        path.unlink()
+    status, out, err = cli("check")
+    assert status == 0, err
+    assert out.splitlines()[-1] == "OK: Checked 0 source cards and 0 notes."
 
 
 def test_every_problem_is_listed(

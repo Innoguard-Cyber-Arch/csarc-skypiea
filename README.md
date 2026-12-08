@@ -48,11 +48,12 @@ max_level = "personal"
 - 憑證讀不到時，那個 store 跳過並警告（`check`、`store verify`）；寫入目標是那個 store 時直接報錯。
 
 ```bash
-csarc-skypiea store link sha256:<hex> --expires 900
+csarc-skypiea store link sha256:<hex> --expires 900 --to "審稿人 A"
 csarc-skypiea store range sha256:<hex> --start 0 --length 65536 --out part.bin
 ```
 
 - `store link` 印出一個短效連結（S3 presigned URL，1 秒到 7 天，預設 900 秒）。拿到連結的人可以用 HTTP Range 只拉需要的部分，不用下載整個檔案。本機 store 不能發連結。
+- 每發一個連結，`store link` 就在 `~/.local/state/csarc-skypiea/links.jsonl` 加一行 JSON：發出時間（`issued`）、到期時間（`expires`、`expires_seconds`）、工作區、store、檔案雜湊（`sha256`）和 `--to` 填的對象（`to`）。紀錄不含連結網址、簽章和憑證，外流也打不開檔案。檔案只有自己能讀寫。沒給 `--to` 時照樣發連結，`to` 記成 `null` 並發出警告。紀錄寫不進去時不印連結。
 - `store range` 用 Range 請求讀一段，並印出花了多少時間。伺服器忽略 Range、回整個檔案時會報錯。
 
 ### 多個 store 與本機快取
@@ -85,7 +86,8 @@ csarc-skypiea scan ~/Downloads/papers
 - `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
 - `intake` 接受 DOI、arXiv ID 或 URL，從 arXiv 和 OpenAlex 補書目。DOI、arXiv ID（不含版本號）、OpenAlex ID 或 URL 相同時，更新同一張卡，不另建；只有標題相同時不合併，在卡上記 `possible_duplicates` 並發出警告。沒給 `--level`、`--tlp` 時，卡標成工作區最高等級和 `TLP:RED`。
 - `fetch` 依正式版、接受稿、預印本的順序找開放取用的 PDF，確認檔頭是 PDF 後寫進 primary store，並把 sha256 記在該版本。都找不到時，狀態改成「待人工下載」（`manual-download`）；連線失敗時狀態不變，之後再跑一次。
-- `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。
+- 某個版本的 PDF 連結被伺服器拒絕時，`fetch` 在那個版本記 `fetch_status`，即使後來改存了其他版本也一樣：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；其他錯誤是 `not-found`。例如正式版回 403、改存預印本時，卡上看得出正式版被擋。那個版本之後存進檔案，`fetch_status` 就清掉。舊卡沒有這個欄位，照常讀取。
+- `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。已經存了其他版本、但有版本記了 `fetch_status` 的作品，另列在 `blocked-version` 一組，建議檔名是 `<短碼>@<版本標記>.pdf`，`scan` 會把檔案存到那個版本。
 - 待人工下載的卡用 `manual_reason` 記原因，`manual_note` 記自由文字說明。原因只有四種：`paywall`（需要付費）、`login-required`（要登入或機構帳號）、`not-found`（找不到任何版本）、`fetch-blocked`（網站擋自動下載，人可以手動拿）。`fetch` 依結果自動填：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；完全沒有開放版本、但有 DOI 是 `paywall`；其他是 `not-found`。已經有原因的卡不會被覆蓋。
 - `mark-manual <作品 ID> --reason paywall --note "..."` 由人設定或修改原因。檔案存進 store 後，原因和說明會清掉。
 - `scan` 讀資料夾裡的 PDF，先用檔名（`<短碼>.pdf` 或 `<短碼>@<版本標記>.pdf`）對卡，再用 PDF 的標題資訊或第一頁文字對卡。對不上或同時對到好幾張卡時，只列出來，不猜。
@@ -94,7 +96,7 @@ csarc-skypiea scan ~/Downloads/papers
 
 ## 檢查與全文
 
-筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。
+筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
 
 ```bash
 csarc-skypiea check

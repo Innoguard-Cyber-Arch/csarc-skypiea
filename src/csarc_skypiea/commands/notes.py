@@ -72,8 +72,11 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
     for warning in report.warnings:
         ctx.err(f"WARNING: {warning}.")
     if report.ok:
+        card_noun = "source card" if len(cards) == 1 else "source cards"
+        note_noun = "note" if len(notes) == 1 else "notes"
         ctx.out(
-            f"OK: Checked {len(cards)} source cards and {len(notes)} notes."
+            f"OK: Checked {len(cards)} {card_noun} and "
+            f"{len(notes)} {note_noun}."
         )
         return 0
     count = len(report.errors)
