@@ -45,7 +45,7 @@ ARGV_BY_COMMAND = {
     "mark-manual": [
         [
             "mark-manual",
-            "w:greshake-2023-not-what-you-ve",
+            "w:greshake-2023-not-what-youve-signed",
             "--reason",
             "paywall",
         ]

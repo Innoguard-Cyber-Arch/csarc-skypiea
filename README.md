@@ -48,11 +48,12 @@ max_level = "personal"
 - 憑證讀不到時，那個 store 跳過並警告（`check`、`store verify`）；寫入目標是那個 store 時直接報錯。
 
 ```bash
-csarc-skypiea store link sha256:<hex> --expires 900
+csarc-skypiea store link sha256:<hex> --expires 900 --to "審稿人 A"
 csarc-skypiea store range sha256:<hex> --start 0 --length 65536 --out part.bin
 ```
 
 - `store link` 印出一個短效連結（S3 presigned URL，1 秒到 7 天，預設 900 秒）。拿到連結的人可以用 HTTP Range 只拉需要的部分，不用下載整個檔案。本機 store 不能發連結。
+- 每發一個連結，`store link` 就在 `~/.local/state/csarc-skypiea/links.jsonl` 加一行 JSON：發出時間（`issued`）、到期時間（`expires`、`expires_seconds`）、工作區、store、檔案雜湊（`sha256`）和 `--to` 填的對象（`to`）。紀錄不含連結網址、簽章和憑證，外流也打不開檔案。檔案只有自己能讀寫。沒給 `--to` 時照樣發連結，`to` 記成 `null` 並發出警告。紀錄寫不進去時不印連結。
 - `store range` 用 Range 請求讀一段，並印出花了多少時間。伺服器忽略 Range、回整個檔案時會報錯。
 
 ### 多個 store 與本機快取
@@ -85,7 +86,8 @@ csarc-skypiea scan ~/Downloads/papers
 - `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
 - `intake` 接受 DOI、arXiv ID 或 URL，從 arXiv 和 OpenAlex 補書目。DOI、arXiv ID（不含版本號）、OpenAlex ID 或 URL 相同時，更新同一張卡，不另建；只有標題相同時不合併，在卡上記 `possible_duplicates` 並發出警告。沒給 `--level`、`--tlp` 時，卡標成工作區最高等級和 `TLP:RED`。
 - `fetch` 依正式版、接受稿、預印本的順序找開放取用的 PDF，確認檔頭是 PDF 後寫進 primary store，並把 sha256 記在該版本。都找不到時，狀態改成「待人工下載」（`manual-download`）；連線失敗時狀態不變，之後再跑一次。
-- `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。
+- 某個版本的 PDF 連結被伺服器拒絕時，`fetch` 在那個版本記 `fetch_status`，即使後來改存了其他版本也一樣：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；其他錯誤是 `not-found`。例如正式版回 403、改存預印本時，卡上看得出正式版被擋。那個版本之後存進檔案，`fetch_status` 就清掉。舊卡沒有這個欄位，照常讀取。
+- `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。已經存了其他版本、但有版本記了 `fetch_status` 的作品，另列在 `blocked-version` 一組，建議檔名是 `<短碼>@<版本標記>.pdf`，`scan` 會把檔案存到那個版本。
 - 待人工下載的卡用 `manual_reason` 記原因，`manual_note` 記自由文字說明。原因只有四種：`paywall`（需要付費）、`login-required`（要登入或機構帳號）、`not-found`（找不到任何版本）、`fetch-blocked`（網站擋自動下載，人可以手動拿）。`fetch` 依結果自動填：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；完全沒有開放版本、但有 DOI 是 `paywall`；其他是 `not-found`。已經有原因的卡不會被覆蓋。
 - `mark-manual <作品 ID> --reason paywall --note "..."` 由人設定或修改原因。檔案存進 store 後，原因和說明會清掉。
 - `scan` 讀資料夾裡的 PDF，先用檔名（`<短碼>.pdf` 或 `<短碼>@<版本標記>.pdf`）對卡，再用 PDF 的標題資訊或第一頁文字對卡。對不上或同時對到好幾張卡時，只列出來，不猜。
@@ -94,17 +96,41 @@ csarc-skypiea scan ~/Downloads/papers
 
 ## 檢查與全文
 
-筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。
+筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
 
 ```bash
 csarc-skypiea check
 csarc-skypiea check --store-check skip
+csarc-skypiea check --warn-uncited
 csarc-skypiea inventory
 csarc-skypiea extract
 ```
 
 - `check` 一次列出全部錯誤，有錯時結束碼是 1：卡和筆記的格式、ID 格式、同一個識別碼出現在兩張卡、引用找不到卡或版本、筆記等級或 TLP 比引用的來源低、標成已下載卻沒有檔案、檔案不在任何 store、頁碼超過抽出的頁數。標題相似但識別碼不同的作品只發出警告，不合併。
+- `--warn-uncited` 另外列出沒有引用的段落，一段一行：`<筆記路徑>:<行號>: paragraph has no citation`，行號是段落的第一行。這只是警告，不改結束碼。段落是空行之間的一般文字；標題、清單項目、程式碼區塊（用 `` ``` `` 或 `~~~` 圍起來的，或縮排四格的）、引文區塊（`>`）、表格、HTML 和 YAML front matter 都不算。段落裡只要有一行帶引用就算有引用。可以和 `--store-check skip` 一起用。
 - `--store-check warn` 把「檔案不在 store」改成警告，`--store-check skip` 完全不看 store，給沒有 store 的 CI 用。
+
+### 在 CI 跑 check
+
+CI 沒有設定檔時，用 `--levels` 直接給工作區的等級，由低到高、用逗號分隔。在筆記 repo 的根目錄跑，目前資料夾就是筆記 repo。
+
+```yaml
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit SHA>
+      - uses: astral-sh/setup-uv@<commit SHA>
+      - run: >-
+          uvx --from "git+https://github.com/Innoguard-Cyber-Arch/csarc-skypiea@<版本>"
+          csarc-skypiea check --store-check skip
+          --levels public,personal,private,secret
+```
+
+- 給了 `--levels` 就不讀設定檔。這時一定要加 `--store-check skip`，因為沒有設定檔就不知道有哪些 store。
+- `--levels` 只接受等級名稱：英文字母、數字、`.`、`_`、`-`。路徑、`key=value` 設定、憑證參照、空白項目或重複的等級都會報錯，所以這份清單放不進設定或憑證。
+- 輸出的第一行是 `workspace: -`；加 `--workspace <名稱>` 時印那個名稱。
+- `<版本>` 用含 `--levels` 的版本，也就是 v0.2.0 之後的版本；actions 照慣例固定在完整的 commit SHA。
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
 
@@ -121,8 +147,19 @@ csarc-skypiea rag-manifest --previous rag/solo.json --output rag/solo.json
 - 每份文件列出 `doc_id` 和要索引的檔案雜湊 `sha256`。筆記的 `doc_id` 是 `note:<工作區>.<路徑>`：路徑去掉 `.md`，`/` 換成 `.`，例如 `notes/topic/a.md` 是 `note:solo.notes.topic.a`，並附上 `path`。全文的 `doc_id` 是版本 ID（`v:<短碼>@<版本標記>`），雜湊取該版本第一個 PDF，沒有 PDF 時取第一個檔案。`rejected` 的卡不列入。
 - `doc_id` 只能用 `[A-Za-z0-9._:@-]`，最長 200 字元；知識庫名稱只能用 `[a-z0-9._-]`。不符合、或兩則筆記對到同一個 `doc_id` 時，一次列出全部問題、結束碼是 1，不寫檔。
 - 分級高於 `rag.max_level` 的筆記與來源不列入。沒標分級的筆記當成最高等級，所以不會進知識庫。
-- `--previous` 讀上一次的清單，比對出 `add`、`update`（附 `previous_sha256`）、`delete`。等級調高而被排除的文件會出現在 `delete`。沒有 `--previous` 時，全部列為 `add`。`--previous` 和 `--output` 可以是同一個檔案。
-- 清單格式的 JSON Schema 在 [`src/csarc_skypiea/schemas/rag-manifest.schema.json`](src/csarc_skypiea/schemas/rag-manifest.schema.json)，也隨套件安裝。
+- 每份文件（`documents`、`add`、`update`、`delete`）都有自己的分級 `level`：筆記取 front matter 的 `classification`，沒標的取工作區最高等級；全文取來源卡的分級；`delete` 裡的文件保留上一次清單給它的分級。
+- `--previous` 讀上一次的清單，比對出 `add`、`update`（附 `previous_sha256`）、`delete`。檔案雜湊或分級有變的文件列在 `update`；`sha256` 和 `previous_sha256` 相同，表示只改了分級。等級調高而被排除的文件會出現在 `delete`。沒有 `--previous` 時，全部列為 `add`。`--previous` 和 `--output` 可以是同一個檔案。
+- 清單格式的 JSON Schema 在 [`src/csarc_skypiea/schemas/rag-manifest.schema.json`](src/csarc_skypiea/schemas/rag-manifest.schema.json)，也隨套件安裝。目前是 `schema: 2`。
+
+讀取端的相容規則（schema 的 `description` 也寫了同樣的規則）：
+
+1. 先看 `schema`。不認得的版本，整份拒收。
+2. `schema: 2` 每份文件有自己的 `level`。`schema: 1` 沒有逐筆分級，每份文件都當成清單的 `max_level`。
+3. `schema: 2` 保留 `max_level`。本套件仍依 `max_level` 過濾，高於它的文件不會列入；逐筆分級不會讓清單多收任何文件。
+4. `level` 只用來讓讀取端再篩一次：文件的分級高於讀取端能收的等級，就不收這份文件。
+5. 不認得的分級，一律當成讀取端的最高等級。
+
+`--previous` 也接受 `schema: 1` 的舊清單：`doc_id` 和 `sha256` 的算法沒變，所以照常比對。舊清單的每份文件當成它的 `max_level`，因此升版後第一次執行時，分級低於舊 `max_level` 的文件會列在 `update`，雜湊不變。新寫出的清單一律是 `schema: 2`。
 
 - 文件地圖與 ADR 索引：[docs/README.md](docs/README.md)
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)

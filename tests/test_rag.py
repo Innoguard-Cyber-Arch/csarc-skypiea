@@ -15,6 +15,7 @@ from csarc_skypiea.notes import load_notes
 from csarc_skypiea.rag import (
     COLLECTION,
     DOC_ID,
+    SCHEMA,
     Document,
     ManifestError,
     build_manifest,
@@ -106,6 +107,7 @@ def test_manifest_lists_notes_and_sources(tmp_path: Path) -> None:
     note = {
         "doc_id": "note:solo.notes.topic.first-note",
         "sha256": digest,
+        "level": "personal",
         "path": "notes/topic/first-note.md",
     }
     assert collections["solo-notes"]["documents"] == [note]
@@ -114,32 +116,39 @@ def test_manifest_lists_notes_and_sources(tmp_path: Path) -> None:
         "update": [],
         "delete": [],
     }
-    source = {"doc_id": "v:alpha-2024@published", "sha256": PDF_HASH}
+    source = {
+        "doc_id": "v:alpha-2024@published",
+        "sha256": PDF_HASH,
+        "level": "personal",
+    }
     assert collections["solo-sources"]["kind"] == "sources"
     assert collections["solo-sources"]["documents"] == [source]
 
 
 def test_diff_lists_add_update_delete() -> None:
     previous = [
-        Document("v:kept@a", PDF_HASH),
-        Document("v:changed@a", PDF_HASH),
-        Document("v:gone@a", TEXT_HASH),
+        Document("v:kept@a", PDF_HASH, "public"),
+        Document("v:changed@a", PDF_HASH, "public"),
+        Document("v:gone@a", TEXT_HASH, "personal"),
     ]
     current = [
-        Document("v:kept@a", PDF_HASH),
-        Document("v:changed@a", NEW_HASH),
-        Document("v:new@a", NEW_HASH),
+        Document("v:kept@a", PDF_HASH, "public"),
+        Document("v:changed@a", NEW_HASH, "public"),
+        Document("v:new@a", NEW_HASH, "public"),
     ]
     assert diff(current, previous) == {
-        "add": [{"doc_id": "v:new@a", "sha256": NEW_HASH}],
+        "add": [{"doc_id": "v:new@a", "sha256": NEW_HASH, "level": "public"}],
         "update": [
             {
                 "doc_id": "v:changed@a",
                 "sha256": NEW_HASH,
+                "level": "public",
                 "previous_sha256": PDF_HASH,
             }
         ],
-        "delete": [{"doc_id": "v:gone@a", "sha256": TEXT_HASH}],
+        "delete": [
+            {"doc_id": "v:gone@a", "sha256": TEXT_HASH, "level": "personal"}
+        ],
     }
 
 
@@ -158,8 +167,8 @@ def test_changed_note_is_an_update(tmp_path: Path) -> None:
 def test_source_hash_prefers_the_pdf(tmp_path: Path) -> None:
     files = [record(TEXT_HASH, "text/html"), record(PDF_HASH)]
     manifest = build(tmp_path, [card("alpha-2024", files=files)])
-    sources = by_name(manifest)["solo-sources"]["documents"]
-    assert sources == [{"doc_id": "v:alpha-2024@published", "sha256": PDF_HASH}]
+    (source,) = by_name(manifest)["solo-sources"]["documents"]
+    assert source["sha256"] == PDF_HASH
 
 
 def test_rejected_cards_and_versions_without_files_are_left_out(
@@ -350,6 +359,171 @@ def test_schema_rejects_a_bad_doc_id() -> None:
         validate(bad, schema()["$defs"]["document"], schema())
 
 
+VALIDATOR_KEYWORDS = {
+    "$ref",
+    "type",
+    "const",
+    "enum",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "maxItems",
+    "items",
+    "required",
+    "additionalProperties",
+    "properties",
+}
+ANNOTATIONS = {"$schema", "$id", "$defs", "title", "description"}
+
+
+def keywords(rule: dict[str, Any]) -> set[str]:
+    """Return every keyword that a schema and its subschemas use."""
+    found = set(rule)
+    for key, value in rule.items():
+        if key in ("properties", "$defs"):
+            for child in value.values():
+                found |= keywords(child)
+        elif isinstance(value, dict):
+            found |= keywords(value)
+    return found
+
+
+def test_validator_checks_every_schema_keyword() -> None:
+    assert keywords(schema()) <= VALIDATOR_KEYWORDS | ANNOTATIONS
+
+
+# Issue #51 AC1: each document carries its own level.
+
+
+def levels_by_id(manifest: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Return the level of each doc_id in each list of the manifest."""
+    found: dict[str, dict[str, str]] = {}
+    for entry in manifest["collections"]:
+        lists = {"documents": entry["documents"], **entry["changes"]}
+        for kind, items in lists.items():
+            for item in items:
+                found.setdefault(kind, {})[item["doc_id"]] = item["level"]
+    return found
+
+
+def test_every_document_and_change_carries_its_level(tmp_path: Path) -> None:
+    write_note(tmp_path, "notes/open.md", "public")
+    write_note(tmp_path, "notes/limit.md", "personal")
+    cards = [card("low-2024", "public"), card("mid-2024", "personal")]
+    first = build(tmp_path, cards)
+    open_note = tmp_path / "notes/open.md"
+    open_note.write_text(open_note.read_text() + "More.\n", encoding="utf-8")
+    (tmp_path / "notes/limit.md").unlink()
+    write_note(tmp_path, "notes/new.md", "personal")
+    cards = [
+        card("low-2024", "public", files=[record(NEW_HASH)]),
+        card("new-2024", "public"),
+    ]
+    second = build(tmp_path, cards, previous=read_previous(first, "solo"))
+    assert levels_by_id(second) == {
+        "documents": {
+            "note:solo.notes.new": "personal",
+            "note:solo.notes.open": "public",
+            "v:low-2024@published": "public",
+            "v:new-2024@published": "public",
+        },
+        "add": {
+            "note:solo.notes.new": "personal",
+            "v:new-2024@published": "public",
+        },
+        "update": {
+            "note:solo.notes.open": "public",
+            "v:low-2024@published": "public",
+        },
+        "delete": {
+            "note:solo.notes.limit": "personal",
+            "v:mid-2024@published": "personal",
+        },
+    }
+
+
+def test_unlabelled_note_takes_the_highest_level(tmp_path: Path) -> None:
+    write_note(tmp_path, "notes/unlabeled.md", None)
+    write_note(tmp_path, "notes/labeled.md", "private")
+    manifest = build(tmp_path, [], workspace(max_level="secret"))
+    assert levels_by_id(manifest)["documents"] == {
+        "note:solo.notes.labeled": "private",
+        "note:solo.notes.unlabeled": "secret",
+    }
+
+
+def test_level_change_with_the_same_file_is_an_update(tmp_path: Path) -> None:
+    first = build(tmp_path, [card("low-2024", "public")])
+    second = build(
+        tmp_path,
+        [card("low-2024", "personal")],
+        previous=read_previous(first, "solo"),
+    )
+    (update,) = by_name(second)["solo-sources"]["changes"]["update"]
+    assert update["level"] == "personal"
+    assert update["sha256"] == update["previous_sha256"] == PDF_HASH
+
+
+# Issue #51 R1: the level limit still decides which documents are listed.
+
+
+def test_document_level_never_adds_a_document(tmp_path: Path) -> None:
+    for level in LEVELS:
+        write_note(tmp_path, f"notes/{level}.md", level)
+    write_note(tmp_path, "notes/unlabeled.md", None)
+    cards = [card(f"{level}-2024", level) for level in LEVELS]
+    manifest = build(tmp_path, cards)
+    listed = levels_by_id(manifest)
+    assert (
+        listed["documents"]
+        == listed["add"]
+        == {
+            "note:solo.notes.personal": "personal",
+            "note:solo.notes.public": "public",
+            "v:personal-2024@published": "personal",
+            "v:public-2024@published": "public",
+        }
+    )
+    limit = LEVELS.index(manifest["max_level"])
+    assert all(LEVELS.index(v) <= limit for v in listed["documents"].values())
+
+
+# Issue #51 AC2 and R2: schema 2 and its compatibility rules.
+
+
+def test_schema_2_requires_a_level_on_every_document() -> None:
+    rules = schema()
+    assert rules["properties"]["schema"]["const"] == SCHEMA == 2
+    assert "max_level" in rules["required"]
+    document = {"doc_id": "v:a@b", "sha256": PDF_HASH}
+    validate(document | {"level": "public"}, rules["$defs"]["document"], rules)
+    with pytest.raises(AssertionError):
+        validate(document, rules["$defs"]["document"], rules)
+    update = document | {"previous_sha256": PDF_HASH}
+    with pytest.raises(AssertionError):
+        validate(update, rules["$defs"]["update"], rules)
+
+
+def test_schema_rejects_a_schema_1_manifest() -> None:
+    old = {
+        "schema": 1,
+        "workspace": "solo",
+        "max_level": "personal",
+        "collections": [],
+    }
+    with pytest.raises(AssertionError):
+        validate(old, schema(), schema())
+
+
+def test_schema_states_the_compatibility_rules() -> None:
+    text = schema()["description"]
+    assert "Read 'schema' first" in text
+    assert "treat each schema 1 document as the manifest 'max_level'" in text
+    assert "'max_level' stays in schema 2" in text
+    assert "a per-document level never adds a document" in text
+    assert "If a level is not one that you know" in text
+
+
 # Previous manifest checks.
 
 
@@ -364,12 +538,27 @@ def test_previous_manifest_of_another_workspace_fails(tmp_path: Path) -> None:
     "data",
     [
         [],
-        {"schema": 2, "workspace": "solo", "collections": []},
-        {"schema": 1, "workspace": "solo", "collections": [{"name": "x"}]},
+        {"schema": 3, "workspace": "solo", "max_level": "personal"},
+        {"schema": 1, "workspace": "solo", "collections": []},
         {
             "schema": 1,
             "workspace": "solo",
+            "max_level": "personal",
+            "collections": [{"name": "x"}],
+        },
+        {
+            "schema": 1,
+            "workspace": "solo",
+            "max_level": "personal",
             "collections": [{"name": "x", "documents": [{"doc_id": 1}]}],
+        },
+        {
+            "schema": 2,
+            "workspace": "solo",
+            "max_level": "personal",
+            "collections": [
+                {"name": "x", "documents": [{"doc_id": "a", "sha256": "b"}]}
+            ],
         },
     ],
 )
@@ -425,6 +614,51 @@ def test_command_writes_and_updates_the_manifest(tmp_path: Path) -> None:
     validate(manifest, schema(), schema())
     deleted = manifest["collections"][0]["changes"]["delete"]
     assert [d["doc_id"] for d in deleted] == ["note:solo.notes.b"]
+
+
+def downgrade(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Return the manifest as schema 1 wrote it: no per-document level."""
+    old = json.loads(json.dumps(manifest))
+    old["schema"] = 1
+    for entry in old["collections"]:
+        lists = [entry["documents"], *entry["changes"].values()]
+        for item in (item for items in lists for item in items):
+            del item["level"]
+    return old
+
+
+@pytest.mark.usefixtures("example_config")
+def test_command_reads_a_schema_1_previous_manifest(tmp_path: Path) -> None:
+    notes = tmp_path / "notes-repo"
+    write_note(notes, "notes/a.md", "personal")
+    write_note(notes, "notes/b.md", "personal")
+    write_note(notes, "notes/c.md", "public")
+    output = tmp_path / "solo.json"
+    status, _, err = run_cli(notes, "rag-manifest", "--output", str(output))
+    assert status == 0, err
+    old = downgrade(json.loads(output.read_text()))
+    output.write_text(json.dumps(old), encoding="utf-8")
+    (notes / "notes/b.md").unlink()
+    status, out, err = run_cli(
+        notes,
+        "rag-manifest",
+        "--previous",
+        str(output),
+        "--output",
+        str(output),
+    )
+    assert status == 0, err
+    assert "2 documents: 0 to add, 1 to update, 1 to delete." in out
+    manifest = json.loads(output.read_text())
+    validate(manifest, schema(), schema())
+    assert levels_by_id(manifest) == {
+        "documents": {
+            "note:solo.notes.a": "personal",
+            "note:solo.notes.c": "public",
+        },
+        "update": {"note:solo.notes.c": "public"},
+        "delete": {"note:solo.notes.b": "personal"},
+    }
 
 
 @pytest.mark.usefixtures("example_config")
