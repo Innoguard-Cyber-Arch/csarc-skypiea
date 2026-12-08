@@ -70,8 +70,13 @@ ARGV_BY_COMMAND = {
 }
 
 
+# 'gui' serves until it is stopped; test_gui.py checks its workspace line.
+SERVING_COMMANDS = {"gui"}
+
+
 def test_every_command_has_a_workspace_case() -> None:
-    assert set(ARGV_BY_COMMAND) == {c.name for c in COMMANDS}
+    names = {c.name for c in COMMANDS}
+    assert set(ARGV_BY_COMMAND) | SERVING_COMMANDS == names
 
 
 @pytest.mark.usefixtures("example_config")

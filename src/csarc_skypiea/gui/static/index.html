@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>csarc-skypiea</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{"imports": {"three": "/static/vendor/three/three.module.js", "three/addons/": "/static/vendor/three/addons/"}}
+</script>
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<div class="app">
+<aside id="workspace" class="pane" aria-label="工作區">
+  <section class="workspace-box">
+    <h2>工作區</h2>
+    <p class="workspace-name" id="workspace-name">讀取中</p>
+    <p class="level-cap">分級上限：<span id="level-cap">-</span></p>
+    <p class="levels" id="levels"></p>
+  </section>
+  <nav id="islands" aria-label="群島"></nav>
+  <nav class="workspace-views" aria-label="整個工作區">
+    <h2>整個工作區</h2>
+    <button type="button" class="row" data-view="inventory">全部來源</button>
+    <button type="button" class="row" data-view="queue">佇列</button>
+    <button type="button" class="row" data-view="check">檢查</button>
+  </nav>
+</aside>
+<main id="center" class="pane">
+  <header class="toolbar">
+    <h1 id="view-title">群島</h1>
+    <div class="actions">
+      <button type="button" id="show-archipelago" hidden>回到群島</button>
+      <button type="button" id="toggle-view" aria-pressed="false">只看清單</button>
+    </div>
+  </header>
+  <div id="scene" class="scene" aria-hidden="true"></div>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <p class="notice" id="no-webgl" hidden>這個瀏覽器不支援 WebGL，只顯示清單。</p>
+  <section id="panel" class="panel" aria-live="polite"></section>
+</main>
+<aside id="detail" class="pane" aria-label="詳細資料" aria-live="polite"></aside>
+</div>
+</body>
+</html>
