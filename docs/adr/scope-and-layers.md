@@ -32,14 +32,14 @@
 | 筆記層 | 來源卡、筆記、專案；放在 git repo，用 PR 合併，`check` 通過即合併 | 同上 |
 | 索引層 | 作品、版本、檔案的身分與關係；分級；工作區 | [document-identity-and-versions](document-identity-and-versions.md)、[classification-levels](classification-levels.md)、[workspaces](workspaces.md) |
 | 交換層 | 跨工作區交換文件清單與稽核紀錄 | [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md) |
-| 呈現層 | 城邦視覺化、RAG 匯出 | [city-state-visualization](city-state-visualization.md)、[rag-interface](rag-interface.md) |
+| 呈現層 | 城邦視覺化、本機 GUI、RAG 匯出 | [city-state-visualization](city-state-visualization.md)、[research-islands-and-local-gui](research-islands-and-local-gui.md)、[rag-interface](rag-interface.md) |
 
 **repo 邊界**（2026-12-07）：每一層的程式和資料分開放。
 
 | 放在哪裡 | 檔案層 | 筆記層 | 索引層 | 交換層 | 呈現層 |
 | --- | --- | --- | --- | --- | --- |
 | 工具 repo（開源，只放程式） | store 介面 | 格式、schema | check、去重 | 產生清單、驗證紀錄鏈 | 城邦圖、搜尋 |
-| 內容 repo（每個工作區一個） | 只存雜湊 | `notes/`、`projects/` | `sources/` 來源卡、分級 | `exchange/` 清單、`audit/` 紀錄 | 無 |
+| 內容 repo（每個工作區一個） | 只存雜湊 | `notes/`、`projects/`、`islands/` | `sources/` 來源卡、分級 | `exchange/` 清單、`audit/` 紀錄 | 無 |
 | store（R2、本機、NAS，不是 repo） | `blobs/` PDF 與快照、`derived/` 全文 | 無 | 無 | 無 | 無 |
 | 本機（不進任何 repo） | 快取 | git clone | 無 | 無 | DuckDB 索引、城邦圖（衍生，可重建） |
 
@@ -48,7 +48,7 @@
 - 交換時，兩個工作區的 `audit/` 各留一份紀錄。
 - rag 服務是另一個 repo，不屬於工具 repo（見 [rag-interface](rag-interface.md)）。
 
-和 bibliopolis-open 的關係：只沿用概念，在文件裡註明出處（MIT，copper0722）。不 import、不 vendor、不複製程式碼。可以額外提供匯出成它的 `library.json` 格式，方便對照，但這是選配功能，本套件不依賴它。
+和 bibliopolis-open 的關係：只沿用概念，在文件裡註明出處（MIT，copper0722）。不 import、不 vendor、不複製程式碼。2026-12-09 起也不用它的資料格式，不提供匯出成它的 `library.json`；程式、格式、引擎和美術全部自己做，界線見 [research-islands-and-local-gui](research-islands-and-local-gui.md) 決定 4。
 
 ownership：本套件的維護者負責這些 ADR；之後每次改分層，都要更新本 ADR。
 
