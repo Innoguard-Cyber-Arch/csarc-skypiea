@@ -42,7 +42,7 @@
 | ① 工具 repo（開源，只放程式） | store 介面 | 格式、schema | check、去重 | 產生清單、驗鏈 | 城邦圖、搜尋 |
 | ② 內容 repo（每個工作區一個） | 只存雜湊 | 筆記、專案 | 來源卡、分級 | 清單、稽核紀錄 | — |
 | ③ store（R2、本機、NAS） | PDF、快照、全文 | — | — | — | — |
-| 本機（不進任何 repo） | 快取 | git clone | — | — | DuckDB、SVG |
+| 本機（不進任何 repo） | 快取 | git clone | — | — | DuckDB、版面 JSON |
 
 `config.toml` 放在本機。DuckDB 索引和城邦圖都是衍生資料，可以重建，不放進 repo。
 

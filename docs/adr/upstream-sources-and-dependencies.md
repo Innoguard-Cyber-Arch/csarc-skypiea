@@ -29,13 +29,15 @@
 
 **交換格式**：匯出 CSL-JSON 和 BibTeX，給 Zotero、LaTeX、Word 引用工具用；匯入 Zotero 匯出的 CSL-JSON。
 
+**GUI 前端**：Three.js（MIT），鎖定版本、vendored 進套件，記 sha256，執行時不連 CDN（見 [research-islands-and-local-gui](research-islands-and-local-gui.md)）。
+
 **PDF 轉文字**：沿用 rag 服務已經在用的 Docling（MIT）；需要擷取參考文獻結構時，選配 GROBID（Apache-2.0）。
 
 **參考但不依賴**：
 
 | 專案 | 參考什麼 |
 | --- | --- |
-| bibliopolis-open（MIT） | 城邦概念、輸入格式、決定性輸出、一次列出所有錯誤 |
+| bibliopolis-open（MIT） | 只參考城邦的概念、決定性輸出和一次列出所有錯誤的想法；2026-12-09 起不用它的輸入格式和任何程式（見 [research-islands-and-local-gui](research-islands-and-local-gui.md)） |
 | corpus-capture（MIT） | 瀏覽器擷取的公開接收協定、出版社 profile |
 | journal-toc-bundler（MIT） | 依期刊目錄批次收集、Crossref 補資料 |
 | papis | 每份文件一個資料夾的慣例、多 library 的設定 |

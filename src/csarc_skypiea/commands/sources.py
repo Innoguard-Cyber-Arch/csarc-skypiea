@@ -2,6 +2,7 @@
 
 import argparse
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from csarc_skypiea.cards import (
@@ -21,7 +22,7 @@ from csarc_skypiea.collect import (
     suggested_name,
     utc_now,
 )
-from csarc_skypiea.commands.base import Command, Context
+from csarc_skypiea.commands.base import JSON_HELP, Command, Context
 from csarc_skypiea.config import TLP_LABELS
 from csarc_skypiea.identifiers import (
     Identifier,
@@ -221,12 +222,14 @@ def run_fetch(ctx: Context, args: argparse.Namespace) -> int:
 
 def configure_queue(parser: argparse.ArgumentParser) -> None:
     """Add the queue arguments."""
-    parser.add_argument(
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
         "--markdown",
         type=Path,
         metavar="FILE",
         help="also write the list as Markdown to FILE",
     )
+    output.add_argument("--json", action="store_true", help=JSON_HELP)
     parser.add_argument(
         "--island",
         metavar="CODE",
@@ -245,7 +248,7 @@ def _queue_cards(ctx: Context, args: argparse.Namespace) -> list[SourceCard]:
     islands = IslandRepository(ctx.notes)
     if args.island is not None:
         island = islands.load(args.island)
-        if island.status == "archived":
+        if island.status == "archived" and not args.json:
             ctx.out(f"NOTICE: Island '{island.code}' is archived.")
         return island_cards(cards, island)
     valid, _ = islands.load_valid()
@@ -314,6 +317,109 @@ def queue_markdown(
     return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class QueueCard:
+    """One card that needs a manual download.
+
+    Attributes:
+        id: The work ID.
+        file_name: The file name that ``scan`` matches to the card.
+        link: A page where a person can find the work, or None.
+        title: The title of the work.
+        note: The ``manual_note`` of the card, or None.
+    """
+
+    id: str
+    file_name: str
+    link: str | None
+    title: str
+    note: str | None
+
+
+@dataclass(frozen=True)
+class QueueGroup:
+    """The cards that wait for the same reason, sorted by ID."""
+
+    reason: str
+    description: str
+    cards: list[QueueCard]
+
+
+@dataclass(frozen=True)
+class BlockedVersion:
+    """A version that fetch could not get, on a card with another file.
+
+    Attributes:
+        id: The version ID.
+        file_name: The file name that ``scan`` matches to the version.
+        link: A page where a person can find the work, or None.
+        title: The title of the work.
+        fetch_status: Why fetch could not get the version.
+        description: What ``fetch_status`` means.
+    """
+
+    id: str
+    file_name: str
+    link: str | None
+    title: str
+    fetch_status: str
+    description: str
+
+
+@dataclass(frozen=True)
+class ManualQueue:
+    """The manual-download list.
+
+    Attributes:
+        groups: The waiting cards, grouped by reason in the order of the
+            text output: the known reasons first, ``unspecified`` last.
+        blocked: The blocked versions, sorted by card ID.
+    """
+
+    groups: list[QueueGroup]
+    blocked: list[BlockedVersion]
+
+
+def manual_queue(cards: Sequence[SourceCard]) -> ManualQueue:
+    """Return the cards that need a manual download, grouped by reason.
+
+    Versions that fetch could not get, on cards with another stored
+    version, are listed apart in ``blocked``.
+    """
+    ordered = sorted(cards, key=lambda c: c.id)
+    groups = [
+        QueueGroup(
+            reason=reason,
+            description=_describe(reason),
+            cards=[
+                QueueCard(
+                    id=card.id,
+                    file_name=suggested_name(card),
+                    link=card.landing_url(),
+                    title=card.title,
+                    note=card.manual_note or None,
+                )
+                for card in members
+            ],
+        )
+        for reason, members in _groups(ordered)
+    ]
+    blocked = []
+    for card, version in _blocked(ordered):
+        status = version.fetch_status or ""
+        blocked.append(
+            BlockedVersion(
+                id=version.id,
+                file_name=suggested_name(card, version),
+                link=card.landing_url(),
+                title=card.title,
+                fetch_status=status,
+                description=FETCH_STATUSES[status],
+            )
+        )
+    return ManualQueue(groups=groups, blocked=blocked)
+
+
 def run_queue(ctx: Context, args: argparse.Namespace) -> int:
     """List cards that need a manual download, grouped by reason.
 
@@ -321,32 +427,32 @@ def run_queue(ctx: Context, args: argparse.Namespace) -> int:
     version, follow in their own group.
     """
     cards = _queue_cards(ctx, args)
-    groups = _groups(cards)
-    blocked = _blocked(cards)
-    if not groups and not blocked:
+    result = manual_queue(cards)
+    if args.json:
+        ctx.json(result)
+        return 0
+    if not result.groups and not result.blocked:
         ctx.out("NOTICE: No card needs a manual download.")
         return 0
     # message-pattern: allow-begin X5 the grouped queue report
-    for reason, members in groups:
-        ctx.out(f"[{reason}] {_describe(reason)}")
-        for card in members:
-            link = card.landing_url() or "-"
-            ctx.out(
-                f"  {card.id}  {suggested_name(card)}  {link}  {card.title}"
-            )
-            if card.manual_note:
-                ctx.out(f"    note: {card.manual_note}")
-    if blocked:
+    for group in result.groups:
+        ctx.out(f"[{group.reason}] {group.description}")
+        for card in group.cards:
+            link = card.link or "-"
+            ctx.out(f"  {card.id}  {card.file_name}  {link}  {card.title}")
+            if card.note:
+                ctx.out(f"    note: {card.note}")
+    if result.blocked:
         ctx.out(f"[blocked-version] {BLOCKED_HEADING}")
-    for card, version in blocked:
-        link = card.landing_url() or "-"
-        name = suggested_name(card, version)
-        ctx.out(f"  {version.id}  {name}  {link}  {card.title}")
-        status = version.fetch_status or ""
-        ctx.out(f"    fetch_status: {status}: {FETCH_STATUSES[status]}")
+    for version in result.blocked:
+        link = version.link or "-"
+        ctx.out(f"  {version.id}  {version.file_name}  {link}  {version.title}")
+        ctx.out(
+            f"    fetch_status: {version.fetch_status}: {version.description}"
+        )
     # message-pattern: allow-end
     if args.markdown is not None:
-        text = queue_markdown(groups, blocked)
+        text = queue_markdown(_groups(cards), _blocked(cards))
         args.markdown.write_text(text, encoding="utf-8")
         ctx.out(f"OK: Wrote the Markdown list to '{args.markdown}'.")
     return 0

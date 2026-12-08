@@ -1,6 +1,9 @@
 # bibliopolis-open 研究（2026-12-07）
 
 來源：https://github.com/copper0722/bibliopolis-open ，shallow clone 到 session 暫存目錄唯讀閱讀，沒有執行任何程式。
+
+> 2026-12-09 維護者決定：只參考它的概念，程式、資料格式、引擎和美術全部自己做，畫面用 Three.js 做成 3D。下面「可直接借」裡關於格式、`library.json` 匯出和欄位對照的項目都不再採用，界線見 [research-islands-and-local-gui](adr/research-islands-and-local-gui.md) 決定 4。
+
 狀態：v0.5.0（pyproject），2026-10-26 建立，最後 push 2026-10-31，3 stars，0 forks，沒有 GitHub Release。MIT。
 
 ## 它是什麼
