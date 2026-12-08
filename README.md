@@ -289,7 +289,7 @@ GUI 的資料和 CLI 相同：每個 API 呼叫的都是 CLI 用的同一個函�
 安全設計（只給自己這台電腦用）：
 
 - 只綁 `127.0.0.1`，其他電腦連不到。
-- 每次啟動產生一個新的 token，放在打開的網址裡，只能用一次。第一次請求換成 `HttpOnly`、`SameSite=Strict` 的 cookie，再轉到不帶 token 的網址。沒有有效 token 或 cookie 的請求一律拒絕，所以其他網頁無法透過瀏覽器讀取資料。
+- 每次啟動產生一個新的 token，放在打開的網址裡，只能用一次。第一次請求換成 `HttpOnly`、`SameSite=Strict` 的 cookie，再轉到首頁；轉址只用固定的首頁，不放請求裡的任何內容。沒有有效 token 或 cookie 的請求一律拒絕，所以其他網頁無法透過瀏覽器讀取資料。
 - `Host` 標頭不是 `127.0.0.1:<埠>` 或 `localhost:<埠>` 的請求一律拒絕，擋 DNS rebinding。
 - 每個回應都帶 Content-Security-Policy：只允許同源的資源，inline script 只允許 import map 的 sha256。執行時不連任何外部網址。
 - 第一版只讀：`GET` 以外的方法一律拒絕。GUI 不改筆記 repo 和 store，也不執行 git。

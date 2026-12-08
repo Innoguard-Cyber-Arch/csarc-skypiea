@@ -369,7 +369,7 @@ def test_valid_token_sets_strict_cookie_and_drops_token(
 ) -> None:
     response = request(server, f"/api/layout?token={server.session.token}")
     assert response.status == 303
-    assert response.headers["Location"] == "/api/layout"
+    assert response.headers["Location"] == "/"
     parts = [p.strip() for p in response.headers["Set-Cookie"].split(";")]
     name, value = parts[0].split("=", 1)
     assert name == f"skypiea_gui_{server.port}"
@@ -537,14 +537,14 @@ def test_security_headers_on_every_response(server: GuiServer) -> None:
         assert response.headers["X-Frame-Options"] == "DENY"
 
 
-def test_token_redirect_keeps_other_query_parameters(
+def test_token_redirect_goes_to_the_home_page(
     server: GuiServer,
 ) -> None:
     response = request(
         server, f"/api/queue?island=pi&token={server.session.token}"
     )
     assert response.status == 303
-    assert response.headers["Location"] == "/api/queue?island=pi"
+    assert response.headers["Location"] == "/"
 
 
 # AC6: each API document equals the --json document of the same command.

@@ -35,7 +35,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, BinaryIO
-from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from csarc_skypiea.cards import CardError
 from csarc_skypiea.gui.data import PDF, FileRef, GuiData, NotFoundError
@@ -268,17 +268,16 @@ class GuiHandler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = parse_qs(url.query)
         tokens = query.pop("token", [])
-        target = url.path + (
-            f"?{urlencode(query, doseq=True)}" if query else ""
-        )
+        # A URL with the token always lands on the home page, so no part of
+        # the request goes into the Location header.
         if self._has_session():
             if tokens:
-                self._redirect(target)
+                self._redirect("/")
             else:
                 self._serve(url.path, query)
             return
         if len(tokens) == 1 and self.server.session.redeem(tokens[0]):
-            self._redirect(target, set_cookie=True)
+            self._redirect("/", set_cookie=True)
             return
         self._text(HTTPStatus.FORBIDDEN, DENIED)
 
