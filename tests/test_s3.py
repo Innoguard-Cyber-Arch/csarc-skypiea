@@ -1,8 +1,10 @@
 import hashlib
 import io
+import json
 import sys
 import urllib.request
 from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
 from http.client import HTTPMessage
 from pathlib import Path
 from typing import BinaryIO
@@ -555,3 +557,64 @@ def test_cli_link_needs_an_s3_store_with_a_secret() -> None:
     status, _, err = run("--workspace", "team", "store", "link", DIGEST)
     assert status != 0
     assert "has no store of kind 's3'" in err
+
+
+# Issue #44: each link is recorded locally, without the URL or a secret.
+
+
+def link_log(home: Path) -> list[dict]:
+    path = home / ".local" / "state" / "csarc-skypiea" / "links.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_cli_link_records_time_digest_expiry_and_recipient(
+    s3_cli: FakeS3, tmp_path: Path, isolated_home: Path
+) -> None:
+    source = tmp_path / "paper.pdf"
+    source.write_bytes(DATA)
+    run("store", "put", str(source), "--level", "public")
+    status, _, err = run(
+        "store", "link", DIGEST, "--expires", "300", "--to", "Reviewer A"
+    )
+    assert status == 0, err
+    assert "WARNING" not in err
+    (entry,) = link_log(isolated_home)
+    issued = datetime.strptime(entry.pop("issued"), "%Y-%m-%dT%H:%M:%SZ")
+    expires = datetime.strptime(entry.pop("expires"), "%Y-%m-%dT%H:%M:%SZ")
+    assert expires - issued == timedelta(seconds=300)
+    assert entry == {
+        "expires_seconds": 300,
+        "workspace": "solo",
+        "store": "remote",
+        "sha256": f"sha256:{DIGEST}",
+        "to": "Reviewer A",
+    }
+    path = isolated_home / ".local" / "state" / "csarc-skypiea" / "links.jsonl"
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_cli_link_record_holds_no_secret_or_signed_url(
+    s3_cli: FakeS3, tmp_path: Path, isolated_home: Path
+) -> None:
+    source = tmp_path / "paper.pdf"
+    source.write_bytes(DATA)
+    run("store", "put", str(source), "--level", "public")
+    status, out, err = run("store", "link", DIGEST)
+    assert status == 0, err
+    url = out.splitlines()[1]
+    signature = url.partition("X-Amz-Signature=")[2]
+    assert signature
+    assert "WARNING: The record of the link" in err
+    (entry,) = link_log(isolated_home)
+    assert entry["to"] is None
+    text = json.dumps(entry)
+    for secret in (
+        url,
+        signature,
+        "X-Amz-",
+        "EXAMPLEKEYID",
+        "example/secret+key",
+        "s3.example.invalid",
+        "example-bucket",
+    ):
+        assert secret not in text

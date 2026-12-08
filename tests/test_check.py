@@ -8,6 +8,7 @@ from conftest import FakeHttp, make_pages_pdf
 
 from csarc_skypiea.cards import CardRepository, FileRecord, SourceCard, Version
 from csarc_skypiea.cli import main
+from csarc_skypiea.config import CONFIG_ENV
 from csarc_skypiea.notes import Citation, parse_note
 from csarc_skypiea.store import Classification, ContentStore, LocalBackend
 
@@ -288,6 +289,82 @@ def test_store_check_modes(
     result, _, err = cli("check", "--store-check", mode)
     assert result == status
     assert ("is in no store" in err) is warned
+
+
+# Check in CI without a configuration file.
+
+
+def run_without_config(notes: Path, *argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    status = main(
+        ["--notes", str(notes), *argv], stdout=out, stderr=err, http=FakeHttp()
+    )
+    return status, out.getvalue(), err.getvalue()
+
+
+SKIP_WITH_LEVELS = ("--store-check", "skip", "--levels", ",".join(LEVELS))
+
+
+@pytest.mark.usefixtures("clean")
+def test_check_runs_without_config(
+    notes: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(CONFIG_ENV, str(tmp_path / "absent.toml"))
+    status, out, err = run_without_config(notes, "check", *SKIP_WITH_LEVELS)
+    assert status == 0, err
+    lines = out.splitlines()
+    assert lines[0] == "workspace: -"
+    assert lines[1].startswith("OK: Checked 1 source")
+    status, out, err = run_without_config(
+        notes, "--workspace", "solo", "check", *SKIP_WITH_LEVELS
+    )
+    assert status == 0, err
+    assert out.splitlines()[0] == "workspace: solo"
+
+
+@pytest.mark.usefixtures("clean")
+def test_check_uses_the_given_levels(notes: Path) -> None:
+    status, _, err = run_without_config(
+        notes, "check", "--store-check", "skip", "--levels", "public,private"
+    )
+    assert status == 1
+    assert (
+        "sources/alpha-2024.yaml: classification: 'personal' is not a level "
+        "of this workspace" in err
+    )
+
+
+@pytest.mark.parametrize("mode", ["error", "warn"])
+def test_levels_needs_store_check_skip(notes: Path, mode: str) -> None:
+    status, out, err = run_without_config(
+        notes, "check", "--store-check", mode, "--levels", "public"
+    )
+    assert status == 1
+    assert out == "workspace: -\n"
+    assert err.startswith("ERROR: Option '--levels' needs '--store-check skip'")
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [
+        "public,keychain:item",
+        "public,env:TOKEN",
+        "public,store=solo",
+        "~/stores",
+        "public,,secret",
+        "public,public",
+        "",
+    ],
+)
+def test_levels_accepts_only_level_names(
+    notes: Path, levels: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as caught:
+        run_without_config(
+            notes, "check", "--store-check", "skip", "--levels", levels
+        )
+    assert caught.value.code == 2
+    assert "argument --levels:" in capsys.readouterr().err
 
 
 # AC4: inventory.

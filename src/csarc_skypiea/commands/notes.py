@@ -5,6 +5,7 @@ import argparse
 from csarc_skypiea.cards import CardRepository, SourceCard
 from csarc_skypiea.check import STORE_MODES, check
 from csarc_skypiea.commands.base import Command, Context
+from csarc_skypiea.config import parse_levels
 from csarc_skypiea.extract import extract_file
 from csarc_skypiea.notes import load_notes
 from csarc_skypiea.sources import SourceError
@@ -39,10 +40,30 @@ def configure_check(parser: argparse.ArgumentParser) -> None:
         help="a file missing from every store is an 'error' (default), a "
         "'warn'ing, or not checked ('skip', for CI without store access)",
     )
+    parser.add_argument(
+        "--levels",
+        type=_levels,
+        metavar="LEVEL,...",
+        help="the workspace levels, lowest first; the configuration file is "
+        "not read (for CI); needs '--store-check skip'",
+    )
+
+
+def _levels(text: str) -> tuple[str, ...]:
+    try:
+        return parse_levels(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def run_check(ctx: Context, args: argparse.Namespace) -> int:
     """Check cards, notes, citations, labels, and stored files."""
+    if args.levels is not None and args.store_check != "skip":
+        ctx.err(
+            "ERROR: Option '--levels' needs '--store-check skip': without a "
+            "configuration file no store is known. Add '--store-check skip'."
+        )
+        return 1
     cards, card_problems = CardRepository(ctx.notes).load_valid()
     notes, note_problems = load_notes(ctx.notes)
     stores = [] if args.store_check == "skip" else _readable_stores(ctx)
