@@ -2,15 +2,18 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/blob/main/src/csarc_skypiea/schemas/rag-manifest.schema.json",
   "title": "csarc-skypiea RAG sync manifest",
-  "description": "The documents that each knowledge base of one workspace should hold, and the documents to add, update, and delete since the previous manifest.",
+  "description": "The documents that each knowledge base of one workspace should hold, and the documents to add, update, and delete since the previous manifest. Compatibility rules for readers: 1. Read 'schema' first. If the value is a schema that you do not know, reject the manifest. 2. Schema 2 gives each document its own 'level'. Schema 1 has no per-document level, so treat each schema 1 document as the manifest 'max_level'. 3. 'max_level' stays in schema 2. The writer leaves out every document above 'max_level'; a per-document level never adds a document. 4. Use 'level' only as a stricter filter of your own: if a document level is above the level that you accept, do not index the document. 5. If a level is not one that you know, treat it as your highest level.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "workspace", "max_level", "collections"],
   "properties": {
-    "schema": {"const": 1},
+    "schema": {
+      "description": "The manifest format version. Schema 2 added the per-document 'level'.",
+      "const": 2
+    },
     "workspace": {"type": "string", "minLength": 1},
     "max_level": {
-      "description": "The highest level that the knowledge bases hold.",
+      "description": "The highest level that the knowledge bases hold. No listed document has a level above it.",
       "type": "string",
       "minLength": 1
     },
@@ -31,13 +34,19 @@
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$"
     },
+    "level": {
+      "description": "The classification level of the document. A note takes its front matter classification; a note without one takes the highest level of the workspace. A full text takes the level of its source card. A deleted document keeps the level that the previous manifest gave it.",
+      "type": "string",
+      "minLength": 1
+    },
     "document": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["doc_id", "sha256"],
+      "required": ["doc_id", "sha256", "level"],
       "properties": {
         "doc_id": {"$ref": "#/$defs/doc_id"},
         "sha256": {"$ref": "#/$defs/sha256"},
+        "level": {"$ref": "#/$defs/level"},
         "path": {
           "description": "The note path in the notes repository.",
           "type": "string",
@@ -46,12 +55,14 @@
       }
     },
     "update": {
+      "description": "A document whose hash or level changed. If 'sha256' equals 'previous_sha256', only the level changed.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["doc_id", "sha256", "previous_sha256"],
+      "required": ["doc_id", "sha256", "level", "previous_sha256"],
       "properties": {
         "doc_id": {"$ref": "#/$defs/doc_id"},
         "sha256": {"$ref": "#/$defs/sha256"},
+        "level": {"$ref": "#/$defs/level"},
         "path": {"type": "string", "minLength": 1},
         "previous_sha256": {"$ref": "#/$defs/sha256"}
       }
