@@ -5,6 +5,7 @@ in a module of this package and add it to :data:`COMMANDS`.
 """
 
 from csarc_skypiea.commands import (
+    gui,
     islands,
     layout,
     notes,
@@ -30,6 +31,7 @@ COMMANDS: tuple[Command, ...] = (
     islands.COMMAND,
     layout.COMMAND,
     rag.COMMAND,
+    gui.COMMAND,
 )
 
 __all__ = ["COMMANDS", "Command", "Context", "common_options"]

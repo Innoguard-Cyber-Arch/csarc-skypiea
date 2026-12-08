@@ -1,0 +1,1030 @@
+"""Tests for the local web GUI (Issue #62).
+
+The server tests send real HTTP requests to a server on port 0 that reads
+a synthetic notes repository and store. The autouse ``no_network`` fixture
+blocks every connection; ``loopback_only`` lets connections to 127.0.0.1
+through and still blocks the rest.
+"""
+
+import base64
+import dataclasses
+import errno
+import hashlib
+import http.client
+import io
+import json
+import re
+import socket
+import subprocess
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from conftest import FakeHttp, NetworkBlockedError, make_pages_pdf
+from test_layout import make_card, write, write_island
+
+from csarc_skypiea.cards import CardRepository, FileRecord
+from csarc_skypiea.cli import main
+from csarc_skypiea.commands import gui as gui_command
+from csarc_skypiea.config import load_config
+from csarc_skypiea.gui import data as gui_data
+from csarc_skypiea.gui import server as gui_server
+from csarc_skypiea.gui.data import FileRef, GuiData
+from csarc_skypiea.gui.server import (
+    FILE_POLICY,
+    SERVER_ERROR,
+    GuiHandler,
+    GuiServer,
+    UnsatisfiableRangeError,
+    byte_range,
+)
+from csarc_skypiea.store import Classification, ContentStore, LocalBackend
+
+# Taken at import time, before the autouse fixture replaces them.
+REAL_CONNECT = socket.socket.connect
+REAL_CREATE_CONNECTION = socket.create_connection
+
+STATIC = Path(gui_server.__file__).with_name("static")
+VENDOR = STATIC / "vendor" / "three"
+LEVELS = ("public", "personal", "private", "secret")
+PDF = make_pages_pdf(["first page", "second page", "third page"])
+HTML = b"<script>alert(1)</script>"
+ZETA = b"%PDF-1.4 a file of a card above the levels\n"
+LABELS = '---\nclassification: "secret"\ntlp: "TLP:RED"\n---\n'
+ISLAND = {
+    "title": "Prompt injection",
+    "question": "How does indirect prompt injection happen?",
+    "kind": "once",
+    "status": "active",
+    "created": "2026-12-01",
+}
+
+
+@pytest.fixture(autouse=True)
+def loopback_only(no_network: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    del no_network
+
+    def connect(sock: socket.socket, address: object) -> None:
+        if not isinstance(address, tuple) or address[0] != "127.0.0.1":
+            raise NetworkBlockedError("tests may connect only to 127.0.0.1")
+        REAL_CONNECT(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket, "create_connection", REAL_CREATE_CONNECTION)
+
+
+@pytest.fixture
+def store(isolated_home: Path) -> ContentStore:
+    """The 'solo-local' store of the example configuration."""
+    root = isolated_home / "stores" / "solo"
+    return ContentStore(
+        "solo-local", LocalBackend(root), Classification(LEVELS), "secret"
+    )
+
+
+@pytest.fixture
+def notes(tmp_path: Path, store: ContentStore) -> Path:
+    """A notes repository with three islands, every house state, and notes.
+
+    It has a stored PDF, a stored HTML file, a manual download, a blocked
+    version, a secret card, a card whose level the workspace does not
+    know, and a card ID that has no card.
+    """
+    root = tmp_path / "notes-repo"
+    root.mkdir()
+    pdf = store.put_bytes(PDF, level="personal").address
+    html = store.put_bytes(HTML, level="personal").address
+    zeta = store.put_bytes(ZETA, level="secret").address
+    cards = [
+        make_card("alpha-2024", "Alpha work", digest=pdf),
+        make_card("beta-2023", "Beta work"),
+        make_card(
+            "gamma-2022",
+            "Gamma work",
+            status="manual-download",
+            manual_reason="paywall",
+        ),
+        make_card(
+            "delta-2021",
+            "Delta work",
+            digest=pdf,
+            fetch_status="fetch-blocked",
+        ),
+        make_card("eps-2020", "Secret work", level="secret"),
+        make_card(
+            "zeta-2019", "Unknown level work", level="unknown", digest=zeta
+        ),
+        make_card("page-2018", "Saved web page"),
+    ]
+    cards[-1].versions[0].files = [
+        FileRecord(
+            html,
+            len(HTML),
+            "text/html",
+            "scan:page.html",
+            "2026-12-07T00:00:00Z",
+        )
+    ]
+    for card in cards:
+        CardRepository(root).save(card)
+    write_island(
+        root,
+        "pi",
+        ISLAND
+        | {
+            "kind": "long",
+            "review_every": 30,
+            "topics": [{"attacks": ["injection"]}, "defenses"],
+            "sources": [
+                {"id": "w:alpha-2024", "topic": "attacks/injection"},
+                {"id": "w:beta-2023", "topic": "attacks"},
+                "w:gamma-2022",
+                {"id": "w:delta-2021", "topic": "defenses"},
+                {"id": "w:eps-2020", "topic": "defenses"},
+                "w:zeta-2019",
+                "w:renamed-2024",
+            ],
+        },
+    )
+    write_island(
+        root,
+        "jb",
+        ISLAND
+        | {
+            "title": "Jailbreaks",
+            "sources": ["w:alpha-2024", "w:page-2018"],
+        },
+    )
+    write_island(
+        root,
+        "old",
+        ISLAND
+        | {
+            "title": "Old survey",
+            "status": "archived",
+            "sources": ["w:beta-2023", "w:gamma-2022"],
+        },
+    )
+    write(
+        root,
+        "islands/pi/a.md",
+        LABELS + "Claim [@w:alpha-2024; @v:alpha-2024@published, p.2].\n",
+    )
+    write(root, "notes/c.md", LABELS + "Elsewhere [@w:delta-2021, p.3].\n")
+    return root
+
+
+@pytest.fixture
+def server(example_config: Path, notes: Path) -> Iterator[GuiServer]:
+    config = load_config(example_config)
+    workspace = config.select_workspace(None)
+    data = GuiData(config, workspace, notes, lambda line: None)
+    running = GuiServer(data, port=0)
+    thread = threading.Thread(target=running.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield running
+    finally:
+        running.shutdown()
+        running.server_close()
+        thread.join(timeout=5)
+
+
+def request(
+    server: GuiServer,
+    path: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    host: str | None = "default",
+) -> http.client.HTTPResponse:
+    connection = http.client.HTTPConnection("127.0.0.1", server.port)
+    connection.putrequest(method, path, skip_host=True)
+    if host == "default":
+        connection.putheader("Host", f"127.0.0.1:{server.port}")
+    elif host is not None:
+        connection.putheader("Host", host)
+    for name, value in (headers or {}).items():
+        connection.putheader(name, value)
+    connection.endheaders()
+    response = connection.getresponse()
+    response.read()
+    connection.close()
+    return response
+
+
+def get_body(
+    server: GuiServer, path: str, cookie: str
+) -> tuple[http.client.HTTPResponse, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", server.port)
+    connection.request("GET", path, headers={"Cookie": cookie})
+    response = connection.getresponse()
+    body = response.read()
+    connection.close()
+    return response, body
+
+
+def login(server: GuiServer) -> str:
+    """Spend the token and return the Cookie header value."""
+    response = request(server, f"/?token={server.session.token}")
+    assert response.status == 303
+    set_cookie = response.headers["Set-Cookie"]
+    return set_cookie.split(";", 1)[0]
+
+
+# AC2 and R2: the vendored Three.js files match the manifest.
+
+
+def manifest() -> dict:
+    return json.loads((VENDOR / "manifest.json").read_text(encoding="utf-8"))
+
+
+def test_vendor_manifest_names_the_pinned_release() -> None:
+    data = manifest()
+    assert data["name"] == "three"
+    assert data["version"] == "0.187.0"
+    assert data["license"] == "MIT"
+    assert data["source"] == (
+        "https://registry.npmjs.org/three/-/three-0.187.0.tgz"
+    )
+
+
+def test_vendored_files_match_manifest_sha256() -> None:
+    for entry in manifest()["files"]:
+        data = (VENDOR / entry["path"]).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == entry["sha256"], entry
+
+
+def test_vendor_folder_has_only_listed_files() -> None:
+    listed = {entry["path"] for entry in manifest()["files"]}
+    present = {
+        path.relative_to(VENDOR).as_posix()
+        for path in VENDOR.rglob("*")
+        if path.is_file()
+    }
+    assert present == listed | {"manifest.json"}
+
+
+def test_vendored_license_is_mit() -> None:
+    text = (VENDOR / "LICENSE").read_text(encoding="utf-8")
+    assert text.startswith("The MIT License")
+
+
+def test_front_end_has_no_external_url() -> None:
+    for path in STATIC.glob("*"):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            assert not re.search(r"https?://|//cdn|wss?://", text), path
+
+
+# AC1: the command binds 127.0.0.1 and opens the browser.
+
+
+def test_server_binds_loopback_on_a_random_port(server: GuiServer) -> None:
+    host, port = server.server_address[:2]
+    assert host == "127.0.0.1"
+    assert port == server.port
+    assert port != 0
+    assert server.url.startswith(f"http://127.0.0.1:{port}/?token=")
+
+
+def gui_cli(
+    monkeypatch: pytest.MonkeyPatch, notes: Path, *argv: str
+) -> tuple[int, str, list[str], list[tuple[str, int]]]:
+    opened: list[str] = []
+    bound: list[tuple[str, int]] = []
+
+    def serve(self: GuiServer, poll_interval: float = 0.5) -> None:
+        del poll_interval
+        bound.append((str(self.server_address[0]), self.port))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(GuiServer, "serve_forever", serve)
+    monkeypatch.setattr(gui_command.webbrowser, "open", opened.append)
+    out, err = io.StringIO(), io.StringIO()
+    status = main(["--notes", str(notes), "gui", *argv], stdout=out, stderr=err)
+    assert "ERROR" not in err.getvalue()
+    return status, out.getvalue(), opened, bound
+
+
+@pytest.mark.usefixtures("example_config")
+def test_gui_command_opens_the_browser(
+    monkeypatch: pytest.MonkeyPatch, notes: Path
+) -> None:
+    status, out, opened, bound = gui_cli(monkeypatch, notes)
+    assert status == 0
+    lines = out.splitlines()
+    assert lines[0] == "workspace: solo"
+    assert bound[0][0] == "127.0.0.1"
+    url = f"http://127.0.0.1:{bound[0][1]}/?token="
+    assert len(opened) == 1
+    assert opened[0].startswith(url)
+    assert f"'{opened[0]}'" in lines[1]
+    assert lines[-1] == "OK: Stopped the GUI."
+
+
+@pytest.mark.usefixtures("example_config")
+def test_gui_command_no_browser(
+    monkeypatch: pytest.MonkeyPatch, notes: Path
+) -> None:
+    status, out, opened, _ = gui_cli(monkeypatch, notes, "--no-browser")
+    assert status == 0
+    assert opened == []
+    assert "/?token=" in out
+
+
+@pytest.mark.usefixtures("example_config")
+def test_gui_command_uses_the_given_port(
+    monkeypatch: pytest.MonkeyPatch, notes: Path
+) -> None:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    _, _, _, bound = gui_cli(
+        monkeypatch, notes, "--no-browser", "--port", str(port)
+    )
+    assert bound == [("127.0.0.1", port)]
+
+
+# AC3 and R1: token, cookie, and Host checks.
+
+
+def test_request_without_token_is_rejected(server: GuiServer) -> None:
+    for path in ("/", "/api/layout", "/api/workspace", "/static/app.js"):
+        response = request(server, path)
+        assert response.status == 403, path
+        assert "Set-Cookie" not in response.headers
+
+
+def test_invalid_token_is_rejected(server: GuiServer) -> None:
+    response = request(server, "/?token=not-the-token")
+    assert response.status == 403
+    assert "Set-Cookie" not in response.headers
+
+
+def test_valid_token_sets_strict_cookie_and_drops_token(
+    server: GuiServer,
+) -> None:
+    response = request(server, f"/api/layout?token={server.session.token}")
+    assert response.status == 303
+    assert response.headers["Location"] == "/"
+    parts = [p.strip() for p in response.headers["Set-Cookie"].split(";")]
+    name, value = parts[0].split("=", 1)
+    assert name == f"skypiea_gui_{server.port}"
+    assert value == server.session.cookie
+    assert value != server.session.token
+    flags = {p.lower() for p in parts[1:]}
+    assert {"httponly", "samesite=strict", "path=/"} <= flags
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("/api/layout", "/api/layout"),
+        ("/api/queue?island=alpha", "/api/queue?island=alpha"),
+        ("/files/abc#page=2", "/files/abc#page=2"),
+        ("", "/"),
+        ("//evil.example/", "/"),
+        ("/\\evil.example/", "/"),
+        ("https://evil.example/", "/"),
+        ("/a\r\nSet-Cookie: x=1", "/"),
+        ("/caf\u00e9", "/"),
+    ],
+)
+def test_redirects_stay_on_this_server(location: str, expected: str) -> None:
+    assert gui_server._same_origin_path(location) == expected
+
+
+def test_token_redirect_never_leaves_the_server(server: GuiServer) -> None:
+    response = request(server, f"//evil.example/?token={server.session.token}")
+    assert response.status == 303
+    location = response.headers["Location"]
+    assert gui_server._same_origin_path(location) == location
+    assert not location.startswith(("//", "/\\"))
+
+
+def test_token_works_once(server: GuiServer) -> None:
+    login(server)
+    response = request(server, f"/?token={server.session.token}")
+    assert response.status == 403
+    assert "Set-Cookie" not in response.headers
+
+
+def test_cookie_opens_pages(server: GuiServer) -> None:
+    cookie = login(server)
+    for path in ("/", "/api/layout", "/api/workspace", "/static/app.js"):
+        response = request(server, path, headers={"Cookie": cookie})
+        assert response.status == 200, path
+
+
+def test_cookie_with_token_redirects_without_token(
+    server: GuiServer,
+) -> None:
+    cookie = login(server)
+    response = request(server, "/?token=anything", headers={"Cookie": cookie})
+    assert response.status == 303
+    assert response.headers["Location"] == "/"
+
+
+def test_wrong_cookie_is_rejected(server: GuiServer) -> None:
+    name = f"skypiea_gui_{server.port}"
+    for cookie in (f"{name}=wrong", f"{name}={server.session.token}", "x="):
+        response = request(server, "/", headers={"Cookie": cookie})
+        assert response.status == 403, cookie
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example",
+        "evil.example:{port}",
+        "127.0.0.1",
+        "127.0.0.1:1",
+        "localhost.evil.example:{port}",
+        "0.0.0.0:{port}",
+        None,
+    ],
+)
+def test_bad_host_is_rejected(server: GuiServer, host: str | None) -> None:
+    cookie = login(server)
+    value = None if host is None else host.format(port=server.port)
+    response = request(server, "/", headers={"Cookie": cookie}, host=value)
+    assert response.status == 403
+    response = request(server, f"/?token={server.session.token}", host=value)
+    assert response.status == 403
+
+
+def test_localhost_host_is_allowed(server: GuiServer) -> None:
+    cookie = login(server)
+    response = request(
+        server,
+        "/",
+        headers={"Cookie": cookie},
+        host=f"localhost:{server.port}",
+    )
+    assert response.status == 200
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_write_methods_are_rejected(server: GuiServer, method: str) -> None:
+    cookie = login(server)
+    response = request(server, "/", method=method, headers={"Cookie": cookie})
+    assert response.status == 405
+    assert response.headers["Allow"] == "GET"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/static/../server.py",
+        "/static/%2e%2e/server.py",
+        "/static/vendor/three/LICENSE",
+        "/static/vendor//three/three.module.js",
+        "/static/missing.js",
+        "/server.py",
+    ],
+)
+def test_static_paths_stay_in_folder(server: GuiServer, path: str) -> None:
+    cookie = login(server)
+    response = request(server, path, headers={"Cookie": cookie})
+    assert response.status == 404
+
+
+# AC2: Content-Security-Policy without external origins.
+
+
+def test_csp_allows_only_same_origin(server: GuiServer) -> None:
+    for path in ("/", "/api/layout"):
+        response = request(server, path)
+        policy = response.headers["Content-Security-Policy"]
+        assert "default-src 'self'" in policy
+        assert "http" not in policy
+        assert "*" not in policy
+        assert "'unsafe-inline'" not in policy
+        assert "'unsafe-eval'" not in policy
+        for directive in policy.split(";"):
+            for source in directive.split()[1:]:
+                assert (
+                    source == "'self'"
+                    or source == "'none'"
+                    or (source.startswith("'sha256-"))
+                ), source
+
+
+def test_csp_hash_matches_the_import_map(server: GuiServer) -> None:
+    cookie = login(server)
+    response, body = get_body(server, "/", cookie)
+    assert response.status == 200
+    found = re.search(
+        rb'<script type="importmap">(.*?)</script>', body, re.DOTALL
+    )
+    assert found is not None
+    digest = base64.b64encode(hashlib.sha256(found.group(1)).digest())
+    policy = response.headers["Content-Security-Policy"]
+    assert f"script-src 'self' 'sha256-{digest.decode()}'" in policy
+    imports = json.loads(found.group(1))["imports"]
+    assert all(target.startswith("/static/") for target in imports.values())
+    assert body.count(b"<script") == 2
+
+
+def test_security_headers_on_every_response(server: GuiServer) -> None:
+    for response in (request(server, "/"), request(server, "/", host=None)):
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["Referrer-Policy"] == "no-referrer"
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["X-Frame-Options"] == "DENY"
+
+
+def test_token_redirect_goes_to_the_home_page(
+    server: GuiServer,
+) -> None:
+    response = request(
+        server, f"/api/queue?island=pi&token={server.session.token}"
+    )
+    assert response.status == 303
+    assert response.headers["Location"] == "/"
+
+
+# AC6: each API document equals the --json document of the same command.
+
+
+def cli_json(notes: Path, *argv: str) -> dict[str, Any]:
+    out, err = io.StringIO(), io.StringIO()
+    main(
+        ["--notes", str(notes), *argv], stdout=out, stderr=err, http=FakeHttp()
+    )
+    assert "ERROR" not in err.getvalue(), err.getvalue()
+    return json.loads(out.getvalue())
+
+
+def api_json(server: GuiServer, cookie: str, path: str) -> dict[str, Any]:
+    response, body = get_body(server, path, cookie)
+    assert response.status == 200, body
+    assert response.headers["Content-Type"] == "application/json"
+    return json.loads(body)
+
+
+def assert_same_fields(gui: Any, cli: Any, where: str = "$") -> None:  # noqa: ANN401
+    """Compare two JSON values key by key, naming the first difference."""
+    assert type(gui) is type(cli), where
+    if isinstance(cli, dict):
+        assert sorted(gui) == sorted(cli), where
+        for key in cli:
+            assert_same_fields(gui[key], cli[key], f"{where}.{key}")
+    elif isinstance(cli, list):
+        assert len(gui) == len(cli), where
+        for index, (left, right) in enumerate(zip(gui, cli, strict=True)):
+            assert_same_fields(left, right, f"{where}[{index}]")
+    else:
+        assert gui == cli, where
+
+
+PARITY = [
+    ("/api/workspace", ["workspace", "--json"]),
+    ("/api/islands", ["island", "list", "--all", "--json"]),
+    ("/api/island/pi", ["island", "show", "pi", "--json"]),
+    ("/api/island/old", ["island", "show", "old", "--json"]),
+    ("/api/inventory", ["inventory", "--json"]),
+    ("/api/inventory?island=jb", ["inventory", "--island", "jb", "--json"]),
+    ("/api/queue", ["queue", "--json"]),
+    ("/api/queue?island=old", ["queue", "--island", "old", "--json"]),
+    ("/api/check", ["check", "--json"]),
+    ("/api/layout", ["layout", "--all"]),
+]
+
+
+@pytest.mark.parametrize(("path", "argv"), PARITY, ids=[p for p, _ in PARITY])
+def test_api_equals_cli_json(
+    server: GuiServer, notes: Path, path: str, argv: list[str]
+) -> None:
+    cookie = login(server)
+    gui = api_json(server, cookie, path)
+    cli = cli_json(notes, *argv)
+    assert_same_fields(gui, cli)
+    assert gui["workspace"] == "solo"
+
+
+def test_unknown_island_is_not_found(server: GuiServer) -> None:
+    cookie = login(server)
+    for path in ("/api/island/nowhere", "/api/island/..%2Fsources"):
+        response, _ = get_body(server, path, cookie)
+        assert response.status == 404, path
+
+
+# R3: the GUI applies the level rules of the library, as the CLI does.
+
+
+def test_levels_follow_the_library_rules(
+    server: GuiServer, notes: Path
+) -> None:
+    cookie = login(server)
+    workspace = api_json(server, cookie, "/api/workspace")
+    layout = api_json(server, cookie, "/api/layout")
+    assert layout == cli_json(notes, "layout", "--all")
+    cap = workspace["classification"][-1]
+    assert layout["max_level"] == cap
+    levels = workspace["classification"]
+    houses = {
+        h["id"]: h for island in layout["islands"] for h in island["houses"]
+    }
+    assert all(
+        levels.index(h["level"]) <= levels.index(cap) for h in houses.values()
+    )
+    # A card with a level that the workspace does not know, and a card ID
+    # with no card, count as the highest level, like a note without one.
+    assert houses["w:zeta-2019"]["level"] == cap
+    assert houses["w:renamed-2024"]["level"] == cap
+    assert layout["level"] == cap
+    assert "Secret work" not in json.dumps(layout)
+
+
+# AC5: the card detail has versions, files, and citing notes.
+
+
+def test_card_detail_lists_versions_files_and_citations(
+    server: GuiServer,
+) -> None:
+    cookie = login(server)
+    card = api_json(server, cookie, "/api/card/w%3Adelta-2021")
+    assert card["title"] == "Delta work"
+    versions = {v["id"]: v for v in card["versions"]}
+    published = versions["v:delta-2021@published"]
+    assert published["files"][0]["stored"] is True
+    assert published["files"][0]["sha256"].startswith("sha256:")
+    assert versions["v:delta-2021@preprint"]["fetch_status"] == "fetch-blocked"
+    assert card["cited_by"] == [
+        {
+            "note": "notes/c.md",
+            "line": 5,
+            "id": "w:delta-2021",
+            "first_page": 3,
+            "last_page": 3,
+        }
+    ]
+    response, _ = get_body(server, "/api/card/w%3Arenamed-2024", cookie)
+    assert response.status == 404
+
+
+# AC6: stored files stream with Range; citations open at their page.
+
+
+def pdf_digest() -> str:
+    return hashlib.sha256(PDF).hexdigest()
+
+
+def test_pdf_opens_inline_with_its_own_policy(server: GuiServer) -> None:
+    cookie = login(server)
+    response, body = get_body(server, f"/files/{pdf_digest()}", cookie)
+    assert response.status == 200
+    assert body == PDF
+    assert response.headers["Content-Type"] == "application/pdf"
+    assert response.headers["Content-Disposition"].startswith("inline;")
+    assert response.headers["Accept-Ranges"] == "bytes"
+    assert response.headers["Content-Length"] == str(len(PDF))
+    assert response.headers["Content-Security-Policy"] == FILE_POLICY
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize(
+    ("header", "start", "end"),
+    [("bytes=0-9", 0, 9), ("bytes=10-", 10, None), ("bytes=-5", -5, None)],
+)
+def test_pdf_range_request(
+    server: GuiServer, header: str, start: int, end: int | None
+) -> None:
+    cookie = login(server)
+    connection = http.client.HTTPConnection("127.0.0.1", server.port)
+    connection.request(
+        "GET",
+        f"/files/{pdf_digest()}",
+        headers={"Cookie": cookie, "Range": header},
+    )
+    response = connection.getresponse()
+    body = response.read()
+    connection.close()
+    expected = PDF[start : None if end is None else end + 1]
+    assert response.status == 206
+    assert body == expected
+    first = start % len(PDF)
+    last = first + len(expected) - 1
+    assert response.headers["Content-Range"] == (
+        f"bytes {first}-{last}/{len(PDF)}"
+    )
+
+
+def test_range_past_the_end_is_not_satisfiable(server: GuiServer) -> None:
+    cookie = login(server)
+    response = request(
+        server,
+        f"/files/{pdf_digest()}",
+        headers={"Cookie": cookie, "Range": f"bytes={len(PDF)}-"},
+    )
+    assert response.status == 416
+    assert response.headers["Content-Range"] == f"bytes */{len(PDF)}"
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        (None, None),
+        ("bytes=0-0", (0, 0)),
+        ("bytes=5-2", None),
+        ("bytes=0-1,4-5", None),
+        ("items=0-1", None),
+        ("bytes=-", None),
+        ("bytes=-500", (0, 99)),
+        ("bytes=90-500", (90, 99)),
+        ("bytes=\u0660-\u0663", None),
+        ("bytes=" + "9" * 19 + "-", None),
+    ],
+)
+def test_byte_range(header: str | None, expected: tuple | None) -> None:
+    assert byte_range(header, 100) == expected
+
+
+@pytest.mark.parametrize("header", ["bytes=100-", "bytes=-0"])
+def test_byte_range_unsatisfiable(header: str) -> None:
+    with pytest.raises(UnsatisfiableRangeError):
+        byte_range(header, 100)
+
+
+def test_other_files_download_and_never_render(server: GuiServer) -> None:
+    cookie = login(server)
+    digest = hashlib.sha256(HTML).hexdigest()
+    response, body = get_body(server, f"/files/{digest}", cookie)
+    assert response.status == 200
+    assert body == HTML
+    assert response.headers["Content-Type"] == "application/octet-stream"
+    assert response.headers["Content-Disposition"].startswith("attachment;")
+
+
+def test_only_files_that_a_card_lists_are_served(
+    server: GuiServer, store: ContentStore
+) -> None:
+    loose = store.put_bytes(b"not on any card", level="public").address
+    cookie = login(server)
+    for path in (
+        f"/files/{loose.removeprefix('sha256:')}",
+        "/files/" + "0" * 64,
+        "/files/not-a-digest",
+    ):
+        response, _ = get_body(server, path, cookie)
+        assert response.status == 404, path
+
+
+def test_citation_opens_the_pdf_at_its_page(server: GuiServer) -> None:
+    cookie = login(server)
+    response, _ = get_body(
+        server, "/cite?ref=v%3Aalpha-2024%40published&page=2", cookie
+    )
+    assert response.status == 303
+    assert response.headers["Location"] == f"/files/{pdf_digest()}#page=2"
+    response, _ = get_body(server, "/cite?ref=w%3Aalpha-2024", cookie)
+    assert response.headers["Location"] == f"/files/{pdf_digest()}"
+    response, _ = get_body(server, "/cite?ref=w%3Abeta-2023&page=1", cookie)
+    assert response.status == 404
+
+
+# AC6: the GUI writes nothing and runs no git.
+
+
+def snapshot(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def test_gui_writes_nothing_and_runs_no_git(
+    server: GuiServer,
+    notes: Path,
+    isolated_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the GUI must not run a program")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(subprocess, "run", refuse)
+    before = snapshot(notes), snapshot(isolated_home / "stores")
+    cookie = login(server)
+    paths = [path for path, _ in PARITY] + [
+        "/",
+        "/api/card/w%3Aalpha-2024",
+        f"/files/{pdf_digest()}",
+        "/cite?ref=w%3Aalpha-2024&page=1",
+    ]
+    for path in paths:
+        response, _ = get_body(server, path, cookie)
+        assert response.status in (200, 303), path
+    assert (snapshot(notes), snapshot(isolated_home / "stores")) == before
+
+
+# Security review of #62.
+
+
+def fetch(
+    server: GuiServer, path: str, cookie: str, **headers: str
+) -> tuple[http.client.HTTPResponse, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", server.port)
+    connection.request("GET", path, headers={"Cookie": cookie, **headers})
+    response = connection.getresponse()
+    try:
+        body = response.read()
+    except http.client.IncompleteRead as error:
+        body = error.partial
+    connection.close()
+    return response, body
+
+
+def test_card_outside_the_levels_matches_cli(
+    server: GuiServer, notes: Path
+) -> None:
+    """Finding 1: the CLI lists such a card, so the GUI shows it too.
+
+    'inventory' and 'island show' list a card whose level the workspace
+    does not know, with its title, and 'store get' reads its file; only
+    'check' reports it. The GUI shows the same and hides no more.
+    """
+    inventory = cli_json(notes, "inventory", "--json")
+    row = next(c for c in inventory["cards"] if c["id"] == "w:zeta-2019")
+    assert row["classification"] == "unknown"
+    shown = cli_json(notes, "island", "show", "pi", "--json")
+    titles = {c["id"]: c["title"] for c in shown["cards"]}
+    assert titles["w:zeta-2019"] == "Unknown level work"
+    check = cli_json(notes, "check", "--json")
+    assert any("zeta-2019" in line for line in check["errors"])
+    cookie = login(server)
+    card = api_json(server, cookie, "/api/card/w%3Azeta-2019")
+    assert card["classification"] == "unknown"
+    digest = hashlib.sha256(ZETA).hexdigest()
+    response, body = fetch(server, f"/files/{digest}", cookie)
+    assert response.status == 200
+    assert body == ZETA
+
+
+def test_vanished_copy_is_fetched_again(
+    server: GuiServer, tmp_path: Path
+) -> None:
+    """Finding 2: a cached path that is gone is looked up again."""
+    cookie = login(server)
+    response, _ = fetch(server, f"/files/{pdf_digest()}", cookie)
+    assert response.status == 200
+    server.data._copies[pdf_digest()] = tmp_path / "evicted"
+    response, body = fetch(server, f"/files/{pdf_digest()}", cookie)
+    assert response.status == 200
+    assert body == PDF
+    assert server.data._copies[pdf_digest()].is_file()
+
+
+def test_parallel_file_requests(server: GuiServer) -> None:
+    """Finding 2: threads share the copy memo under its lock."""
+    cookie = login(server)
+    results: list[bytes] = []
+
+    def get() -> None:
+        results.append(fetch(server, f"/files/{pdf_digest()}", cookie)[1])
+
+    threads = [threading.Thread(target=get) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert results == [PDF] * 8
+
+
+class BrokenHandle(io.BytesIO):
+    def read(self, size: int | None = -1) -> bytes:
+        del size
+        raise OSError(errno.EIO, "Input/output error", "/secret/place/blob")
+
+
+class BrokenPath:
+    def open(self, mode: str) -> BrokenHandle:
+        del mode
+        return BrokenHandle()
+
+
+def test_read_error_mid_stream_cuts_the_connection(
+    server: GuiServer,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Finding 3: an OS error while sending ends the response early."""
+    ref = FileRef(
+        "0" * 64, cast(Path, BrokenPath()), 100, "application/pdf", "w:x"
+    )
+    monkeypatch.setattr(server.data, "file", lambda digest: ref)
+    cookie = login(server)
+    response, body = fetch(server, "/files/" + "0" * 64, cookie)
+    assert response.status == 200
+    assert len(body) < 100
+    err = capsys.readouterr().err
+    assert "WARNING: Stored file 'sha256:" in err
+    assert "/secret/place" not in err
+
+
+@pytest.mark.parametrize(
+    ("header", "status"),
+    [
+        ("bytes=999999999999999999-", 416),
+        ("bytes=" + "9" * 40 + "-", 200),
+        ("bytes=0-" + "9" * 40, 200),
+    ],
+)
+def test_oversize_or_non_ascii_range(
+    server: GuiServer, header: str, status: int
+) -> None:
+    """Finding 4: odd values give 416 or the whole file, never 500."""
+    cookie = login(server)
+    response, body = fetch(
+        server, f"/files/{pdf_digest()}", cookie, Range=header
+    )
+    assert response.status == status
+    if status == 200:
+        assert body == PDF
+
+
+def test_server_error_hides_details(
+    server: GuiServer,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Finding 5: a 500 body is generic; the details go to stderr."""
+
+    def fail(code: str | None) -> dict[str, Any]:
+        del code
+        raise OSError(errno.ENOENT, "No such file", "/secret/place/notes")
+
+    monkeypatch.setattr(server.data, "inventory", fail)
+    token = server.session.token
+    cookie = login(server)
+    response, body = fetch(server, "/api/inventory", cookie)
+    assert response.status == 500
+    assert body.decode() == SERVER_ERROR
+    err = capsys.readouterr().err
+    assert "WARNING: GUI request '/api/inventory' failed" in err
+    assert token not in err
+
+
+def test_idle_connection_times_out(
+    server: GuiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 6: a client that sends nothing is cut off."""
+    assert GuiHandler.timeout == 30
+    monkeypatch.setattr(GuiHandler, "timeout", 0.5)
+    with socket.create_connection(("127.0.0.1", server.port)) as client:
+        client.settimeout(5)
+        assert client.recv(1) == b""
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/island/..%2Fsources",
+        "/api/island/a%2Fb",
+        "/api/island/a/b",
+        "/api/island/..",
+        "/api/island/%2e%2e",
+        "/api/inventory?island=..%2Fx",
+        "/api/queue?island=a%2Fb",
+    ],
+)
+def test_island_code_is_checked_before_any_path(
+    server: GuiServer, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Finding 7: a code that is not a short code never reaches a path."""
+    opened: list[str] = []
+    load = gui_data.IslandRepository.load
+
+    def spy(self: gui_data.IslandRepository, code: str) -> Any:  # noqa: ANN401
+        opened.append(code)
+        return load(self, code)
+
+    monkeypatch.setattr(gui_data.IslandRepository, "load", spy)
+    cookie = login(server)
+    response, _ = fetch(server, path, cookie)
+    assert response.status == 404
+    assert opened == []
+
+
+@pytest.mark.parametrize("media_type", ["application/pdf", "text/html"])
+def test_content_disposition_is_safe(
+    server: GuiServer, monkeypatch: pytest.MonkeyPatch, media_type: str
+) -> None:
+    """Finding 8: a hostile card ID never reaches the header."""
+    real = server.data.file(pdf_digest())
+    assert real is not None
+    hostile = dataclasses.replace(
+        real, card='w:x"\r\nSet-Cookie: a=b', media_type=media_type
+    )
+    monkeypatch.setattr(server.data, "file", lambda digest: hostile)
+    cookie = login(server)
+    response, _ = fetch(server, f"/files/{pdf_digest()}", cookie)
+    disposition = response.headers["Content-Disposition"]
+    assert pdf_digest() in disposition
+    assert "Set-Cookie" not in response.headers
+    assert not re.search(r'[\r\n]|x"', disposition)

@@ -255,6 +255,51 @@ csarc-skypiea rag-manifest --previous rag/solo.json --output rag/solo.json
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)
 - 架構圖：[docs/assets/architecture-workspaces-and-repos.png](docs/assets/architecture-workspaces-and-repos.png)
 
+## 本機 GUI
+
+`gui` 在本機開一個只讀的網頁，用 3D 畫出目前工作區的群島。和其他命令一樣，在筆記 repo 的根目錄跑，或用 `--notes` 指定。
+
+```bash
+csarc-skypiea gui
+csarc-skypiea --notes path/to/notes gui --port 8765 --no-browser
+```
+
+- 預設由系統挑一個空的埠，再用預設瀏覽器打開。`--no-browser` 只印出網址，不開瀏覽器。按 Ctrl-C 停止。
+- 左欄是目前的工作區和它的分級上限（工作區最高的等級）、依狀態分組的島（封存的預設收起來），以及整個工作區的「全部來源」「佇列」「檢查」。
+- 中間是 3D 場景，照 `layout --all` 的版面畫：首頁是群島，點一座島就飛過去，看到市政廳、依街區排好的房子和島之間的橋。房子的顏色和材質表示有檔案、空屋、施工中（等人工下載）和警示；屋頂的藍色圓片是引用它的筆記數。場景裡沒有文字，標題在滑鼠移上去時顯示。
+- 場景下面是市政廳，分頁是「來源、筆記、佇列、引用、進度」：來源依街區分組，可以搜尋和依狀態篩選；進度列出 `check` 對這座島的錯誤和警告。
+- 右欄是選中那張卡的書目、版本、檔案（含 sha256）和引用它的筆記。PDF 用瀏覽器內建的檢視器在新分頁打開，支援 Range；筆記裡的 `p.N` 直接跳到那一頁。其他類型的檔案只能下載，不在瀏覽器裡打開。
+- 瀏覽器不支援 WebGL 時只顯示清單；場景裡能做的事，在清單裡都能做。
+- 伺服器只用 Python 標準庫，前端是 ES module 加 import map，不需要建置，也不加新的依賴。
+
+GUI 的資料和 CLI 相同：每個 API 呼叫的都是 CLI 用的同一個函式，回傳的 JSON 和對應命令的 `--json` 逐欄相同，分級規則也一樣。
+
+| API | 等同的命令 |
+| --- | --- |
+| `/api/workspace` | `workspace --json` |
+| `/api/islands` | `island list --all --json` |
+| `/api/island/<島代號>` | `island show <島代號> --json` |
+| `/api/inventory[?island=<島代號>]` | `inventory [--island <島代號>] --json` |
+| `/api/queue[?island=<島代號>]` | `queue [--island <島代號>] --json` |
+| `/api/check` | `check --json` |
+| `/api/layout` | `layout --all` |
+
+只有右欄的卡片詳細資料（`/api/card/<卡 ID>`）沒有對應的命令。
+
+安全設計（只給自己這台電腦用）：
+
+- 只綁 `127.0.0.1`，其他電腦連不到。
+- 每次啟動產生一個新的 token，放在打開的網址裡，只能用一次。第一次請求換成 `HttpOnly`、`SameSite=Strict` 的 cookie，再轉到首頁；轉址只用固定的首頁，不放請求裡的任何內容。沒有有效 token 或 cookie 的請求一律拒絕，所以其他網頁無法透過瀏覽器讀取資料。
+- `Host` 標頭不是 `127.0.0.1:<埠>` 或 `localhost:<埠>` 的請求一律拒絕，擋 DNS rebinding。
+- 每個回應都帶 Content-Security-Policy：只允許同源的資源，inline script 只允許 import map 的 sha256。執行時不連任何外部網址。
+- 第一版只讀：`GET` 以外的方法一律拒絕。GUI 不改筆記 repo 和 store，也不執行 git。
+- 只提供來源卡列出的檔案，而且第一次讀時和 `store get` 一樣檢查 sha256；遠端 store 的檔案經過本機快取。
+- 伺服器不記錄請求，因為請求行可能帶著 token。
+- 留下的風險：啟動時 token 會印在終端機上，`gui` 也會把網址傳給開瀏覽器的程式，所以同一台電腦上的其他程式可能看得到。這個 GUI 假設電腦只有你一個人用；token 只能用一次，第一次請求就換成 cookie，之後拿到 token 也打不開。
+- 伺服器出錯時，頁面只顯示一般的錯誤訊息，細節印在執行 `gui` 的終端機上，因為錯誤訊息可能帶著本機路徑。
+
+3D 場景用 [Three.js](https://threejs.org/) 0.187.0（MIT 授權）。只 vendor 用得到的檔案，放在 [`src/csarc_skypiea/gui/static/vendor/three/`](src/csarc_skypiea/gui/static/vendor/three/)，旁邊有它的 `LICENSE` 和 `manifest.json`（版本、npm 來源網址、每個檔案的 sha256）。測試檢查檔案和清單一致；換版本時，在同一個 PR 更新檔案、清單和 sha256。
+
 ## 推送前檢查內部資訊
 
 本 repo 公開，push 前用 [`scripts/scrub_gate.py`](scripts/scrub_gate.py) 檢查每個 commit 新增的行、檔名與 commit 訊息。它擋下本機絕對路徑、私有 IP、內部主機名稱（例如 `internal`、`lan`、`local`、`ts.net` 結尾），以及禁用字串清單裡的字。
