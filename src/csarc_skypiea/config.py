@@ -28,6 +28,8 @@ TLP_LABELS = (
 DEFAULT_CACHE_PATH = "~/.cache/csarc-skypiea"
 DEFAULT_CACHE_BYTES = 5 * 1024**3
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+# A level name; it cannot hold a path, a setting, or a credential reference.
+_LEVEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
 
 
 @dataclass(frozen=True)
@@ -188,6 +190,41 @@ def config_path(env: Mapping[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
     raw = env.get(CONFIG_ENV) or DEFAULT_CONFIG_PATH
     return Path(raw).expanduser()
+
+
+def parse_levels(text: str) -> tuple[str, ...]:
+    """Return the levels of a comma-separated list, lowest first.
+
+    The list accepts only level names: letters, digits, ``.``, ``_``, and
+    ``-``. A path, a ``key=value`` setting, or a credential reference is
+    refused.
+
+    Raises:
+        ValueError: An item is empty, is not a level name, or repeats.
+    """
+    levels = tuple(item.strip() for item in text.split(","))
+    for index, level in enumerate(levels):
+        if not _LEVEL_NAME.fullmatch(level):
+            raise ValueError(
+                f"'{level}' is not a level name: a level has only letters, "
+                "digits, '.', '_', and '-'. List only level names."
+            )
+        if level in levels[:index]:
+            raise ValueError(
+                f"level '{level}' is listed twice: each level is listed "
+                "once. Remove the duplicate."
+            )
+    return levels
+
+
+def levels_config(levels: Sequence[str], name: str) -> Config:
+    """Return a configuration that has only one workspace and its levels.
+
+    The workspace has no store, no notes repository, and no policy.
+    ``check --levels`` uses it, so CI needs no configuration file.
+    """
+    workspace = Workspace(name, tuple(levels))
+    return Config(Path(), name, {name: workspace}, {}, {})
 
 
 def load_config(path: Path | None = None) -> Config:

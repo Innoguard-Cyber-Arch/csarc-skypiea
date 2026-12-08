@@ -107,6 +107,28 @@ csarc-skypiea extract
 
 - `check` 一次列出全部錯誤，有錯時結束碼是 1：卡和筆記的格式、ID 格式、同一個識別碼出現在兩張卡、引用找不到卡或版本、筆記等級或 TLP 比引用的來源低、標成已下載卻沒有檔案、檔案不在任何 store、頁碼超過抽出的頁數。標題相似但識別碼不同的作品只發出警告，不合併。
 - `--store-check warn` 把「檔案不在 store」改成警告，`--store-check skip` 完全不看 store，給沒有 store 的 CI 用。
+
+### 在 CI 跑 check
+
+CI 沒有設定檔時，用 `--levels` 直接給工作區的等級，由低到高、用逗號分隔。在筆記 repo 的根目錄跑，目前資料夾就是筆記 repo。
+
+```yaml
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit SHA>
+      - uses: astral-sh/setup-uv@<commit SHA>
+      - run: >-
+          uvx --from "git+https://github.com/Innoguard-Cyber-Arch/csarc-skypiea@<版本>"
+          csarc-skypiea check --store-check skip
+          --levels public,personal,private,secret
+```
+
+- 給了 `--levels` 就不讀設定檔。這時一定要加 `--store-check skip`，因為沒有設定檔就不知道有哪些 store。
+- `--levels` 只接受等級名稱：英文字母、數字、`.`、`_`、`-`。路徑、`key=value` 設定、憑證參照、空白項目或重複的等級都會報錯，所以這份清單放不進設定或憑證。
+- 輸出的第一行是 `workspace: -`；加 `--workspace <名稱>` 時印那個名稱。
+- `<版本>` 用含 `--levels` 的版本，也就是 v0.2.0 之後的版本；actions 照慣例固定在完整的 commit SHA。
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
 
