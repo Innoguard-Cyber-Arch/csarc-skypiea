@@ -179,6 +179,25 @@ csarc-skypiea queue --island prompt-injection
 - `check` 一併檢查島，下面這些都是錯誤：`island.yaml` 格式不符、資料夾名稱不是短碼、資料夾裡沒有 `island.yaml`、卡 ID 在 `sources/` 找不到（卡被刪掉或改名時也會抓到）、長期島沒有 `review_every`、結案島沒有 `conclusion` 或結論筆記不存在。卡的主題不在 `topics` 裡時只發出警告。
 - 島資料夾裡的筆記（`islands/<島代號>/*.md`）和 `notes/` 的筆記一樣要過 `check`，分級規則相同，不另設：沒標分級當成最高等級，筆記的等級或 TLP 不能比引用的來源低。`rag-manifest` 也會把它們列進筆記知識庫。
 
+### 島和群島的版面
+
+`layout` 算出工作區裡的島要畫在哪裡，印成一份版面 JSON，給 GUI 的 3D 場景照著畫。
+
+```bash
+csarc-skypiea layout
+csarc-skypiea layout --all
+csarc-skypiea layout --island prompt-injection
+csarc-skypiea layout --max-level personal
+```
+
+- 群島：每座島有位置和半徑，卡越多島越大，島和島不會相碰。兩座島共用的卡畫成一座橋，橋上列出共用的卡。
+- 島：市政廳在中央。每個最上層的主題有一條從市政廳往外的路，子主題從上層的路分岔出去。同一主題的房子在路的兩旁排成好幾排的街區，所以 300 張以上的卡也不會把路拉得很長。沒有主題的卡，以及主題不在 `topics` 裡的卡，排在環形大道內側。
+- 房子是一張來源卡，帶狀態：`stored`（store 裡有檔案）、`empty`（空屋）、`queued`（等人工下載，附原因）、`warning`（卡不存在，或 `check` 對這張卡、這座島上的這張卡報了問題）。房子也記被島上幾份筆記引用；卡的每個版本是房子裡的一個房間。
+- 版面 JSON 只有卡 ID、版本 ID、島代號、分級名稱、幾何和狀態，沒有標題、研究問題、主題名稱或其他文字。路和房子的主題寫成編號，就是 `island show` 列出的主題順序，從 0 開始。
+- 封存的島預設不畫，加 `--all` 才畫；`--island` 只畫那一座島，封存的也可以。`--max-level` 不畫高於這個等級的卡；版面標出它包含的卡中最高的等級，卡的等級不是工作區的等級、或卡不存在時，當成最高等級。
+- 輸出只有 JSON，不印 `workspace:` 那一行，工作區寫在 JSON 的 `workspace`。同樣的輸入產生逐位元組相同的輸出。JSON Schema 在 [`src/csarc_skypiea/schemas/layout.schema.json`](src/csarc_skypiea/schemas/layout.schema.json)，`schema` 是格式版本，目前是 `1`。
+- 島變成城邦的比喻參考 bibliopolis-open（MIT，copper0722）的概念；版面引擎、格式和數值都是本套件自己設計的，沒有使用它的程式、格式或演算法。
+
 ## RAG 同步清單
 
 本套件不推送到 RAG 服務，只產生同步清單，由 RAG 服務依清單拉取。

@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/blob/main/src/csarc_skypiea/schemas/layout.schema.json",
+  "title": "csarc-skypiea island layout",
+  "description": "The output of 'csarc-skypiea layout': where the research islands of a workspace and their houses go. A front end only draws it. The document has no titles, questions, topic names, or other text: only IDs, island codes, level names, geometry, and states. Positions are in scene units on the ground plane (x, z); one unit is the plot of one house. The same input gives a byte-identical document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "workspace",
+    "max_level",
+    "level",
+    "sizes",
+    "islands",
+    "bridges"
+  ],
+  "properties": {
+    "schema": {
+      "description": "The layout format version. It changes when a key changes meaning or goes away.",
+      "const": 1
+    },
+    "workspace": {"type": "string", "minLength": 1},
+    "max_level": {
+      "description": "Cards above this level of the workspace are left out.",
+      "$ref": "#/$defs/level"
+    },
+    "level": {
+      "description": "The highest level of a card in the document, or null when it has no house.",
+      "$ref": "#/$defs/level_or_null"
+    },
+    "sizes": {
+      "description": "Fixed sizes: the distance between neighbor houses and rows ('cell'), the side of a house footprint, the road width, and the town hall radius.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cell", "house", "road", "town_hall"],
+      "properties": {
+        "cell": {"type": "number", "minimum": 0},
+        "house": {"type": "number", "minimum": 0},
+        "road": {"type": "number", "minimum": 0},
+        "town_hall": {"type": "number", "minimum": 0}
+      }
+    },
+    "islands": {
+      "description": "The islands, sorted by code.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/island"}
+    },
+    "bridges": {
+      "description": "One bridge for each pair of islands that share cards.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/bridge"}
+    }
+  },
+  "$defs": {
+    "point": {
+      "description": "A position [x, z].",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {"type": "number"}
+    },
+    "level": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$"
+    },
+    "level_or_null": {
+      "anyOf": [{"type": "null"}, {"$ref": "#/$defs/level"}]
+    },
+    "card_id": {
+      "type": "string",
+      "pattern": "^w:[a-z0-9][a-z0-9._-]{0,119}$"
+    },
+    "version_id": {
+      "type": "string",
+      "pattern": "^v:[a-z0-9][a-z0-9._-]{0,119}@[a-z0-9][a-z0-9._-]{0,39}$"
+    },
+    "island_code": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+    },
+    "topic": {
+      "description": "The index of a topic in the topic list of the island, in the order that 'island show' prints, starting at 0.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "topic_or_null": {
+      "anyOf": [{"type": "null"}, {"$ref": "#/$defs/topic"}]
+    },
+    "reason": {
+      "description": "Why a card or a version waits for a manual download.",
+      "enum": [
+        "paywall",
+        "login-required",
+        "not-found",
+        "fetch-blocked",
+        "unspecified"
+      ]
+    },
+    "count": {"type": "integer", "minimum": 0},
+    "island": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "kind",
+        "status",
+        "cards",
+        "level",
+        "center",
+        "radius",
+        "ring_road",
+        "roads",
+        "houses"
+      ],
+      "properties": {
+        "code": {"$ref": "#/$defs/island_code"},
+        "kind": {"enum": ["once", "long"]},
+        "status": {"enum": ["active", "concluded", "archived"]},
+        "cards": {
+          "description": "The number of houses on the island.",
+          "$ref": "#/$defs/count"
+        },
+        "level": {"$ref": "#/$defs/level_or_null"},
+        "center": {
+          "description": "The position of the town hall in the archipelago. Roads and houses are relative to it.",
+          "$ref": "#/$defs/point"
+        },
+        "radius": {
+          "description": "The island edge, measured from the town hall. Every road and house is inside it.",
+          "type": "number",
+          "minimum": 0
+        },
+        "ring_road": {
+          "description": "The radius of the ring road around the town hall. Houses of cards without a topic are inside it.",
+          "type": "number",
+          "minimum": 0
+        },
+        "roads": {
+          "description": "One road per topic, sorted by topic.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/road"}
+        },
+        "houses": {
+          "description": "One house per card, sorted by card ID.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/house"}
+        }
+      }
+    },
+    "road": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "parent", "points"],
+      "properties": {
+        "topic": {"$ref": "#/$defs/topic"},
+        "parent": {
+          "description": "The topic whose road this road forks from, or null for a road that leaves the town hall.",
+          "$ref": "#/$defs/topic_or_null"
+        },
+        "points": {
+          "description": "The center line of the road, from where it starts to where it ends.",
+          "type": "array",
+          "minItems": 2,
+          "items": {"$ref": "#/$defs/point"}
+        }
+      }
+    },
+    "house": {
+      "description": "One source card. 'state' is 'warning' when the card is missing or 'check' reports a problem about it, else 'queued' when it waits for a manual download, else 'stored' when a store has one of its files, else 'empty'.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "topic",
+        "x",
+        "z",
+        "angle",
+        "level",
+        "state",
+        "missing",
+        "files",
+        "stored",
+        "queue",
+        "warnings",
+        "citing_notes",
+        "rooms"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/card_id"},
+        "topic": {
+          "description": "The road of the house, or null for a house inside the ring road.",
+          "$ref": "#/$defs/topic_or_null"
+        },
+        "x": {"type": "number"},
+        "z": {"type": "number"},
+        "angle": {
+          "description": "The direction from the town hall to the house, in radians.",
+          "type": "number"
+        },
+        "level": {"$ref": "#/$defs/level"},
+        "state": {"enum": ["stored", "empty", "queued", "warning"]},
+        "missing": {
+          "description": "The island lists the card, but 'sources/' has no valid card with this ID.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "The number of files that the card records.",
+          "$ref": "#/$defs/count"
+        },
+        "stored": {
+          "description": "The number of these files that a store has.",
+          "$ref": "#/$defs/count"
+        },
+        "queue": {
+          "description": "Why the card waits for a manual download, or null.",
+          "anyOf": [{"type": "null"}, {"$ref": "#/$defs/reason"}]
+        },
+        "warnings": {
+          "description": "The number of 'check' problems about the card on this island.",
+          "$ref": "#/$defs/count"
+        },
+        "citing_notes": {
+          "description": "The number of notes of the island that cite the card.",
+          "$ref": "#/$defs/count"
+        },
+        "rooms": {
+          "description": "One room per version, in the order of the card.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/room"}
+        }
+      }
+    },
+    "room": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "state", "reason"],
+      "properties": {
+        "id": {"$ref": "#/$defs/version_id"},
+        "state": {"enum": ["stored", "empty", "queued"]},
+        "reason": {
+          "description": "Why fetch could not get the file of a queued version, or null.",
+          "anyOf": [{"type": "null"}, {"$ref": "#/$defs/reason"}]
+        }
+      }
+    },
+    "bridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["islands", "cards", "from", "to"],
+      "properties": {
+        "islands": {
+          "description": "The codes of the two islands, in code order.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {"$ref": "#/$defs/island_code"}
+        },
+        "cards": {
+          "description": "The shared cards, sorted.",
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/card_id"}
+        },
+        "from": {
+          "description": "Where the bridge leaves the edge of the first island.",
+          "$ref": "#/$defs/point"
+        },
+        "to": {
+          "description": "Where the bridge meets the edge of the second island.",
+          "$ref": "#/$defs/point"
+        }
+      }
+    }
+  }
+}

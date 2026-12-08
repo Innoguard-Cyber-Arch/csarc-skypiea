@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import subprocess
 import sys
 from importlib.metadata import entry_points
@@ -59,6 +60,7 @@ ARGV_BY_COMMAND = {
         ["island", "new", "pi", "--kind", "once", "--question", "Why?"],
         ["island", "list"],
     ],
+    "layout": [["layout"]],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],
@@ -101,6 +103,10 @@ def test_output_starts_with_workspace(
         run(*before, "intake", "2302.12173", "--level", level, http=fake_http)
     status, out, err = run(*args, http=fake_http)
     assert status == 0, err
+    if "layout" in args:
+        # A JSON command names the workspace in the document.
+        assert json.loads(out)["workspace"] == (workspace or "solo")
+        return
     assert out.splitlines()[0] == f"workspace: {workspace or 'solo'}"
 
 
