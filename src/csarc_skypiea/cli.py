@@ -19,6 +19,7 @@ from csarc_skypiea.config import (
     load_config,
 )
 from csarc_skypiea.identifiers import IdentifierError
+from csarc_skypiea.islands import IslandError
 from csarc_skypiea.net import HttpClient, NetworkError, UrllibClient
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import StoreError
@@ -116,9 +117,10 @@ def main(
         SourceError,
         NetworkError,
         IdentifierError,
+        IslandError,
         OSError,
     ) as error:
-        if isinstance(error, CardError):
+        if isinstance(error, (CardError, IslandError)):
             err.write(f"ERROR: {error}\n")
             for problem in error.problems:
                 # message-pattern: allow X5 one line of the card report

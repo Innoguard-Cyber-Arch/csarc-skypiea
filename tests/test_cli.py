@@ -55,6 +55,10 @@ ARGV_BY_COMMAND = {
     "inventory": [["inventory"]],
     "extract": [["extract"]],
     "rag-manifest": [["rag-manifest", "--output", "{folder}/manifest.json"]],
+    "island": [
+        ["island", "new", "pi", "--kind", "once", "--question", "Why?"],
+        ["island", "list"],
+    ],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],

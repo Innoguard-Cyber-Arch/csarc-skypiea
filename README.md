@@ -96,7 +96,7 @@ csarc-skypiea scan ~/Downloads/papers
 
 ## 檢查與全文
 
-筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
+筆記放在筆記 repo 的 `notes/`、`projects/` 或研究島的資料夾 `islands/<島代號>/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
 
 ```bash
 csarc-skypiea check
@@ -134,15 +134,62 @@ jobs:
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
 
+## 研究島
+
+一座島是工作區裡的一個研究主題，放在筆記 repo 的 `islands/<島代號>/`。島代號的規則和來源卡的短碼相同：小寫英文字母、數字、`.`、`_`、`-`，開頭是字母或數字，最長 120 字元。來源卡仍然放在 `sources/`，整個工作區共用；島只記卡的 ID，同一張卡可以登上好幾座島，在每座島上歸在不同的主題。
+
+```bash
+csarc-skypiea island new prompt-injection --kind once --question "間接提示注入怎麼發生？" --title "提示注入"
+csarc-skypiea island new llm-watch --kind long --question "LLM 安全有什麼新研究？" --review-every 14
+csarc-skypiea island add prompt-injection w:<短碼> <短碼> --topic attacks/injection
+csarc-skypiea island review llm-watch
+csarc-skypiea island conclude prompt-injection answer.md
+csarc-skypiea island archive prompt-injection
+csarc-skypiea island reopen prompt-injection
+csarc-skypiea island list --all
+csarc-skypiea island show prompt-injection
+csarc-skypiea inventory --island prompt-injection
+csarc-skypiea queue --island prompt-injection
+```
+
+- `island new` 建立資料夾和 `island.yaml`，狀態是 `active`。`--kind once` 是一次性的問題，`--kind long` 是長期追蹤的主題；長期島的檢視週期預設 30 天，`--review-every` 可以改。`--title` 沒給時，島名就是島代號。
+- `island add` 把卡加進 `sources`，卡可以寫作品 ID 或短碼。`--topic` 指定卡在這座島上的主題路徑，用 `/` 分層，例如 `attacks/injection`；已經在島上的卡加 `--topic` 會換主題。有一張卡找不到時，整批都不寫。
+- `island review` 只用在長期島，把 `last_reviewed` 改成今天。超過 `review_every` 天沒有檢視的島，`island list` 和 `island show` 會標 `review due`。
+- `island conclude <島代號> <結論筆記>` 把島標成 `concluded`，結論筆記的路徑相對於島的資料夾，必須是已經存在的 `.md`。結案的島還在，仍然列得出來。
+- `island archive` 把島標成 `archived`。封存的島不出現在 `island list` 和 `queue` 的預設輸出；只在封存島上的卡，`queue` 也不列，加 `--all` 才列出。資料夾不搬、不刪，筆記的連結不會斷。`island reopen` 把結案或封存的島改回 `active`。沒有刪島的指令：要刪就用 git 刪資料夾，在 PR 裡審。
+- `island show` 算出這座島的來源卡、主題、待人工下載的佇列、島上筆記的引用和進度：卡數、已存檔、已抽全文、被島上筆記引用的卡、沒有引用的段落數，長期島另外列檢視週期。這些都是算出來的，不寫回 `island.yaml`。`--skip-store` 不讀 store，已存檔和已抽全文顯示 `not checked`。
+- `inventory --island` 和 `queue --island` 只列這座島的卡。`island list`、`island show` 加 `--json` 時印成一份 JSON，鍵見下面的「JSON 輸出」。
+
+`island.yaml` 的欄位：
+
+| 欄位 | 必填 | 說明 |
+| --- | --- | --- |
+| `title` | 是 | 島名 |
+| `question` | 是 | 這座島要回答的研究問題 |
+| `kind` | 是 | `once` 或 `long` |
+| `status` | 是 | `active`、`concluded` 或 `archived` |
+| `created` | 是 | 建島日期，`YYYY-MM-DD` |
+| `sources` | 否 | 卡 ID，或 `{id, topic}` |
+| `topics` | 否 | 主題樹，巢狀清單：每一項是主題名稱，或「名稱: 子主題清單」；沒寫時由卡的 `topic` 長出來 |
+| `review_every` | `long` 必填 | 檢視週期，單位是天 |
+| `last_reviewed` | 否 | 上次檢視的日期 |
+| `conclusion` | `concluded` 必填 | 結論筆記，相對於島的資料夾 |
+
+- `island.yaml` 的 JSON Schema 在 [`src/csarc_skypiea/schemas/island.schema.json`](src/csarc_skypiea/schemas/island.schema.json)，也隨套件安裝。
+- `check` 一併檢查島，下面這些都是錯誤：`island.yaml` 格式不符、資料夾名稱不是短碼、資料夾裡沒有 `island.yaml`、卡 ID 在 `sources/` 找不到（卡被刪掉或改名時也會抓到）、長期島沒有 `review_every`、結案島沒有 `conclusion` 或結論筆記不存在。卡的主題不在 `topics` 裡時只發出警告。
+- 島資料夾裡的筆記（`islands/<島代號>/*.md`）和 `notes/` 的筆記一樣要過 `check`，分級規則相同，不另設：沒標分級當成最高等級，筆記的等級或 TLP 不能比引用的來源低。`rag-manifest` 也會把它們列進筆記知識庫。
+
 ## JSON 輸出
 
-`workspace`、`inventory`、`queue`、`check` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
+`workspace`、`inventory`、`queue`、`check`、`island list`、`island show` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
 
 ```bash
 csarc-skypiea workspace --json
 csarc-skypiea inventory --skip-store --json
 csarc-skypiea queue --json
 csarc-skypiea check --store-check skip --json
+csarc-skypiea island list --all --json
+csarc-skypiea island show prompt-injection --json
 ```
 
 - stdout 只有一份 JSON，不印 `workspace: <名稱>` 那一行；工作區名稱放在 `workspace` 鍵。
@@ -153,7 +200,9 @@ csarc-skypiea check --store-check skip --json
   - `workspace`：`classification`、`notes`、`stores`；每個 store 有 `name`、`kind`、`max_level`、`primary`。
   - `inventory`：`cards`；每張卡有 `id`、`status`、`classification`、`versions`、`files`、`files_in_store`。加 `--skip-store` 時 `files_in_store` 是 `null`。
   - `queue`：`groups` 和 `blocked`。每組有 `reason`、`description`、`cards`，卡有 `id`、`file_name`、`link`、`title`、`note`；`blocked` 的每個版本有 `id`、`file_name`、`link`、`title`、`fetch_status`、`description`。沒有連結或說明時是 `null`。`--json` 不能和 `--markdown` 一起用。
-  - `check`：`ok`、`cards`、`notes`（檢查了幾張卡、幾則筆記）、`errors`、`warnings`。結束碼和文字輸出相同，有錯時是 1。錯誤和警告只放在 JSON 裡，不另外印到 stderr；store 無法使用的警告照樣印到 stderr。
+  - `check`：`ok`、`cards`、`notes`、`islands`（檢查了幾張卡、幾則筆記、幾座格式正確的島）、`errors`、`warnings`。結束碼和文字輸出相同，有錯時是 1。錯誤和警告只放在 JSON 裡，不另外印到 stderr；store 無法使用的警告照樣印到 stderr。
+  - `island list`：`islands` 和 `archived_hidden`（沒列出的封存島數）。每座島有 `code`、`title`、`kind`、`status`、`cards`、`review_due`，依島代號排序。
+  - `island show`：`island`（`code`、`title`、`question`、`kind`、`status`、`created`、`review_every`、`last_reviewed`、`conclusion`，`conclusion` 是相對於筆記 repo 的路徑）、`progress`、`cards`、`topics`、`queue`、`citations`。卡和進度裡的 `stored`、`extracted` 在加 `--skip-store` 時是 `null`；找不到來源卡的卡 `missing` 是 `true`。
 - 設定有錯或命令失敗時，stdout 沒有 JSON，錯誤照樣印到 stderr，結束碼是 1。
 
 ## RAG 同步清單

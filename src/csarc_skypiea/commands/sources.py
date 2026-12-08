@@ -29,6 +29,7 @@ from csarc_skypiea.identifiers import (
     IdentifierError,
     parse_identifier,
 )
+from csarc_skypiea.islands import IslandRepository, island_cards, visible_cards
 from csarc_skypiea.net import NetworkError
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import ClassificationError
@@ -229,6 +230,29 @@ def configure_queue(parser: argparse.ArgumentParser) -> None:
         help="also write the list as Markdown to FILE",
     )
     output.add_argument("--json", action="store_true", help=JSON_HELP)
+    parser.add_argument(
+        "--island",
+        metavar="CODE",
+        help="list only the source cards of this research island",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="also list cards that are only on archived islands",
+    )
+
+
+def _queue_cards(ctx: Context, args: argparse.Namespace) -> list[SourceCard]:
+    """Return the cards for the queue: one island, or all but archived."""
+    cards = CardRepository(ctx.notes).load_all()
+    islands = IslandRepository(ctx.notes)
+    if args.island is not None:
+        island = islands.load(args.island)
+        if island.status == "archived" and not args.json:
+            ctx.out(f"NOTICE: Island '{island.code}' is archived.")
+        return island_cards(cards, island)
+    valid, _ = islands.load_valid()
+    return visible_cards(cards, valid, include_archived=args.all)
 
 
 def _groups(cards: list[SourceCard]) -> list[tuple[str, list[SourceCard]]]:
@@ -402,7 +426,7 @@ def run_queue(ctx: Context, args: argparse.Namespace) -> int:
     Versions that fetch could not get, on cards with another stored
     version, follow in their own group.
     """
-    cards = CardRepository(ctx.notes).load_all()
+    cards = _queue_cards(ctx, args)
     result = manual_queue(cards)
     if args.json:
         ctx.json(result)

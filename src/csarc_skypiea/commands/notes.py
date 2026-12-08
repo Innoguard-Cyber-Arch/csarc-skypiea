@@ -9,6 +9,7 @@ from csarc_skypiea.check import STORE_MODES, check
 from csarc_skypiea.commands.base import Command, Context, add_json_option
 from csarc_skypiea.config import parse_levels
 from csarc_skypiea.extract import extract_file
+from csarc_skypiea.islands import Island, IslandRepository, island_cards
 from csarc_skypiea.notes import Note, load_notes
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import ContentStore, StoreUnavailableError, open_store
@@ -35,6 +36,7 @@ class CheckResult:
         ok: Whether the check found no errors.
         cards: The number of valid source cards checked.
         notes: The number of notes checked.
+        islands: The number of valid islands checked.
         errors: Each problem, in the order the text output lists them.
         warnings: Each warning, in the order the text output lists them.
     """
@@ -42,6 +44,7 @@ class CheckResult:
     ok: bool
     cards: int
     notes: int
+    islands: int
     errors: list[str]
     warnings: list[str]
 
@@ -55,8 +58,9 @@ def check_result(
     store_mode: str = "error",
     problems: Sequence[str] = (),
     warn_uncited: bool = False,
+    islands: Sequence[Island] = (),
 ) -> CheckResult:
-    """Check cards, notes, citations, labels, and stored files.
+    """Check cards, notes, islands, citations, labels, and stored files.
 
     The arguments are those of :func:`csarc_skypiea.check.check`.
     """
@@ -68,11 +72,13 @@ def check_result(
         store_mode=store_mode,
         problems=problems,
         warn_uncited=warn_uncited,
+        islands=islands,
     )
     return CheckResult(
         ok=report.ok,
         cards=len(cards),
         notes=len(notes),
+        islands=len(islands),
         errors=list(report.errors),
         warnings=list(report.warnings),
     )
@@ -120,6 +126,7 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         return 1
     cards, card_problems = CardRepository(ctx.notes).load_valid()
     notes, note_problems = load_notes(ctx.notes)
+    islands, island_problems = IslandRepository(ctx.notes).load_valid()
     stores = [] if args.store_check == "skip" else _readable_stores(ctx)
     result = check_result(
         cards,
@@ -127,8 +134,9 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         ctx.workspace.classification,
         stores,
         store_mode=args.store_check,
-        problems=[*card_problems, *note_problems],
+        problems=[*card_problems, *note_problems, *island_problems],
         warn_uncited=args.warn_uncited,
+        islands=islands,
     )
     if args.json:
         ctx.json(result)
@@ -138,10 +146,14 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
     if result.ok:
         card_noun = "source card" if result.cards == 1 else "source cards"
         note_noun = "note" if result.notes == 1 else "notes"
-        ctx.out(
-            f"OK: Checked {result.cards} {card_noun} and "
-            f"{result.notes} {note_noun}."
-        )
+        checked = f"{result.cards} {card_noun} and {result.notes} {note_noun}"
+        if result.islands:
+            island_noun = "island" if result.islands == 1 else "islands"
+            checked = (
+                f"{result.cards} {card_noun}, {result.notes} {note_noun}, "
+                f"and {result.islands} {island_noun}"
+            )
+        ctx.out(f"OK: Checked {checked}.")
         return 0
     count = len(result.errors)
     noun = "problem" if count == 1 else "problems"
@@ -221,12 +233,20 @@ def configure_inventory(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="do not look for files in the stores",
     )
+    parser.add_argument(
+        "--island",
+        metavar="CODE",
+        help="list only the source cards of this research island",
+    )
     add_json_option(parser)
 
 
 def run_inventory(ctx: Context, args: argparse.Namespace) -> int:
     """List each source with status, level, versions, and stored files."""
     cards = CardRepository(ctx.notes).load_all()
+    if args.island is not None:
+        island = IslandRepository(ctx.notes).load(args.island)
+        cards = island_cards(cards, island)
     stores = None if args.skip_store else _readable_stores(ctx)
     result = inventory(cards, stores)
     if args.json:

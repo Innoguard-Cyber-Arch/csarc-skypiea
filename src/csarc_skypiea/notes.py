@@ -1,4 +1,7 @@
-"""Notes: Markdown files in ``notes/`` and ``projects/`` of a notes repository.
+"""Notes: Markdown files in ``notes/``, ``projects/``, and ``islands/``.
+
+The folders are in a notes repository; ``islands/<code>/`` holds the notes
+of one research island.
 
 A note may start with YAML front matter that sets its labels::
 
@@ -22,7 +25,7 @@ from pathlib import Path
 
 import yaml
 
-NOTE_DIRS = ("notes", "projects")
+NOTE_DIRS = ("notes", "projects", "islands")
 NOTE_SUFFIX = ".md"
 _BRACKET = re.compile(r"\[([^\[\]]*@[wv]:[^\[\]]*)\]")
 # An optional prefix such as "see", the ID, then an optional page locator.
@@ -264,7 +267,7 @@ def _read_citation(
 
 
 def load_notes(root: Path) -> tuple[list[Note], list[str]]:
-    """Return every note under ``notes/`` and ``projects/``, and problems."""
+    """Return every note under the folders of ``NOTE_DIRS``, and problems."""
     notes: list[Note] = []
     problems: list[str] = []
     for folder in NOTE_DIRS:

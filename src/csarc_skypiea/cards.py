@@ -224,14 +224,19 @@ _QuotedDumper.add_representer(str, _quoted)
 _QuotedDumper.add_representer(dict, _mapping)
 
 
-def dump_card(card: SourceCard) -> str:
-    """Return the card as YAML text."""
+def dump_quoted(data: Mapping[str, Any]) -> str:
+    """Return ``data`` as YAML text with every string value quoted."""
     return yaml.dump(
-        card_to_dict(card),
+        dict(data),
         Dumper=_QuotedDumper,
         allow_unicode=True,
         width=1000,
     )
+
+
+def dump_card(card: SourceCard) -> str:
+    """Return the card as YAML text."""
+    return dump_quoted(card_to_dict(card))
 
 
 def card_to_dict(card: SourceCard) -> dict[str, Any]:
@@ -510,17 +515,26 @@ class CardRepository:
 
     def save(self, card: SourceCard) -> Path:
         """Write ``card`` atomically and return its path."""
-        self.folder.mkdir(parents=True, exist_ok=True)
-        target = self.path(card)
-        handle, temporary = tempfile.mkstemp(dir=self.folder, prefix=".tmp-")
-        try:
-            with os.fdopen(handle, "w", encoding="utf-8") as out:
-                out.write(dump_card(card))
-            os.replace(temporary, target)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
-        return target
+        return write_atomic(self.path(card), dump_card(card))
+
+
+def write_atomic(target: Path, text: str) -> Path:
+    """Write ``text`` to ``target`` through a temporary file; return it."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    return target
+
+
+def is_short_code(text: str) -> bool:
+    """Return whether ``text`` is a short code, as in ``w:<short code>``."""
+    return bool(_SHORT.fullmatch(text))
 
 
 def find_by_identity(
