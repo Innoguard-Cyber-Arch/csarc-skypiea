@@ -15,6 +15,7 @@ from csarc_skypiea.config import (
     ConfigError,
     WorkspaceError,
     config_path,
+    levels_config,
     load_config,
 )
 from csarc_skypiea.identifiers import IdentifierError
@@ -24,6 +25,8 @@ from csarc_skypiea.store import StoreError
 
 EXIT_OK = 0
 EXIT_ERROR = 1
+# The workspace name when no configuration file is read.
+NO_CONFIG_WORKSPACE = "-"
 
 
 def build_parser(
@@ -76,7 +79,12 @@ def main(
     err = sys.stderr if stderr is None else stderr
     args = build_parser().parse_args(argv)
     try:
-        config = load_config(args.config or config_path(env))
+        levels = getattr(args, "levels", None)
+        if levels is not None:
+            name = args.workspace or NO_CONFIG_WORKSPACE
+            config = levels_config(levels, name)
+        else:
+            config = load_config(args.config or config_path(env))
         workspace = config.select_workspace(args.workspace)
     except ConfigError as error:
         err.write(f"ERROR: {error}\n")

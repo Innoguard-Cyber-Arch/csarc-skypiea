@@ -55,6 +55,7 @@ def check(
     *,
     store_mode: str = "error",
     problems: Sequence[str] = (),
+    warn_uncited: bool = False,
 ) -> Report:
     """Check cards, notes, citations, labels, and stored files.
 
@@ -66,6 +67,7 @@ def check(
         store_mode: ``error`` or ``warn`` for a file missing from every
             store, or ``skip`` to not look in stores, for example in CI.
         problems: Problems already found while loading cards and notes.
+        warn_uncited: Warn about each paragraph that has no citation.
     """
     report = Report(errors=list(problems))
     _check_cards(cards, levels, report)
@@ -73,6 +75,12 @@ def check(
     _check_notes(cards, notes, levels, stores, report)
     if store_mode != "skip":
         _check_files(cards, stores, store_mode, report)
+    if warn_uncited:
+        report.warnings.extend(
+            f"{note.path}:{line}: paragraph has no citation"
+            for note in notes
+            for line in note.uncited
+        )
     return report
 
 
