@@ -164,6 +164,20 @@ class Session:
         return _same(cookie, self.cookie)
 
 
+# A redirect target: one path on this server, with an optional query and
+# fragment, written only with URL-safe characters.
+SAFE_LOCATION = re.compile(r"/(?![/\\])[A-Za-z0-9._~!$&'()*+,;=:@%/?#-]*")
+
+
+def _same_origin_path(location: str) -> str:
+    r"""Return ``location`` if it stays on this server, otherwise ``/``.
+
+    A path that starts with ``//`` or ``/\`` would send the browser to
+    another host, and a control character could split the header.
+    """
+    return location if SAFE_LOCATION.fullmatch(location) else "/"
+
+
 def _unsafe(part: str) -> bool:
     """Return whether one part of a static path could leave the folder."""
     return part in ("", ".", "..") or any(c in part for c in "\\\0")
@@ -439,7 +453,7 @@ class GuiHandler(BaseHTTPRequestHandler):
 
     def _redirect(self, location: str, *, set_cookie: bool = False) -> None:
         self.send_response(HTTPStatus.SEE_OTHER)
-        self.send_header("Location", location or "/")
+        self.send_header("Location", _same_origin_path(location))
         if set_cookie:
             self.send_header(
                 "Set-Cookie",

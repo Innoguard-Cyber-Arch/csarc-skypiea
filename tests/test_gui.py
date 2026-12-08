@@ -379,6 +379,32 @@ def test_valid_token_sets_strict_cookie_and_drops_token(
     assert {"httponly", "samesite=strict", "path=/"} <= flags
 
 
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("/api/layout", "/api/layout"),
+        ("/api/queue?island=alpha", "/api/queue?island=alpha"),
+        ("/files/abc#page=2", "/files/abc#page=2"),
+        ("", "/"),
+        ("//evil.example/", "/"),
+        ("/\\evil.example/", "/"),
+        ("https://evil.example/", "/"),
+        ("/a\r\nSet-Cookie: x=1", "/"),
+        ("/caf\u00e9", "/"),
+    ],
+)
+def test_redirects_stay_on_this_server(location: str, expected: str) -> None:
+    assert gui_server._same_origin_path(location) == expected
+
+
+def test_token_redirect_never_leaves_the_server(server: GuiServer) -> None:
+    response = request(server, f"//evil.example/?token={server.session.token}")
+    assert response.status == 303
+    location = response.headers["Location"]
+    assert gui_server._same_origin_path(location) == location
+    assert not location.startswith(("//", "/\\"))
+
+
 def test_token_works_once(server: GuiServer) -> None:
     login(server)
     response = request(server, f"/?token={server.session.token}")
