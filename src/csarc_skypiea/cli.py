@@ -73,7 +73,9 @@ def main(
 ) -> int:
     """Run one command and return the exit status.
 
-    The first output line is always ``workspace: <name>``.
+    The first output line is always ``workspace: <name>``, except with
+    ``--json``: then the output is one JSON document with a ``workspace``
+    key.
     """
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
@@ -103,8 +105,9 @@ def main(
         notes=args.notes,
         http=UrllibClient() if http is None else http,
     )
-    # message-pattern: allow X1 scripts read the workspace line
-    ctx.out(f"workspace: {workspace.name}")
+    if not getattr(args, "json", False):
+        # message-pattern: allow X1 scripts read the workspace line
+        ctx.out(f"workspace: {workspace.name}")
     try:
         return args.handler(ctx, args)
     except (
