@@ -21,7 +21,7 @@ csarc-skypiea store put paper.pdf --level personal
 csarc-skypiea store verify sha256:<hex>
 ```
 
-- 每個指令輸出的第一行都是 `workspace: <名稱>`。沒給 `--workspace` 時用 `default_workspace`。
+- 每個指令輸出的第一行都是 `workspace: <名稱>`，加 `--json` 時例外（見 [JSON 輸出](#json-輸出)）。沒給 `--workspace` 時用 `default_workspace`。
 - 本機 store 把檔案放在 `<path>/blobs/sha256/<前兩碼>/<雜湊>`，寫入後設為唯讀、不再修改；雜湊不符就拒絕寫入。
 - 衍生檔放在 `<path>/derived/<來源雜湊>/<種類>/`，`provenance.json` 記錄產生的工具和版本。
 - 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
@@ -129,10 +129,32 @@ jobs:
 
 - 給了 `--levels` 就不讀設定檔。這時一定要加 `--store-check skip`，因為沒有設定檔就不知道有哪些 store。
 - `--levels` 只接受等級名稱：英文字母、數字、`.`、`_`、`-`。路徑、`key=value` 設定、憑證參照、空白項目或重複的等級都會報錯，所以這份清單放不進設定或憑證。
-- 輸出的第一行是 `workspace: -`；加 `--workspace <名稱>` 時印那個名稱。
+- 輸出的第一行是 `workspace: -`；加 `--workspace <名稱>` 時印那個名稱。加 `--json` 時，這個名稱放在 JSON 的 `workspace` 鍵。
 - `<版本>` 用含 `--levels` 的版本，也就是 v0.2.0 之後的版本；actions 照慣例固定在完整的 commit SHA。
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
+
+## JSON 輸出
+
+`workspace`、`inventory`、`queue`、`check` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
+
+```bash
+csarc-skypiea workspace --json
+csarc-skypiea inventory --skip-store --json
+csarc-skypiea queue --json
+csarc-skypiea check --store-check skip --json
+```
+
+- stdout 只有一份 JSON，不印 `workspace: <名稱>` 那一行；工作區名稱放在 `workspace` 鍵。
+- 每份都帶 `schema`，目前是 `1`。鍵改了意思或拿掉時才升版，新增鍵不升版。
+- 鍵依字母排序，縮排兩格。清單的順序固定：卡和版本依作品 ID 排序；`queue` 的 `groups` 照文字輸出的原因順序，`unspecified` 在最後；`check` 的 `errors`、`warnings` 照文字輸出的順序。同樣的輸入產生逐位元組相同的輸出。
+- JSON 只放文字輸出已經有的資料，不多帶卡上的其他欄位，例如 TLP 和識別碼。`workspace` 只列目前工作區的 store。
+- 各命令的鍵：
+  - `workspace`：`classification`、`notes`、`stores`；每個 store 有 `name`、`kind`、`max_level`、`primary`。
+  - `inventory`：`cards`；每張卡有 `id`、`status`、`classification`、`versions`、`files`、`files_in_store`。加 `--skip-store` 時 `files_in_store` 是 `null`。
+  - `queue`：`groups` 和 `blocked`。每組有 `reason`、`description`、`cards`，卡有 `id`、`file_name`、`link`、`title`、`note`；`blocked` 的每個版本有 `id`、`file_name`、`link`、`title`、`fetch_status`、`description`。沒有連結或說明時是 `null`。`--json` 不能和 `--markdown` 一起用。
+  - `check`：`ok`、`cards`、`notes`（檢查了幾張卡、幾則筆記）、`errors`、`warnings`。結束碼和文字輸出相同，有錯時是 1。錯誤和警告只放在 JSON 裡，不另外印到 stderr；store 無法使用的警告照樣印到 stderr。
+- 設定有錯或命令失敗時，stdout 沒有 JSON，錯誤照樣印到 stderr，結束碼是 1。
 
 ## RAG 同步清單
 

@@ -1,13 +1,15 @@
 """Commands that read the notes repository: check, inventory, extract."""
 
 import argparse
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from csarc_skypiea.cards import CardRepository, SourceCard
 from csarc_skypiea.check import STORE_MODES, check
-from csarc_skypiea.commands.base import Command, Context
+from csarc_skypiea.commands.base import Command, Context, add_json_option
 from csarc_skypiea.config import parse_levels
 from csarc_skypiea.extract import extract_file
-from csarc_skypiea.notes import load_notes
+from csarc_skypiea.notes import Note, load_notes
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import ContentStore, StoreUnavailableError, open_store
 
@@ -23,6 +25,57 @@ def _readable_stores(ctx: Context) -> list[ContentStore]:
 
 
 # check.
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """The outcome of ``check``: errors fail it, warnings do not.
+
+    Attributes:
+        ok: Whether the check found no errors.
+        cards: The number of valid source cards checked.
+        notes: The number of notes checked.
+        errors: Each problem, in the order the text output lists them.
+        warnings: Each warning, in the order the text output lists them.
+    """
+
+    ok: bool
+    cards: int
+    notes: int
+    errors: list[str]
+    warnings: list[str]
+
+
+def check_result(
+    cards: Sequence[SourceCard],
+    notes: Sequence[Note],
+    levels: Sequence[str],
+    stores: Sequence[ContentStore],
+    *,
+    store_mode: str = "error",
+    problems: Sequence[str] = (),
+    warn_uncited: bool = False,
+) -> CheckResult:
+    """Check cards, notes, citations, labels, and stored files.
+
+    The arguments are those of :func:`csarc_skypiea.check.check`.
+    """
+    report = check(
+        cards,
+        notes,
+        levels,
+        stores,
+        store_mode=store_mode,
+        problems=problems,
+        warn_uncited=warn_uncited,
+    )
+    return CheckResult(
+        ok=report.ok,
+        cards=len(cards),
+        notes=len(notes),
+        errors=list(report.errors),
+        warnings=list(report.warnings),
+    )
 
 
 def configure_check(parser: argparse.ArgumentParser) -> None:
@@ -47,6 +100,7 @@ def configure_check(parser: argparse.ArgumentParser) -> None:
         help="the workspace levels, lowest first; the configuration file is "
         "not read (for CI); needs '--store-check skip'",
     )
+    add_json_option(parser)
 
 
 def _levels(text: str) -> tuple[str, ...]:
@@ -67,7 +121,7 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
     cards, card_problems = CardRepository(ctx.notes).load_valid()
     notes, note_problems = load_notes(ctx.notes)
     stores = [] if args.store_check == "skip" else _readable_stores(ctx)
-    report = check(
+    result = check_result(
         cards,
         notes,
         ctx.workspace.classification,
@@ -76,28 +130,88 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         problems=[*card_problems, *note_problems],
         warn_uncited=args.warn_uncited,
     )
-    for warning in report.warnings:
+    if args.json:
+        ctx.json(result)
+        return 0 if result.ok else 1
+    for warning in result.warnings:
         ctx.err(f"WARNING: {warning}.")
-    if report.ok:
-        card_noun = "source card" if len(cards) == 1 else "source cards"
-        note_noun = "note" if len(notes) == 1 else "notes"
+    if result.ok:
+        card_noun = "source card" if result.cards == 1 else "source cards"
+        note_noun = "note" if result.notes == 1 else "notes"
         ctx.out(
-            f"OK: Checked {len(cards)} {card_noun} and "
-            f"{len(notes)} {note_noun}."
+            f"OK: Checked {result.cards} {card_noun} and "
+            f"{result.notes} {note_noun}."
         )
         return 0
-    count = len(report.errors)
+    count = len(result.errors)
     noun = "problem" if count == 1 else "problems"
     ctx.err(
         f"ERROR: Check failed: {count} {noun} found. Fix each listed problem."
     )
-    for problem in report.errors:
+    for problem in result.errors:
         # message-pattern: allow X5 one line of the check report
         ctx.err(f"  {problem}")
     return 1
 
 
 # inventory.
+
+
+@dataclass(frozen=True)
+class InventoryRow:
+    """One source as ``inventory`` shows it.
+
+    Attributes:
+        id: The work ID.
+        status: The card status.
+        classification: The classification level of the card.
+        versions: The number of versions.
+        files: The number of files over all versions.
+        files_in_store: How many of the files are in a store, or None when
+            the stores were not checked.
+    """
+
+    id: str
+    status: str
+    classification: str
+    versions: int
+    files: int
+    files_in_store: int | None
+
+
+@dataclass(frozen=True)
+class Inventory:
+    """Every source card, sorted by ID."""
+
+    cards: list[InventoryRow]
+
+
+def inventory(
+    cards: Sequence[SourceCard], stores: Sequence[ContentStore] | None
+) -> Inventory:
+    """Return each card with status, level, versions, and stored files.
+
+    Args:
+        cards: The source cards.
+        stores: The stores to look for files in, or None to not look.
+    """
+    rows = []
+    for card in sorted(cards, key=lambda c: c.id):
+        digests = [f.sha256 for v in card.versions for f in v.files]
+        present = None
+        if stores is not None:
+            present = sum(any(s.has(d) for s in stores) for d in digests)
+        rows.append(
+            InventoryRow(
+                id=card.id,
+                status=card.status,
+                classification=card.classification,
+                versions=len(card.versions),
+                files=len(digests),
+                files_in_store=present,
+            )
+        )
+    return Inventory(cards=rows)
 
 
 def configure_inventory(parser: argparse.ArgumentParser) -> None:
@@ -107,26 +221,29 @@ def configure_inventory(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="do not look for files in the stores",
     )
+    add_json_option(parser)
 
 
 def run_inventory(ctx: Context, args: argparse.Namespace) -> int:
     """List each source with status, level, versions, and stored files."""
     cards = CardRepository(ctx.notes).load_all()
-    stores = [] if args.skip_store else _readable_stores(ctx)
-    if not cards:
+    stores = None if args.skip_store else _readable_stores(ctx)
+    result = inventory(cards, stores)
+    if args.json:
+        ctx.json(result)
+        return 0
+    if not result.cards:
         ctx.out("NOTICE: No source cards found.")
         return 0
-    for card in cards:
-        digests = [f.sha256 for v in card.versions for f in v.files]
-        if args.skip_store:
-            files = f"files {len(digests)} not checked"
+    for row in result.cards:
+        if row.files_in_store is None:
+            files = f"files {row.files} not checked"
         else:
-            present = sum(any(s.has(d) for s in stores) for d in digests)
-            files = f"files {present}/{len(digests)} in store"
+            files = f"files {row.files_in_store}/{row.files} in store"
         # message-pattern: allow X5 one row of the inventory
         ctx.out(
-            f"{card.id}  {card.status}  {card.classification}  "
-            f"versions {len(card.versions)}  {files}"
+            f"{row.id}  {row.status}  {row.classification}  "
+            f"versions {row.versions}  {files}"
         )
     return 0
 
