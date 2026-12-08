@@ -7,6 +7,8 @@ through and still blocks the rest.
 """
 
 import base64
+import dataclasses
+import errno
 import hashlib
 import http.client
 import io
@@ -17,7 +19,7 @@ import subprocess
 import threading
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from conftest import FakeHttp, NetworkBlockedError, make_pages_pdf
@@ -27,10 +29,13 @@ from csarc_skypiea.cards import CardRepository, FileRecord
 from csarc_skypiea.cli import main
 from csarc_skypiea.commands import gui as gui_command
 from csarc_skypiea.config import load_config
+from csarc_skypiea.gui import data as gui_data
 from csarc_skypiea.gui import server as gui_server
-from csarc_skypiea.gui.data import GuiData
+from csarc_skypiea.gui.data import FileRef, GuiData
 from csarc_skypiea.gui.server import (
     FILE_POLICY,
+    SERVER_ERROR,
+    GuiHandler,
     GuiServer,
     UnsatisfiableRangeError,
     byte_range,
@@ -46,6 +51,7 @@ VENDOR = STATIC / "vendor" / "three"
 LEVELS = ("public", "personal", "private", "secret")
 PDF = make_pages_pdf(["first page", "second page", "third page"])
 HTML = b"<script>alert(1)</script>"
+ZETA = b"%PDF-1.4 a file of a card above the levels\n"
 LABELS = '---\nclassification: "secret"\ntlp: "TLP:RED"\n---\n'
 ISLAND = {
     "title": "Prompt injection",
@@ -90,6 +96,7 @@ def notes(tmp_path: Path, store: ContentStore) -> Path:
     root.mkdir()
     pdf = store.put_bytes(PDF, level="personal").address
     html = store.put_bytes(HTML, level="personal").address
+    zeta = store.put_bytes(ZETA, level="secret").address
     cards = [
         make_card("alpha-2024", "Alpha work", digest=pdf),
         make_card("beta-2023", "Beta work"),
@@ -106,7 +113,9 @@ def notes(tmp_path: Path, store: ContentStore) -> Path:
             fetch_status="fetch-blocked",
         ),
         make_card("eps-2020", "Secret work", level="secret"),
-        make_card("zeta-2019", "Unknown level work", level="unknown"),
+        make_card(
+            "zeta-2019", "Unknown level work", level="unknown", digest=zeta
+        ),
         make_card("page-2018", "Saved web page"),
     ]
     cards[-1].versions[0].files = [
@@ -701,6 +710,8 @@ def test_range_past_the_end_is_not_satisfiable(server: GuiServer) -> None:
         ("bytes=-", None),
         ("bytes=-500", (0, 99)),
         ("bytes=90-500", (90, 99)),
+        ("bytes=\u0660-\u0663", None),
+        ("bytes=" + "9" * 19 + "-", None),
     ],
 )
 def test_byte_range(header: str | None, expected: tuple | None) -> None:
@@ -784,3 +795,210 @@ def test_gui_writes_nothing_and_runs_no_git(
         response, _ = get_body(server, path, cookie)
         assert response.status in (200, 303), path
     assert (snapshot(notes), snapshot(isolated_home / "stores")) == before
+
+
+# Security review of #62.
+
+
+def fetch(
+    server: GuiServer, path: str, cookie: str, **headers: str
+) -> tuple[http.client.HTTPResponse, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", server.port)
+    connection.request("GET", path, headers={"Cookie": cookie, **headers})
+    response = connection.getresponse()
+    try:
+        body = response.read()
+    except http.client.IncompleteRead as error:
+        body = error.partial
+    connection.close()
+    return response, body
+
+
+def test_card_outside_the_levels_matches_cli(
+    server: GuiServer, notes: Path
+) -> None:
+    """Finding 1: the CLI lists such a card, so the GUI shows it too.
+
+    'inventory' and 'island show' list a card whose level the workspace
+    does not know, with its title, and 'store get' reads its file; only
+    'check' reports it. The GUI shows the same and hides no more.
+    """
+    inventory = cli_json(notes, "inventory", "--json")
+    row = next(c for c in inventory["cards"] if c["id"] == "w:zeta-2019")
+    assert row["classification"] == "unknown"
+    shown = cli_json(notes, "island", "show", "pi", "--json")
+    titles = {c["id"]: c["title"] for c in shown["cards"]}
+    assert titles["w:zeta-2019"] == "Unknown level work"
+    check = cli_json(notes, "check", "--json")
+    assert any("zeta-2019" in line for line in check["errors"])
+    cookie = login(server)
+    card = api_json(server, cookie, "/api/card/w%3Azeta-2019")
+    assert card["classification"] == "unknown"
+    digest = hashlib.sha256(ZETA).hexdigest()
+    response, body = fetch(server, f"/files/{digest}", cookie)
+    assert response.status == 200
+    assert body == ZETA
+
+
+def test_vanished_copy_is_fetched_again(
+    server: GuiServer, tmp_path: Path
+) -> None:
+    """Finding 2: a cached path that is gone is looked up again."""
+    cookie = login(server)
+    response, _ = fetch(server, f"/files/{pdf_digest()}", cookie)
+    assert response.status == 200
+    server.data._copies[pdf_digest()] = tmp_path / "evicted"
+    response, body = fetch(server, f"/files/{pdf_digest()}", cookie)
+    assert response.status == 200
+    assert body == PDF
+    assert server.data._copies[pdf_digest()].is_file()
+
+
+def test_parallel_file_requests(server: GuiServer) -> None:
+    """Finding 2: threads share the copy memo under its lock."""
+    cookie = login(server)
+    results: list[bytes] = []
+
+    def get() -> None:
+        results.append(fetch(server, f"/files/{pdf_digest()}", cookie)[1])
+
+    threads = [threading.Thread(target=get) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert results == [PDF] * 8
+
+
+class BrokenHandle(io.BytesIO):
+    def read(self, size: int | None = -1) -> bytes:
+        del size
+        raise OSError(errno.EIO, "Input/output error", "/secret/place/blob")
+
+
+class BrokenPath:
+    def open(self, mode: str) -> BrokenHandle:
+        del mode
+        return BrokenHandle()
+
+
+def test_read_error_mid_stream_cuts_the_connection(
+    server: GuiServer,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Finding 3: an OS error while sending ends the response early."""
+    ref = FileRef(
+        "0" * 64, cast(Path, BrokenPath()), 100, "application/pdf", "w:x"
+    )
+    monkeypatch.setattr(server.data, "file", lambda digest: ref)
+    cookie = login(server)
+    response, body = fetch(server, "/files/" + "0" * 64, cookie)
+    assert response.status == 200
+    assert len(body) < 100
+    err = capsys.readouterr().err
+    assert "WARNING: Stored file 'sha256:" in err
+    assert "/secret/place" not in err
+
+
+@pytest.mark.parametrize(
+    ("header", "status"),
+    [
+        ("bytes=999999999999999999-", 416),
+        ("bytes=" + "9" * 40 + "-", 200),
+        ("bytes=0-" + "9" * 40, 200),
+    ],
+)
+def test_oversize_or_non_ascii_range(
+    server: GuiServer, header: str, status: int
+) -> None:
+    """Finding 4: odd values give 416 or the whole file, never 500."""
+    cookie = login(server)
+    response, body = fetch(
+        server, f"/files/{pdf_digest()}", cookie, Range=header
+    )
+    assert response.status == status
+    if status == 200:
+        assert body == PDF
+
+
+def test_server_error_hides_details(
+    server: GuiServer,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Finding 5: a 500 body is generic; the details go to stderr."""
+
+    def fail(code: str | None) -> dict[str, Any]:
+        del code
+        raise OSError(errno.ENOENT, "No such file", "/secret/place/notes")
+
+    monkeypatch.setattr(server.data, "inventory", fail)
+    token = server.session.token
+    cookie = login(server)
+    response, body = fetch(server, "/api/inventory", cookie)
+    assert response.status == 500
+    assert body.decode() == SERVER_ERROR
+    err = capsys.readouterr().err
+    assert "WARNING: GUI request '/api/inventory' failed" in err
+    assert token not in err
+
+
+def test_idle_connection_times_out(
+    server: GuiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 6: a client that sends nothing is cut off."""
+    assert GuiHandler.timeout == 30
+    monkeypatch.setattr(GuiHandler, "timeout", 0.5)
+    with socket.create_connection(("127.0.0.1", server.port)) as client:
+        client.settimeout(5)
+        assert client.recv(1) == b""
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/island/..%2Fsources",
+        "/api/island/a%2Fb",
+        "/api/island/a/b",
+        "/api/island/..",
+        "/api/island/%2e%2e",
+        "/api/inventory?island=..%2Fx",
+        "/api/queue?island=a%2Fb",
+    ],
+)
+def test_island_code_is_checked_before_any_path(
+    server: GuiServer, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Finding 7: a code that is not a short code never reaches a path."""
+    opened: list[str] = []
+    load = gui_data.IslandRepository.load
+
+    def spy(self: gui_data.IslandRepository, code: str) -> Any:  # noqa: ANN401
+        opened.append(code)
+        return load(self, code)
+
+    monkeypatch.setattr(gui_data.IslandRepository, "load", spy)
+    cookie = login(server)
+    response, _ = fetch(server, path, cookie)
+    assert response.status == 404
+    assert opened == []
+
+
+@pytest.mark.parametrize("media_type", ["application/pdf", "text/html"])
+def test_content_disposition_is_safe(
+    server: GuiServer, monkeypatch: pytest.MonkeyPatch, media_type: str
+) -> None:
+    """Finding 8: a hostile card ID never reaches the header."""
+    real = server.data.file(pdf_digest())
+    assert real is not None
+    hostile = dataclasses.replace(
+        real, card='w:x"\r\nSet-Cookie: a=b', media_type=media_type
+    )
+    monkeypatch.setattr(server.data, "file", lambda digest: hostile)
+    cookie = login(server)
+    response, _ = fetch(server, f"/files/{pdf_digest()}", cookie)
+    disposition = response.headers["Content-Disposition"]
+    assert pdf_digest() in disposition
+    assert "Set-Cookie" not in response.headers
+    assert not re.search(r'[\r\n]|x"', disposition)

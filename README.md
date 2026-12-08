@@ -295,6 +295,8 @@ GUI 的資料和 CLI 相同：每個 API 呼叫的都是 CLI 用的同一個函�
 - 第一版只讀：`GET` 以外的方法一律拒絕。GUI 不改筆記 repo 和 store，也不執行 git。
 - 只提供來源卡列出的檔案，而且第一次讀時和 `store get` 一樣檢查 sha256；遠端 store 的檔案經過本機快取。
 - 伺服器不記錄請求，因為請求行可能帶著 token。
+- 留下的風險：啟動時 token 會印在終端機上，`gui` 也會把網址傳給開瀏覽器的程式，所以同一台電腦上的其他程式可能看得到。這個 GUI 假設電腦只有你一個人用；token 只能用一次，第一次請求就換成 cookie，之後拿到 token 也打不開。
+- 伺服器出錯時，頁面只顯示一般的錯誤訊息，細節印在執行 `gui` 的終端機上，因為錯誤訊息可能帶著本機路徑。
 
 3D 場景用 [Three.js](https://threejs.org/) 0.187.0（MIT 授權）。只 vendor 用得到的檔案，放在 [`src/csarc_skypiea/gui/static/vendor/three/`](src/csarc_skypiea/gui/static/vendor/three/)，旁邊有它的 `LICENSE` 和 `manifest.json`（版本、npm 來源網址、每個檔案的 sha256）。測試檢查檔案和清單一致；換版本時，在同一個 PR 更新檔案、清單和 sha256。
 

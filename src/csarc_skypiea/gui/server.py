@@ -27,18 +27,19 @@ import hmac
 import json
 import re
 import secrets
+import sys
 import threading
 from collections.abc import Callable, Mapping
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 from csarc_skypiea.cards import CardError
-from csarc_skypiea.gui.data import PDF, FileRef, GuiData
-from csarc_skypiea.islands import IslandError
+from csarc_skypiea.gui.data import PDF, FileRef, GuiData, NotFoundError
+from csarc_skypiea.islands import CARD_ID, IslandError
 from csarc_skypiea.store import StoreError
 
 LOOPBACK = "127.0.0.1"
@@ -62,10 +63,18 @@ BAD_HOST = (
 )
 READ_ONLY = "Method not allowed: the GUI is read-only. Use GET.\n"
 NOT_FOUND = "Not found.\n"
+# A 500 body never holds the error text: it can name local paths. The
+# terminal that runs the server gets the details.
+SERVER_ERROR = (
+    "Internal error: the GUI could not read the data. "
+    "Read the terminal that runs 'csarc-skypiea gui'.\n"
+)
 # A stored file gets its own policy: it loads nothing, and no page can
 # frame it.
 FILE_POLICY = "default-src 'none'; frame-ancestors 'none'"
-RANGE = re.compile(r"bytes=(\d*)-(\d*)")
+# ASCII digits only, and at most 18 of them, so every value fits a seek.
+# A longer value does not match, and the whole file is sent.
+RANGE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})")
 CHUNK = 64 * 1024
 
 
@@ -198,6 +207,29 @@ class GuiServer(ThreadingHTTPServer):
         return host in (f"{LOOPBACK}:{self.port}", f"localhost:{self.port}")
 
 
+def _log(line: str) -> None:
+    """Write one line to the terminal that runs the server."""
+    sys.stderr.write(line + "\n")
+
+
+def _kind(error: OSError) -> str:
+    """Name an OS error without its file name, which is a local path."""
+    return error.strerror or type(error).__name__
+
+
+def _disposition(ref: FileRef, inline: bool) -> str:
+    """Return a Content-Disposition with a file name that needs no quoting.
+
+    The name is the short code of a valid card ID, else the digest, so it
+    never holds a quote, a control character, or a line break.
+    """
+    name = ref.card.removeprefix("w:") if CARD_ID.fullmatch(ref.card) else ""
+    name = name or ref.digest
+    if inline:
+        return f'inline; filename="{name}.pdf"'
+    return f'attachment; filename="{name}"'
+
+
 def _one(query: Mapping[str, list[str]], name: str) -> str | None:
     values = query.get(name, [])
     return values[0] if len(values) == 1 else None
@@ -210,6 +242,8 @@ class GuiHandler(BaseHTTPRequestHandler):
     server_version = "csarc-skypiea-gui"
     sys_version = ""
     policy: str | None = None
+    # Seconds a connection can wait for the client before it is closed.
+    timeout = 30
 
     def do_GET(self) -> None:
         """Serve one GET request after the host and session checks."""
@@ -269,10 +303,12 @@ class GuiHandler(BaseHTTPRequestHandler):
     def _serve(self, path: str, query: Mapping[str, list[str]]) -> None:
         try:
             self._route(path, query)
-        except IslandError as error:
-            self._text(HTTPStatus.NOT_FOUND, f"{error}\n")
+        except NotFoundError, IslandError:
+            self._text(HTTPStatus.NOT_FOUND, NOT_FOUND)
         except (CardError, StoreError, OSError, ValueError) as error:
-            self._text(HTTPStatus.INTERNAL_SERVER_ERROR, f"{error}\n")
+            # The path has no query, so the line never holds the token.
+            _log(f"WARNING: GUI request '{path}' failed: {error}")
+            self._text(HTTPStatus.INTERNAL_SERVER_ERROR, SERVER_ERROR)
 
     def _route(self, path: str, query: Mapping[str, list[str]]) -> None:
         data = self.server.data
@@ -330,36 +366,60 @@ class GuiHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         self.policy = FILE_POLICY
-        if span is None:
-            self.send_response(HTTPStatus.OK)
-            length = ref.size
-        else:
-            self.send_response(HTTPStatus.PARTIAL_CONTENT)
-            length = span[1] - span[0] + 1
+        length = ref.size if span is None else span[1] - span[0] + 1
+        status = HTTPStatus.OK if span is None else HTTPStatus.PARTIAL_CONTENT
+        try:
+            handle = ref.path.open("rb")
+        except OSError as error:
+            self.policy = None
+            _log(
+                f"WARNING: Stored file 'sha256:{ref.digest}' did not open: "
+                f"{_kind(error)}. Run 'csarc-skypiea store verify "
+                f"sha256:{ref.digest}'."
+            )
+            self._text(HTTPStatus.INTERNAL_SERVER_ERROR, SERVER_ERROR)
+            return
+        with handle:
+            self.send_response(status)
+            self._send_file(ref, handle, span, length)
+
+    def _send_file(
+        self,
+        ref: FileRef,
+        handle: BinaryIO,
+        span: tuple[int, int] | None,
+        length: int,
+    ) -> None:
+        if span is not None:
             self.send_header(
                 "Content-Range", f"bytes {span[0]}-{span[1]}/{ref.size}"
             )
-        name = ref.card.removeprefix("w:")
         if ref.media_type == PDF:
             self.send_header("Content-Type", PDF)
-            disposition = f'inline; filename="{name}.pdf"'
+            self.send_header("Content-Disposition", _disposition(ref, True))
         else:
             self.send_header("Content-Type", "application/octet-stream")
-            disposition = f'attachment; filename="{name}"'
-        self.send_header("Content-Disposition", disposition)
+            self.send_header("Content-Disposition", _disposition(ref, False))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(length))
         self.end_headers()
         try:
-            with ref.path.open("rb") as handle:
-                handle.seek(0 if span is None else span[0])
-                left = length
-                while left > 0 and (chunk := handle.read(min(CHUNK, left))):
-                    self.wfile.write(chunk)
-                    left -= len(chunk)
+            handle.seek(0 if span is None else span[0])
+            left = length
+            while left > 0 and (chunk := handle.read(min(CHUNK, left))):
+                self.wfile.write(chunk)
+                left -= len(chunk)
         except ConnectionError:
             # The browser closed the connection, for example to seek.
-            return
+            self.close_connection = True
+        except OSError as error:
+            # The status line is sent; closing the connection early tells
+            # the browser that the file is incomplete.
+            self.close_connection = True
+            _log(
+                f"WARNING: Stored file 'sha256:{ref.digest}' was cut off: "
+                f"{_kind(error)}. Reload the page to read it again."
+            )
 
     def _static(self, name: str) -> None:
         parts = name.split("/")

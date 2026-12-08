@@ -21,6 +21,7 @@ notes of one card for the detail pane. Nothing here writes a file or runs
 git.
 """
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,7 @@ from csarc_skypiea.config import Config, Workspace
 from csarc_skypiea.islands import (
     IslandRepository,
     cited_work,
+    is_island_code,
     island_cards,
     list_islands,
     show_island,
@@ -54,17 +56,35 @@ from csarc_skypiea.store.cache import BlobCache, local_copy
 PDF = "application/pdf"
 
 
+class NotFoundError(LookupError):
+    """The request names something that is not there or is not valid."""
+
+
+def _require_code(code: str) -> str:
+    """Return ``code`` if it is an island code; check before any path.
+
+    Raises:
+        NotFoundError: ``code`` is not a short code, for example it holds
+            ``/`` or ``..``.
+    """
+    if not is_island_code(code):
+        raise NotFoundError(code)
+    return code
+
+
 @dataclass(frozen=True)
 class FileRef:
     """One stored file of a card, as the GUI serves it.
 
     Attributes:
+        digest: The bare sha256 of the file.
         path: A local copy whose sha256 was checked, as ``store get`` gives.
         size: The size of that copy in bytes.
         media_type: The media type that the card records.
         card: The work ID of the card that lists the file.
     """
 
+    digest: str
     path: Path
     size: int
     media_type: str
@@ -139,8 +159,10 @@ class GuiData:
         self.notes = notes
         self.stores: list[ContentStore] = []
         self.cache = BlobCache(config.cache.path, config.cache.max_bytes)
-        # Local copies already checked in this run, by digest.
+        # Local copies already checked in this run, by digest. Handler
+        # threads share it, so the lock guards each lookup and fetch.
         self._copies: dict[str, Path] = {}
+        self._copies_lock = threading.Lock()
         for store_config in config.stores_for(workspace):
             try:
                 self.stores.append(open_store(store_config, workspace))
@@ -164,9 +186,10 @@ class GuiData:
         """Return the document of ``island show CODE --json``.
 
         Raises:
+            NotFoundError: ``code`` is not an island code.
             IslandError: The island is missing or not valid.
         """
-        island = IslandRepository(self.notes).load(code)
+        island = IslandRepository(self.notes).load(_require_code(code))
         cards, _ = CardRepository(self.notes).load_valid()
         notes, _ = load_notes(self.notes)
         view = show_island(island, cards, notes, self.stores, utc_now().date())
@@ -176,7 +199,7 @@ class GuiData:
         """Return the document of ``inventory [--island CODE] --json``."""
         cards = CardRepository(self.notes).load_all()
         if code is not None:
-            island = IslandRepository(self.notes).load(code)
+            island = IslandRepository(self.notes).load(_require_code(code))
             cards = island_cards(cards, island)
         return self._document(inventory(cards, self.stores))
 
@@ -185,7 +208,7 @@ class GuiData:
         cards = CardRepository(self.notes).load_all()
         islands = IslandRepository(self.notes)
         if code is not None:
-            cards = island_cards(cards, islands.load(code))
+            cards = island_cards(cards, islands.load(_require_code(code)))
         else:
             valid, _ = islands.load_valid()
             cards = visible_cards(cards, valid)
@@ -294,12 +317,17 @@ class GuiData:
         )
         if record is None or card_id is None:
             return None
-        if bare not in self._copies:
-            if self._store_of(bare) is None:
-                return None
-            self._copies[bare], _ = local_copy(self.stores, self.cache, bare)
-        path = self._copies[bare]
-        return FileRef(path, path.stat().st_size, record.media_type, card_id)
+        with self._copies_lock:
+            path = self._copies.get(bare)
+            # The cache can evict a remote copy; then fetch it again.
+            if path is None or not path.is_file():
+                if self._store_of(bare) is None:
+                    return None
+                path, _ = local_copy(self.stores, self.cache, bare)
+                self._copies[bare] = path
+        return FileRef(
+            bare, path, path.stat().st_size, record.media_type, card_id
+        )
 
     def cited_pdf(self, cited: str) -> str | None:
         """Return the digest of the PDF to open for a citation.
