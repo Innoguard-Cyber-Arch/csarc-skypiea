@@ -12,7 +12,7 @@
 
 從舊版公版更新的專案可能仍有 project-owned `docs/decisions/`；搜尋時一併讀取，新紀錄寫入 `docs/adr/`，不自動搬移或覆寫既有內容。
 
-所有 ADR 的狀態都是 `Proposed`，以 Issue #1 和 PR #2 收進本 repo。
+所有 ADR 的狀態都是 `Proposed`。最早的一批以 Issue #1 和 PR #2 收進本 repo，之後的各自記在 ADR 開頭。
 
 ## Decision records
 
@@ -30,6 +30,7 @@
 | [config-toml](adr/config-toml.md) | `config.toml` 設定工作區、儲存與 repo |
 | [upstream-sources-and-dependencies](adr/upstream-sources-and-dependencies.md) | metadata 來源、格式、相依套件 |
 | [rag-interface](adr/rag-interface.md) | 怎麼接 RAG（rag 服務不包進本套件），本機搜尋用 DuckDB |
+| [research-islands-and-local-gui](adr/research-islands-and-local-gui.md) | 每個研究主題是工作區裡的一座島，有生命週期；市政廳、房子、街區對應到哪些資料；GUI 是本機網頁，用 Three.js 畫 3D 的島和群島，呼叫和 CLI 同一個 library 層；文獻城邦只參考概念 |
 
 ## 待決定（各 ADR 的 Unresolved 彙整）
 
