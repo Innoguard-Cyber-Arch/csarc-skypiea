@@ -101,11 +101,13 @@ csarc-skypiea scan ~/Downloads/papers
 ```bash
 csarc-skypiea check
 csarc-skypiea check --store-check skip
+csarc-skypiea check --warn-uncited
 csarc-skypiea inventory
 csarc-skypiea extract
 ```
 
 - `check` 一次列出全部錯誤，有錯時結束碼是 1：卡和筆記的格式、ID 格式、同一個識別碼出現在兩張卡、引用找不到卡或版本、筆記等級或 TLP 比引用的來源低、標成已下載卻沒有檔案、檔案不在任何 store、頁碼超過抽出的頁數。標題相似但識別碼不同的作品只發出警告，不合併。
+- `--warn-uncited` 另外列出沒有引用的段落，一段一行：`<筆記路徑>:<行號>: paragraph has no citation`，行號是段落的第一行。這只是警告，不改結束碼。段落是空行之間的一般文字；標題、清單項目、程式碼區塊（用 `` ``` `` 或 `~~~` 圍起來的，或縮排四格的）、引文區塊（`>`）、表格、HTML 和 YAML front matter 都不算。段落裡只要有一行帶引用就算有引用。可以和 `--store-check skip` 一起用。
 - `--store-check warn` 把「檔案不在 store」改成警告，`--store-check skip` 完全不看 store，給沒有 store 的 CI 用。
 
 ### 在 CI 跑 check
