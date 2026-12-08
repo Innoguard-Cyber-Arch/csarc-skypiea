@@ -101,11 +101,13 @@ csarc-skypiea scan ~/Downloads/papers
 ```bash
 csarc-skypiea check
 csarc-skypiea check --store-check skip
+csarc-skypiea check --warn-uncited
 csarc-skypiea inventory
 csarc-skypiea extract
 ```
 
 - `check` 一次列出全部錯誤，有錯時結束碼是 1：卡和筆記的格式、ID 格式、同一個識別碼出現在兩張卡、引用找不到卡或版本、筆記等級或 TLP 比引用的來源低、標成已下載卻沒有檔案、檔案不在任何 store、頁碼超過抽出的頁數。標題相似但識別碼不同的作品只發出警告，不合併。
+- `--warn-uncited` 另外列出沒有引用的段落，一段一行：`<筆記路徑>:<行號>: paragraph has no citation`，行號是段落的第一行。這只是警告，不改結束碼。段落是空行之間的一般文字；標題、清單項目、程式碼區塊（用 `` ``` `` 或 `~~~` 圍起來的，或縮排四格的）、引文區塊（`>`）、表格、HTML 和 YAML front matter 都不算。段落裡只要有一行帶引用就算有引用。可以和 `--store-check skip` 一起用。
 - `--store-check warn` 把「檔案不在 store」改成警告，`--store-check skip` 完全不看 store，給沒有 store 的 CI 用。
 
 ### 在 CI 跑 check
@@ -145,8 +147,19 @@ csarc-skypiea rag-manifest --previous rag/solo.json --output rag/solo.json
 - 每份文件列出 `doc_id` 和要索引的檔案雜湊 `sha256`。筆記的 `doc_id` 是 `note:<工作區>.<路徑>`：路徑去掉 `.md`，`/` 換成 `.`，例如 `notes/topic/a.md` 是 `note:solo.notes.topic.a`，並附上 `path`。全文的 `doc_id` 是版本 ID（`v:<短碼>@<版本標記>`），雜湊取該版本第一個 PDF，沒有 PDF 時取第一個檔案。`rejected` 的卡不列入。
 - `doc_id` 只能用 `[A-Za-z0-9._:@-]`，最長 200 字元；知識庫名稱只能用 `[a-z0-9._-]`。不符合、或兩則筆記對到同一個 `doc_id` 時，一次列出全部問題、結束碼是 1，不寫檔。
 - 分級高於 `rag.max_level` 的筆記與來源不列入。沒標分級的筆記當成最高等級，所以不會進知識庫。
-- `--previous` 讀上一次的清單，比對出 `add`、`update`（附 `previous_sha256`）、`delete`。等級調高而被排除的文件會出現在 `delete`。沒有 `--previous` 時，全部列為 `add`。`--previous` 和 `--output` 可以是同一個檔案。
-- 清單格式的 JSON Schema 在 [`src/csarc_skypiea/schemas/rag-manifest.schema.json`](src/csarc_skypiea/schemas/rag-manifest.schema.json)，也隨套件安裝。
+- 每份文件（`documents`、`add`、`update`、`delete`）都有自己的分級 `level`：筆記取 front matter 的 `classification`，沒標的取工作區最高等級；全文取來源卡的分級；`delete` 裡的文件保留上一次清單給它的分級。
+- `--previous` 讀上一次的清單，比對出 `add`、`update`（附 `previous_sha256`）、`delete`。檔案雜湊或分級有變的文件列在 `update`；`sha256` 和 `previous_sha256` 相同，表示只改了分級。等級調高而被排除的文件會出現在 `delete`。沒有 `--previous` 時，全部列為 `add`。`--previous` 和 `--output` 可以是同一個檔案。
+- 清單格式的 JSON Schema 在 [`src/csarc_skypiea/schemas/rag-manifest.schema.json`](src/csarc_skypiea/schemas/rag-manifest.schema.json)，也隨套件安裝。目前是 `schema: 2`。
+
+讀取端的相容規則（schema 的 `description` 也寫了同樣的規則）：
+
+1. 先看 `schema`。不認得的版本，整份拒收。
+2. `schema: 2` 每份文件有自己的 `level`。`schema: 1` 沒有逐筆分級，每份文件都當成清單的 `max_level`。
+3. `schema: 2` 保留 `max_level`。本套件仍依 `max_level` 過濾，高於它的文件不會列入；逐筆分級不會讓清單多收任何文件。
+4. `level` 只用來讓讀取端再篩一次：文件的分級高於讀取端能收的等級，就不收這份文件。
+5. 不認得的分級，一律當成讀取端的最高等級。
+
+`--previous` 也接受 `schema: 1` 的舊清單：`doc_id` 和 `sha256` 的算法沒變，所以照常比對。舊清單的每份文件當成它的 `max_level`，因此升版後第一次執行時，分級低於舊 `max_level` 的文件會列在 `update`，雜湊不變。新寫出的清單一律是 `schema: 2`。
 
 - 文件地圖與 ADR 索引：[docs/README.md](docs/README.md)
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)

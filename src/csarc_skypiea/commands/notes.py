@@ -28,6 +28,12 @@ def _readable_stores(ctx: Context) -> list[ContentStore]:
 def configure_check(parser: argparse.ArgumentParser) -> None:
     """Add the check arguments."""
     parser.add_argument(
+        "--warn-uncited",
+        action="store_true",
+        help="warn about each paragraph that has no citation; the exit "
+        "status does not change",
+    )
+    parser.add_argument(
         "--store-check",
         choices=STORE_MODES,
         default="error",
@@ -68,6 +74,7 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         stores,
         store_mode=args.store_check,
         problems=[*card_problems, *note_problems],
+        warn_uncited=args.warn_uncited,
     )
     for warning in report.warnings:
         ctx.err(f"WARNING: {warning}.")

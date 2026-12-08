@@ -471,3 +471,135 @@ def test_extract_missing_blob(cli: Run, notes: Path) -> None:
     status, _, err = cli("extract")
     assert status == 1
     assert "no primary store has it" in err
+
+
+# Paragraphs without citations (#41).
+
+
+def warnings_of(err: str) -> list[str]:
+    """Return the warnings about paragraphs, not about stores."""
+    return [line for line in err.splitlines() if "paragraph" in line]
+
+
+@pytest.mark.usefixtures("clean")
+def test_warn_uncited_lists_paragraphs_without_citation(
+    cli: Run, notes: Path
+) -> None:
+    write_note(
+        notes,
+        "draft.md",
+        LABELS
+        + "# Draft\n\n"
+        + "An opening paragraph\nwith no citation.\n\n"
+        + "A cited paragraph [@w:alpha-2024, p.1].\n\n"
+        + "Another claim.\n",
+    )
+    status, _, err = cli("check")
+    assert (status, warnings_of(err)) == (0, [])
+    expected = [
+        "WARNING: notes/draft.md:7: paragraph has no citation.",
+        "WARNING: notes/draft.md:12: paragraph has no citation.",
+    ]
+    for argv in (
+        ("check", "--warn-uncited"),
+        ("check", "--warn-uncited", "--store-check", "skip"),
+    ):
+        status, out, err = cli(*argv)
+        assert status == 0, err
+        assert out.splitlines()[-1] == "OK: Checked 1 source card and 2 notes."
+        assert warnings_of(err) == expected
+    write_note(notes, "broken.md", LABELS + "[@w:missing-2020]\n")
+    status, _, err = cli("check", "--warn-uncited")
+    assert status == 1
+    assert warnings_of(err) == expected
+
+
+def test_headings_lists_and_code_are_not_paragraphs() -> None:
+    text = (
+        LABELS
+        + "# Heading\n"
+        + "Setext heading\n"
+        + "==============\n"
+        + "- a list item\n"
+        + "  continued\n"
+        + "1. an ordered item\n"
+        + "\n"
+        + "   a second paragraph in the item\n"
+        + "\n"
+        + "```text\n"
+        + "fenced code\n"
+        + "\n"
+        + "more code\n"
+        + "```\n"
+        + "\n"
+        + "~~~\n"
+        + "tilde code\n"
+        + "~~~\n"
+        + "\n"
+        + "    indented code\n"
+        + "\n"
+        + "Uncited text.\n"
+    )
+    note, problems = parse_note("notes/a.md", text)
+    assert problems == []
+    assert note.uncited == [26]
+
+
+@pytest.mark.parametrize(
+    ("body", "uncited"),
+    [
+        pytest.param("Cited [@w:a, p.12].\n", [], id="cited"),
+        pytest.param("x [@v:a@published, pp. 3-5; @w:b]\n", [], id="several"),
+        pytest.param("First line\nends cited [@w:a].\n", [], id="last-line"),
+        pytest.param("Bad [@w:a, page 2].\n", [], id="malformed"),
+        pytest.param("No citation.\n", [5], id="uncited"),
+        pytest.param("A [@w:a].\n\nB.\n\nC [@w:a].\n", [7], id="mixed"),
+        pytest.param("Plain [link](https://example.com).\n", [5], id="link"),
+        pytest.param("## Heading\n", [], id="heading"),
+        pytest.param("* item\n+ item\n2) item\n", [], id="list"),
+        pytest.param("```\ncode\n```\nText.\n", [8], id="fenced"),
+        pytest.param("    code\n", [], id="indented"),
+        pytest.param("Text\n    lazy continuation\n", [5], id="lazy"),
+        pytest.param("> quote\nlazy quote\n", [], id="block-quote"),
+        pytest.param("| a | b |\n|---|---|\n| 1 | 2 |\n", [], id="table"),
+        pytest.param("a | b\n--|--\n1 | 2\n", [], id="table-no-pipe"),
+        pytest.param("Title\n-----\n", [], id="setext"),
+        pytest.param("***\n", [], id="break"),
+        pytest.param("<!-- a\nnote -->\n", [], id="comment"),
+        pytest.param("<div>\nhtml\n</div>\n", [], id="html"),
+        pytest.param("[ref]: https://example.com\n", [], id="link-definition"),
+    ],
+)
+def test_uncited_paragraph_cases(body: str, uncited: list[int]) -> None:
+    note, _ = parse_note("notes/a.md", LABELS + body)
+    assert note.uncited == uncited
+
+
+def test_front_matter_is_not_a_paragraph() -> None:
+    note, problems = parse_note(
+        "notes/a.md", '---\nclassification: "personal"\ntitle: Some text\n---\n'
+    )
+    assert (note.uncited, problems) == ([], [])
+    note, _ = parse_note("notes/a.md", "No front matter.\n")
+    assert note.uncited == [1]
+
+
+@pytest.mark.usefixtures("clean")
+def test_warn_uncited_is_quiet_on_a_cited_note(cli: Run, notes: Path) -> None:
+    write_note(
+        notes,
+        "full.md",
+        LABELS
+        + "# Example systems\n\n"
+        + "Example systems fail in two ways [@w:alpha-2024, p.2].\n\n"
+        + "## Findings\n\n"
+        + "- first finding\n"
+        + "- second finding\n\n"
+        + "> A quoted sentence from the paper.\n\n"
+        + "| Year | Count |\n| --- | --- |\n| 2024 | 3 |\n\n"
+        + "```bash\ncsarc-skypiea check\n```\n\n"
+        + "The authors measure three systems\n"
+        + "[see @v:alpha-2024@published, pp. 1-3].\n",
+    )
+    status, _, err = cli("check", "--warn-uncited")
+    assert (status, warnings_of(err)) == (0, [])
