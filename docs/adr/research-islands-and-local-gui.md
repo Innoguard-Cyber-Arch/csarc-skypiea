@@ -3,7 +3,7 @@
 - **狀態：**Proposed
 - **日期：**2026-12-09
 - **來源 Issue：**[Issue #58](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/58)
-- **實作 PR：**待開
+- **實作 PR：**[PR #63](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/63)
 
 ## 問題與限制
 
