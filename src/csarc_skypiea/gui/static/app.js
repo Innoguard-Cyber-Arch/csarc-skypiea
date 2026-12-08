@@ -1,0 +1,248 @@
+// Entry point: load the API documents, draw the panels, and start the 3D
+// scene when the browser has WebGL. Every action in the scene also works
+// from the lists, so the page is usable without WebGL.
+
+import {
+  el,
+  markCurrent,
+  renderArchipelago,
+  renderCheck,
+  renderDetail,
+  renderInventory,
+  renderIslandNav,
+  renderQueue,
+  renderTownHall,
+  renderWorkspace,
+  showTooltip,
+  STATE_LABELS,
+} from './panels.js';
+
+const state = {
+  islands: null, // island list --all --json
+  layout: null, // layout --all
+  views: new Map(), // island show --json, by code
+  check: null, // check --json
+  island: null,
+  house: null,
+  tab: 'sources',
+  filter: '',
+  stateFilter: '',
+  queue: null,
+  inventory: null,
+  scene: null,
+};
+const panel = () => document.getElementById('panel');
+
+async function getJson(path) {
+  const response = await fetch(path, { credentials: 'same-origin' });
+  if (!response.ok) {
+    throw new Error(`${path}: HTTP ${response.status} ${(await response.text()).trim()}`);
+  }
+  return response.json();
+}
+
+function hasWebGL() {
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+  } catch {
+    return false;
+  }
+}
+
+function islandTitle(code) {
+  return state.islands.islands.find((i) => i.code === code)?.title ?? code;
+}
+
+function layoutIsland(code) {
+  return state.layout.islands.find((i) => i.code === code) ?? null;
+}
+
+function houses(code) {
+  return new Map((layoutIsland(code)?.houses ?? []).map((h) => [h.id, h]));
+}
+
+async function view(code) {
+  if (!state.views.has(code)) {
+    state.views.set(code, getJson(`/api/island/${encodeURIComponent(code)}`));
+  }
+  return state.views.get(code);
+}
+
+function check() {
+  state.check ??= getJson('/api/check');
+  return state.check;
+}
+
+function showError(error) {
+  panel().replaceChildren(el('p', { className: 'notice', text: `讀取失敗：${error.message}` }));
+}
+
+function setTitle(text, showBack) {
+  document.getElementById('view-title').textContent = text;
+  document.getElementById('show-archipelago').hidden = !showBack;
+}
+
+function showArchipelago() {
+  state.island = null;
+  state.house = null;
+  setTitle('群島', false);
+  markCurrent('#islands [data-island]', 'data-island', null);
+  markCurrent('.workspace-views [data-view]', 'data-view', null);
+  renderDetail(null, null, null);
+  renderArchipelago(panel(), state.islands, selectIsland);
+  state.scene?.showArchipelago();
+}
+
+async function drawTownHall() {
+  const code = state.island;
+  const [islandView, checkDoc] = await Promise.all([view(code), check()]);
+  if (state.island !== code) return;
+  renderTownHall(panel(), {
+    view: islandView,
+    houses: houses(code),
+    queue: state.queue,
+    inventory: state.inventory,
+    check: checkDoc,
+    tab: state.tab,
+    house: state.house,
+    set filter(value) { state.filter = value; },
+    get filter() { return state.filter; },
+    set stateFilter(value) { state.stateFilter = value; },
+    get stateFilter() { return state.stateFilter; },
+    onTab(tab) {
+      state.tab = tab;
+      drawTownHall().catch(showError);
+    },
+    onSelectHouse: (id) => selectHouse(code, id),
+  });
+}
+
+async function selectIsland(code, { fly = true } = {}) {
+  if (state.island !== code) {
+    state.island = code;
+    state.house = null;
+    state.queue = null;
+    state.inventory = null;
+    state.filter = '';
+    state.stateFilter = '';
+    renderDetail(null, null, null);
+    const query = `?island=${encodeURIComponent(code)}`;
+    Promise.all([getJson(`/api/queue${query}`), getJson(`/api/inventory${query}`)])
+      .then(([queue, inventory]) => {
+        if (state.island !== code) return;
+        state.queue = queue;
+        state.inventory = inventory;
+        if (state.tab === 'queue' || state.tab === 'progress') drawTownHall().catch(showError);
+      })
+      .catch(showError);
+  }
+  setTitle(islandTitle(code), true);
+  markCurrent('#islands [data-island]', 'data-island', code);
+  markCurrent('.workspace-views [data-view]', 'data-view', null);
+  if (fly) state.scene?.showIsland(code);
+  await drawTownHall();
+}
+
+async function selectHouse(code, id) {
+  if (state.island !== code) await selectIsland(code, { fly: false });
+  state.house = id;
+  markCurrent('#panel [data-house]', 'data-house', id);
+  state.scene?.showHouse(code, id);
+  const house = houses(code).get(id) ?? null;
+  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  if (state.house !== id) return;
+  if (response.status === 404) {
+    renderDetail(null, house, id);
+    return;
+  }
+  if (!response.ok) throw new Error(`card ${id}: HTTP ${response.status}`);
+  renderDetail(await response.json(), house, null);
+}
+
+async function showWorkspaceView(kind) {
+  state.island = null;
+  state.house = null;
+  markCurrent('#islands [data-island]', 'data-island', null);
+  markCurrent('.workspace-views [data-view]', 'data-view', kind);
+  renderDetail(null, null, null);
+  const titles = { inventory: '全部來源', queue: '佇列', check: '檢查' };
+  setTitle(titles[kind], true);
+  panel().replaceChildren(el('p', { className: 'empty', text: '讀取中' }));
+  const selectCard = (id) => showCard(id);
+  let body;
+  if (kind === 'inventory') body = renderInventory(await getJson('/api/inventory'), selectCard);
+  else if (kind === 'queue') body = renderQueue(await getJson('/api/queue'), selectCard);
+  else body = renderCheck(await check());
+  panel().replaceChildren(body);
+}
+
+// A card outside the island view: show its detail only.
+async function showCard(id) {
+  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  if (response.status === 404) renderDetail(null, null, id);
+  else if (response.ok) renderDetail(await response.json(), null, null);
+}
+
+function setListOnly(listOnly) {
+  document.getElementById('scene').hidden = listOnly;
+  const toggle = document.getElementById('toggle-view');
+  toggle.textContent = listOnly ? '顯示場景' : '只看清單';
+  toggle.setAttribute('aria-pressed', String(listOnly));
+}
+
+async function hoverText(code, house) {
+  if (!code) return '';
+  if (!house) return islandTitle(code);
+  const card = (await view(code)).cards.find((c) => c.id === house.id);
+  const title = card?.title ?? `${house.id}（找不到來源卡）`;
+  return `${title}（${STATE_LABELS[house.state] ?? house.state}）`;
+}
+
+async function main() {
+  const [workspaceDoc, islands, layout] = await Promise.all([
+    getJson('/api/workspace'),
+    getJson('/api/islands'),
+    getJson('/api/layout'),
+  ]);
+  Object.assign(state, { islands, layout });
+  renderWorkspace(workspaceDoc);
+  renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
+  for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
+    button.addEventListener('click', () => showWorkspaceView(button.dataset.view).catch(showError));
+  }
+  document.getElementById('show-archipelago').addEventListener('click', showArchipelago);
+  showArchipelago();
+
+  if (!hasWebGL()) {
+    document.getElementById('toggle-view').hidden = true;
+    document.getElementById('no-webgl').hidden = false;
+    setListOnly(true);
+    return;
+  }
+  const { createScene } = await import('./scene.js');
+  let hovered = 0;
+  state.scene = createScene(document.getElementById('scene'), layout, {
+    onHover(code, house, x, y) {
+      const ticket = ++hovered;
+      hoverText(code, house).then((text) => {
+        if (ticket === hovered) showTooltip(text, x, y);
+      }).catch(() => showTooltip('', 0, 0));
+    },
+    onSelectIsland: (code) => selectIsland(code).catch(showError),
+    onSelectHouse: (code, id) => selectHouse(code, id).catch(showError),
+  });
+  let listOnly = false;
+  document.getElementById('toggle-view').addEventListener('click', () => {
+    listOnly = !listOnly;
+    setListOnly(listOnly);
+  });
+  setListOnly(false);
+}
+
+main().catch((error) => {
+  const message = document.createElement('p');
+  message.className = 'notice';
+  message.textContent = `GUI 載入失敗：${error.message}。請重新啟動 csarc-skypiea gui。`;
+  document.getElementById('center').append(message);
+});

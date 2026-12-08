@@ -15,6 +15,7 @@ from csarc_skypiea.cards import (
     normalize_title,
 )
 from csarc_skypiea.config import TLP_LABELS
+from csarc_skypiea.islands import ISLAND_FILE, Island, topic_paths
 from csarc_skypiea.notes import Note
 from csarc_skypiea.store import ContentStore
 
@@ -56,6 +57,7 @@ def check(
     store_mode: str = "error",
     problems: Sequence[str] = (),
     warn_uncited: bool = False,
+    islands: Sequence[Island] = (),
 ) -> Report:
     """Check cards, notes, citations, labels, and stored files.
 
@@ -68,11 +70,13 @@ def check(
             store, or ``skip`` to not look in stores, for example in CI.
         problems: Problems already found while loading cards and notes.
         warn_uncited: Warn about each paragraph that has no citation.
+        islands: The valid research islands. Their notes are in ``notes``.
     """
     report = Report(errors=list(problems))
     _check_cards(cards, levels, report)
     _check_duplicates(cards, report)
     _check_notes(cards, notes, levels, stores, report)
+    _check_islands(cards, notes, islands, report)
     if store_mode != "skip":
         _check_files(cards, stores, store_mode, report)
     if warn_uncited:
@@ -178,6 +182,40 @@ def _check_notes(
                         f"{where}: page {citation.last_page} is past the "
                         f"last page {pages} of '{citation.id}'"
                     )
+
+
+def _check_islands(
+    cards: Sequence[SourceCard],
+    notes: Sequence[Note],
+    islands: Sequence[Island],
+    report: Report,
+) -> None:
+    """Refuse island cards without a source card and missing conclusions."""
+    known = {card.id for card in cards}
+    note_paths = {note.path for note in notes}
+    for island in islands:
+        where = f"{island.folder}/{ISLAND_FILE}"
+        for index, source in enumerate(island.sources):
+            if source.id not in known:
+                report.errors.append(
+                    f"{where}: sources[{index}]: '{source.id}' has no source "
+                    "card; add the card or remove the ID"
+                )
+        if island.conclusion is not None and island.status == "concluded":
+            note = f"{island.folder}/{island.conclusion}"
+            if note not in note_paths:
+                report.errors.append(
+                    f"{where}: conclusion: note '{note}' does not exist"
+                )
+        if island.topics is None:
+            continue
+        tree = set(topic_paths(island.topics))
+        for index, source in enumerate(island.sources):
+            if source.topic is not None and source.topic not in tree:
+                report.warnings.append(
+                    f"{where}: sources[{index}]: topic '{source.topic}' is "
+                    "not in 'topics'"
+                )
 
 
 def _check_labels(

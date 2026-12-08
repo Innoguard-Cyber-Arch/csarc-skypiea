@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import subprocess
 import sys
 from importlib.metadata import entry_points
@@ -55,6 +56,11 @@ ARGV_BY_COMMAND = {
     "inventory": [["inventory"]],
     "extract": [["extract"]],
     "rag-manifest": [["rag-manifest", "--output", "{folder}/manifest.json"]],
+    "island": [
+        ["island", "new", "pi", "--kind", "once", "--question", "Why?"],
+        ["island", "list"],
+    ],
+    "layout": [["layout"]],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],
@@ -64,8 +70,13 @@ ARGV_BY_COMMAND = {
 }
 
 
+# 'gui' serves until it is stopped; test_gui.py checks its workspace line.
+SERVING_COMMANDS = {"gui"}
+
+
 def test_every_command_has_a_workspace_case() -> None:
-    assert set(ARGV_BY_COMMAND) == {c.name for c in COMMANDS}
+    names = {c.name for c in COMMANDS}
+    assert set(ARGV_BY_COMMAND) | SERVING_COMMANDS == names
 
 
 @pytest.mark.usefixtures("example_config")
@@ -97,6 +108,10 @@ def test_output_starts_with_workspace(
         run(*before, "intake", "2302.12173", "--level", level, http=fake_http)
     status, out, err = run(*args, http=fake_http)
     assert status == 0, err
+    if "layout" in args:
+        # A JSON command names the workspace in the document.
+        assert json.loads(out)["workspace"] == (workspace or "solo")
+        return
     assert out.splitlines()[0] == f"workspace: {workspace or 'solo'}"
 
 

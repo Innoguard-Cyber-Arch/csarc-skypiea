@@ -19,6 +19,7 @@ from csarc_skypiea.config import (
     load_config,
 )
 from csarc_skypiea.identifiers import IdentifierError
+from csarc_skypiea.islands import IslandError
 from csarc_skypiea.net import HttpClient, NetworkError, UrllibClient
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import StoreError
@@ -73,7 +74,9 @@ def main(
 ) -> int:
     """Run one command and return the exit status.
 
-    The first output line is always ``workspace: <name>``.
+    The first output line is always ``workspace: <name>``, except with
+    ``--json``: then the output is one JSON document with a ``workspace``
+    key.
     """
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
@@ -103,8 +106,9 @@ def main(
         notes=args.notes,
         http=UrllibClient() if http is None else http,
     )
-    # message-pattern: allow X1 scripts read the workspace line
-    ctx.out(f"workspace: {workspace.name}")
+    if not getattr(args, "json", False):
+        # message-pattern: allow X1 scripts read the workspace line
+        ctx.out(f"workspace: {workspace.name}")
     try:
         return args.handler(ctx, args)
     except (
@@ -113,9 +117,10 @@ def main(
         SourceError,
         NetworkError,
         IdentifierError,
+        IslandError,
         OSError,
     ) as error:
-        if isinstance(error, CardError):
+        if isinstance(error, (CardError, IslandError)):
             err.write(f"ERROR: {error}\n")
             for problem in error.problems:
                 # message-pattern: allow X5 one line of the card report

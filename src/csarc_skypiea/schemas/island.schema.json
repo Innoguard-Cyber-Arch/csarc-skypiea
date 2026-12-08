@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/blob/main/src/csarc_skypiea/schemas/island.schema.json",
+  "title": "csarc-skypiea research island",
+  "description": "The file 'islands/<code>/island.yaml' of a notes repository. One island is one research topic of a workspace. The folder name is the island code and follows the short-code rule of source cards. Source cards stay in 'sources/'; an island lists only their work IDs. 'check' also reports a card ID with no source card and a conclusion note that does not exist.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "question", "kind", "status", "created"],
+  "properties": {
+    "title": {"type": "string", "minLength": 1},
+    "question": {
+      "description": "The research question of the island, in one or two sentences.",
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "description": "'once' for a one-time question, 'long' for a topic that a person reviews again and again.",
+      "enum": ["once", "long"]
+    },
+    "status": {
+      "description": "'active', 'concluded' (the question has an answer), or 'archived' (hidden from the default lists; the folder stays).",
+      "enum": ["active", "concluded", "archived"]
+    },
+    "created": {"$ref": "#/$defs/date"},
+    "sources": {
+      "description": "The source cards of the island. A card without a topic goes on the ring road around the town hall.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/source"}
+    },
+    "topics": {
+      "description": "The topic tree of the island. Without it, the tree grows from the topics of the cards.",
+      "$ref": "#/$defs/topics"
+    },
+    "review_every": {
+      "description": "The review cycle of a 'long' island, in days.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "last_reviewed": {"$ref": "#/$defs/date"},
+    "conclusion": {
+      "description": "The note with the answer, relative to the island folder.",
+      "type": "string",
+      "pattern": "^[^./][^/]*(?:/[^./][^/]*)*\\.md$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {"required": ["kind"], "properties": {"kind": {"const": "long"}}},
+      "then": {"required": ["review_every"]}
+    },
+    {
+      "if": {
+        "required": ["status"],
+        "properties": {"status": {"const": "concluded"}}
+      },
+      "then": {"required": ["conclusion"]}
+    }
+  ],
+  "$defs": {
+    "date": {
+      "description": "A date 'YYYY-MM-DD'.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "card_id": {
+      "type": "string",
+      "pattern": "^w:[a-z0-9][a-z0-9._-]{0,119}$"
+    },
+    "topic_name": {
+      "type": "string",
+      "pattern": "^[^/\\s](?:[^/]*[^/\\s])?$"
+    },
+    "topic_path": {
+      "description": "Topic names separated by '/', for example 'attacks/injection'.",
+      "type": "string",
+      "pattern": "^[^/\\s](?:[^/]*[^/\\s])?(?:/[^/\\s](?:[^/]*[^/\\s])?)*$"
+    },
+    "source": {
+      "anyOf": [
+        {"$ref": "#/$defs/card_id"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": {"$ref": "#/$defs/card_id"},
+            "topic": {"$ref": "#/$defs/topic_path"}
+          }
+        }
+      ]
+    },
+    "topics": {
+      "description": "A list of topics. Each topic is a name, or a mapping of one name to its list of subtopics.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {"$ref": "#/$defs/topic_name"},
+          {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "propertyNames": {"$ref": "#/$defs/topic_name"},
+            "additionalProperties": {"$ref": "#/$defs/topics"}
+          }
+        ]
+      }
+    }
+  }
+}
