@@ -19,6 +19,7 @@ from csarc_skypiea.cards import (
 )
 from csarc_skypiea.cli import main
 from csarc_skypiea.commands import islands as island_command
+from csarc_skypiea.commands.base import json_document
 from csarc_skypiea.islands import (
     CARD_ID,
     DATE,
@@ -30,6 +31,7 @@ from csarc_skypiea.islands import (
     IslandRepository,
     IslandSource,
     is_island_code,
+    list_islands,
     parse_island,
     schema_text,
     show_island,
@@ -753,13 +755,13 @@ def test_show_reports_cards_queue_citations_and_progress(cli: Run) -> None:
         "uncited paragraphs 1",
         "cards: 5",
         "  w:alpha-2024  downloaded  personal  topic attacks/injection  "
-        "files 1/1 in store  text yes  cited by 1",
+        "files 1/1 in store  text yes  cited by 1  Title of alpha-2024",
         "  w:beta-2024  candidate  personal  files 0/0 in store  text no  "
-        "cited by 0",
+        "cited by 0  Title of beta-2024",
         "  w:gamma-2024  manual-download  personal  files 0/0 in store  "
-        "text no  cited by 0",
+        "text no  cited by 0  Title of gamma-2024",
         "  w:delta-2024  downloaded  personal  files 1/1 in store  text yes  "
-        "cited by 0",
+        "cited by 0  Title of delta-2024",
         "  w:renamed-2024  missing: no source card",
         "topics: 2",
         "  attacks",
@@ -949,6 +951,62 @@ def test_visible_cards() -> None:
     assert [c.id for c in visible_cards(cards, islands)] == ["w:b", "w:c"]
     every = visible_cards(cards, islands, include_archived=True)
     assert [c.id for c in every] == ["w:a", "w:b", "w:c"]
+
+
+# AC6: island list and island show print the data function as JSON.
+
+
+def test_island_json_matches_data(
+    cli: Run, busy: Path, store: ContentStore
+) -> None:
+    write_island(busy, "old", BASE | {"status": "archived"})
+    repository = IslandRepository(busy)
+    islands, _ = repository.load_valid()
+    cards = CardRepository(busy).load_all()
+    found, _ = load_notes(busy)
+    cases = {
+        ("list",): list_islands(islands, TODAY),
+        ("list", "--all"): list_islands(islands, TODAY, include_archived=True),
+        ("show", "pi"): show_island(
+            repository.load("pi"), cards, found, [store], TODAY
+        ),
+        ("show", "pi", "--skip-store"): show_island(
+            repository.load("pi"), cards, found, None, TODAY
+        ),
+    }
+    for argv, data in cases.items():
+        status, out, _ = cli("island", *argv, "--json")
+        assert status == 0
+        document = json.loads(out)
+        assert (
+            out
+            == json.dumps(
+                document, ensure_ascii=False, indent=2, sort_keys=True
+            )
+            + "\n"
+        )
+        assert document == json_document("solo", data)
+        assert document["schema"] == 1
+    listed = json.loads(cli("island", "list", "--json")[1])
+    assert [row["code"] for row in listed["islands"]] == ["pi"]
+    assert (listed["archived_hidden"], listed["islands"][0]["review_due"]) == (
+        1,
+        True,
+    )
+    shown = json.loads(cli("island", "show", "pi", "--json")[1])
+    assert set(shown) == {
+        "schema",
+        "workspace",
+        "island",
+        "cards",
+        "queue",
+        "citations",
+        "progress",
+        "topics",
+    }
+    assert "sources" not in shown["island"]
+    checked = json.loads(cli("check", "--store-check", "skip", "--json")[1])
+    assert checked["islands"] == 2
 
 
 # AC5: the README explains how to use islands.

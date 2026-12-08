@@ -11,7 +11,12 @@ from datetime import date
 
 from csarc_skypiea.cards import CardRepository
 from csarc_skypiea.collect import utc_now
-from csarc_skypiea.commands.base import Command, Context, common_options
+from csarc_skypiea.commands.base import (
+    Command,
+    Context,
+    add_json_option,
+    common_options,
+)
 from csarc_skypiea.islands import (
     DEFAULT_REVIEW_DAYS,
     ISLAND_FILE,
@@ -72,12 +77,14 @@ def configure(parser: argparse.ArgumentParser) -> None:
     listing.add_argument(
         "--all", action="store_true", help="also list archived islands"
     )
+    add_json_option(listing)
     show = action("show", "show cards, queue, citations, and progress")
     show.add_argument(
         "--skip-store",
         action="store_true",
         help="do not look for files in the stores",
     )
+    add_json_option(show)
 
 
 def _days(text: str) -> int:
@@ -100,7 +107,7 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
     """Run the selected island action."""
     repository = IslandRepository(ctx.notes)
     if args.action == "list":
-        return run_list(ctx, repository, args.all)
+        return run_list(ctx, repository, args.all, json=args.json)
     if args.action == "new":
         island = new_island(
             repository,
@@ -117,7 +124,9 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
         )
         return 0
     if args.action == "show":
-        return run_show(ctx, repository, args.code, args.skip_store)
+        return run_show(
+            ctx, repository, args.code, args.skip_store, json=args.json
+        )
     island = repository.load(args.code)
     if args.action == "add":
         cards = CardRepository(ctx.notes).load_all()
@@ -170,7 +179,11 @@ def _added(card_id: str, change: str, code: str, topic: str | None) -> str:
 
 
 def run_list(
-    ctx: Context, repository: IslandRepository, everything: bool
+    ctx: Context,
+    repository: IslandRepository,
+    everything: bool,
+    *,
+    json: bool = False,
 ) -> int:
     """Print one row per island; archived islands only with ``--all``."""
     islands, problems = repository.load_valid()
@@ -180,7 +193,11 @@ def run_list(
             "WARNING: The list leaves out islands that are not valid: "
             f"{len(problems)} {noun} found. Run 'csarc-skypiea check'."
         )
-    rows, hidden = list_islands(islands, _today(), include_archived=everything)
+    result = list_islands(islands, _today(), include_archived=everything)
+    if json:
+        ctx.json(result)
+        return 0
+    rows, hidden = result.islands, result.archived_hidden
     if not rows:
         extra = (
             f" ({hidden} archived; add '--all' to list them)" if hidden else ""
@@ -204,7 +221,12 @@ def run_list(
 
 
 def run_show(
-    ctx: Context, repository: IslandRepository, code: str, skip_store: bool
+    ctx: Context,
+    repository: IslandRepository,
+    code: str,
+    skip_store: bool,
+    *,
+    json: bool = False,
 ) -> int:
     """Print the cards, queue, citations, and progress of one island."""
     island = repository.load(code)
@@ -218,7 +240,11 @@ def run_show(
                 stores.append(open_store(config, ctx.workspace))
             except StoreUnavailableError as error:
                 ctx.err(f"WARNING: {error}")
-    print_view(ctx, show_island(island, cards, notes, stores, _today()))
+    view = show_island(island, cards, notes, stores, _today())
+    if json:
+        ctx.json(view)
+    else:
+        print_view(ctx, view)
     return 0
 
 
@@ -244,7 +270,7 @@ def print_view(ctx: Context, view: IslandView) -> None:
             f"{progress.next_review}{due}"
         )
     if island.conclusion is not None:
-        ctx.out(f"conclusion: {island.folder}/{island.conclusion}")
+        ctx.out(f"conclusion: {island.conclusion}")
     ctx.out(
         f"progress: cards {progress.cards}  stored {_count(progress.stored)}"
         f"  extracted {_count(progress.extracted)}  cited {progress.cited}"
@@ -269,7 +295,7 @@ def print_view(ctx: Context, view: IslandView) -> None:
         )
         ctx.out(
             f"  {card.id}  {card.status}  {card.classification}{topic}  "
-            f"{files}{text}  cited by {len(card.cited_by)}"
+            f"{files}{text}  cited by {len(card.cited_by)}  {card.title}"
         )
     ctx.out(f"topics: {len(view.topics)}")
     for path in view.topics:

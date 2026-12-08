@@ -599,20 +599,31 @@ class IslandSummary:
     status: str
     cards: int
     review_due: bool
-    next_review: str | None
+
+
+@dataclass
+class IslandList:
+    """What ``island list`` reports.
+
+    Attributes:
+        islands: One row per listed island, sorted by code.
+        archived_hidden: The number of archived islands left out.
+    """
+
+    islands: list[IslandSummary]
+    archived_hidden: int
 
 
 def list_islands(
     islands: Sequence[Island], today: date, *, include_archived: bool = False
-) -> tuple[list[IslandSummary], int]:
+) -> IslandList:
     """Return the island rows and the number of hidden archived islands."""
     rows = []
     hidden = 0
-    for island in islands:
+    for island in sorted(islands, key=lambda i: i.code):
         if island.status == "archived" and not include_archived:
             hidden += 1
             continue
-        due = island.next_review()
         rows.append(
             IslandSummary(
                 code=island.code,
@@ -622,10 +633,9 @@ def list_islands(
                 cards=len(island.sources),
                 review_due=island.status == "active"
                 and island.review_due(today),
-                next_review=due.isoformat() if due else None,
             )
         )
-    return rows, hidden
+    return IslandList(rows, hidden)
 
 
 @dataclass
@@ -687,10 +697,28 @@ class IslandProgress:
 
 
 @dataclass
+class IslandHeader:
+    """The fields of ``island.yaml`` that ``island show`` prints.
+
+    ``conclusion`` is the note path relative to the notes repository.
+    """
+
+    code: str
+    title: str
+    question: str
+    kind: str
+    status: str
+    created: str
+    review_every: int | None
+    last_reviewed: str | None
+    conclusion: str | None
+
+
+@dataclass
 class IslandView:
     """Everything ``island show`` reports about one island."""
 
-    island: Island
+    island: IslandHeader
     cards: list[IslandCard]
     queue: list[QueueEntry]
     citations: list[IslandCitation]
@@ -766,7 +794,20 @@ def show_island(
         if island.topics is not None
         else sorted(_grown_paths(s.topic for s in island.sources))
     )
-    return IslandView(island, rows, queue, citations, progress, tree)
+    header = IslandHeader(
+        code=island.code,
+        title=island.title,
+        question=island.question,
+        kind=island.kind,
+        status=island.status,
+        created=island.created,
+        review_every=island.review_every,
+        last_reviewed=island.last_reviewed,
+        conclusion=f"{island.folder}/{island.conclusion}"
+        if island.conclusion is not None
+        else None,
+    )
+    return IslandView(header, rows, queue, citations, progress, tree)
 
 
 def _card_row(
