@@ -16,6 +16,7 @@ from csarc_skypiea.store import (
     open_store,
     parse_digest,
 )
+from csarc_skypiea.store.linklog import default_link_log, record_link
 
 DEFAULT_LINK_SECONDS = 900
 
@@ -61,6 +62,11 @@ def configure(parser: argparse.ArgumentParser) -> None:
         help=f"lifetime in seconds; default {DEFAULT_LINK_SECONDS}",
     )
     link.add_argument("--store", help="store name; default: first S3 store")
+    link.add_argument(
+        "--to",
+        metavar="RECIPIENT",
+        help="who receives the link; recorded with the link",
+    )
     part = actions.add_parser(
         "range",
         parents=[common_options()],
@@ -84,7 +90,7 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
     if args.action == "get":
         return get_copies(ctx, args.digests)
     if args.action == "link":
-        return link(ctx, args.digest, args.expires, args.store)
+        return link(ctx, args.digest, args.expires, args.store, args.to)
     if args.action == "range":
         return read_range(ctx, args)
     return verify(ctx, args.digest)
@@ -172,19 +178,38 @@ def get_copies(ctx: Context, digests: list[str]) -> int:
     return 0
 
 
-def link(ctx: Context, digest: str, expires: int, name: str | None) -> int:
-    """Print a short-lived URL for one blob."""
+def link(
+    ctx: Context, digest: str, expires: int, name: str | None, to: str | None
+) -> int:
+    """Print a short-lived URL for one blob and record who receives it.
+
+    The record holds no URL and no signature. If the record cannot be
+    written, no URL is printed.
+    """
     bare = parse_digest(digest)
+    address = DIGEST_PREFIX + bare
     for store in _open(ctx, name, None if name else "s3"):
         if not store.has(bare):
-            ctx.err(
-                f"NOTICE: Store '{store.name}' has no '{DIGEST_PREFIX}{bare}'."
-            )
+            ctx.err(f"NOTICE: Store '{store.name}' has no '{address}'.")
             continue
         url = store.link(bare, expires)
+        log = default_link_log()
+        record_link(
+            log,
+            workspace=ctx.workspace.name,
+            store=store.name,
+            address=address,
+            expires=expires,
+            to=to or None,
+        )
+        if not to:
+            ctx.err(
+                f"WARNING: The record of the link to '{address}' names no "
+                "recipient: '--to' was not given. Give '--to' for each link."
+            )
         ctx.err(
-            f"OK: Link to '{DIGEST_PREFIX}{bare}' in '{store.name}' works "
-            f"for {expires} s."
+            f"OK: Link to '{address}' in '{store.name}' works for "
+            f"{expires} s; recorded in '{log}'."
         )
         ctx.out(url)
         return 0
