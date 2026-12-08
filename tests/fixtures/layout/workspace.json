@@ -1,0 +1,450 @@
+{
+  "bridges": [
+    {
+      "cards": [
+        "w:beta-2023"
+      ],
+      "from": [
+        8.75,
+        0.0
+      ],
+      "islands": [
+        "jb",
+        "old"
+      ],
+      "to": [
+        17.25,
+        0.0
+      ]
+    },
+    {
+      "cards": [
+        "w:alpha-2024",
+        "w:beta-2023",
+        "w:delta-2021"
+      ],
+      "from": [
+        4.833,
+        7.294
+      ],
+      "islands": [
+        "jb",
+        "pi"
+      ],
+      "to": [
+        8.424,
+        12.712
+      ]
+    },
+    {
+      "cards": [
+        "w:beta-2023"
+      ],
+      "from": [
+        20.807,
+        5.947
+      ],
+      "islands": [
+        "old",
+        "pi"
+      ],
+      "to": [
+        17.397,
+        12.297
+      ]
+    }
+  ],
+  "islands": [
+    {
+      "cards": 3,
+      "center": [
+        0.0,
+        0.0
+      ],
+      "code": "jb",
+      "houses": [
+        {
+          "angle": -0.224,
+          "citing_notes": 0,
+          "files": 1,
+          "id": "w:alpha-2024",
+          "level": "personal",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:alpha-2024@published",
+              "reason": null,
+              "state": "stored"
+            }
+          ],
+          "state": "stored",
+          "stored": 1,
+          "topic": 1,
+          "warnings": 0,
+          "x": 6.824,
+          "z": -1.558
+        },
+        {
+          "angle": -0.314,
+          "citing_notes": 0,
+          "files": 0,
+          "id": "w:beta-2023",
+          "level": "personal",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:beta-2023@published",
+              "reason": null,
+              "state": "empty"
+            }
+          ],
+          "state": "empty",
+          "stored": 0,
+          "topic": 0,
+          "warnings": 0,
+          "x": 4.755,
+          "z": -1.545
+        },
+        {
+          "angle": 0.524,
+          "citing_notes": 0,
+          "files": 1,
+          "id": "w:delta-2021",
+          "level": "personal",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:delta-2021@published",
+              "reason": null,
+              "state": "stored"
+            },
+            {
+              "id": "v:delta-2021@preprint",
+              "reason": "fetch-blocked",
+              "state": "queued"
+            }
+          ],
+          "state": "stored",
+          "stored": 1,
+          "topic": null,
+          "warnings": 0,
+          "x": 2.598,
+          "z": 1.5
+        }
+      ],
+      "kind": "once",
+      "level": "personal",
+      "radius": 8.75,
+      "ring_road": 4.0,
+      "roads": [
+        {
+          "parent": null,
+          "points": [
+            [
+              2.0,
+              0.0
+            ],
+            [
+              6.0,
+              0.0
+            ]
+          ],
+          "topic": 0
+        },
+        {
+          "parent": 0,
+          "points": [
+            [
+              6.0,
+              0.0
+            ],
+            [
+              7.5,
+              0.0
+            ]
+          ],
+          "topic": 1
+        }
+      ],
+      "status": "active"
+    },
+    {
+      "cards": 1,
+      "center": [
+        24.0,
+        0.0
+      ],
+      "code": "old",
+      "houses": [
+        {
+          "angle": 0.524,
+          "citing_notes": 0,
+          "files": 0,
+          "id": "w:beta-2023",
+          "level": "personal",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:beta-2023@published",
+              "reason": null,
+              "state": "empty"
+            }
+          ],
+          "state": "warning",
+          "stored": 0,
+          "topic": null,
+          "warnings": 1,
+          "x": 2.598,
+          "z": 1.5
+        }
+      ],
+      "kind": "once",
+      "level": "personal",
+      "radius": 6.75,
+      "ring_road": 4.0,
+      "roads": [
+        {
+          "parent": null,
+          "points": [
+            [
+              2.0,
+              0.0
+            ],
+            [
+              5.5,
+              0.0
+            ]
+          ],
+          "topic": 0
+        }
+      ],
+      "status": "archived"
+    },
+    {
+      "cards": 7,
+      "center": [
+        13.257,
+        20.006
+      ],
+      "code": "pi",
+      "houses": [
+        {
+          "angle": -0.224,
+          "citing_notes": 2,
+          "files": 1,
+          "id": "w:alpha-2024",
+          "level": "personal",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:alpha-2024@published",
+              "reason": null,
+              "state": "stored"
+            }
+          ],
+          "state": "stored",
+          "stored": 1,
+          "topic": 1,
+          "warnings": 0,
+          "x": 6.824,
+          "z": -1.558
+        },
+        {
+          "angle": -0.314,
+          "citing_notes": 0,
+          "files": 0,
+          "id": "w:beta-2023",
+          "level": "personal",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:beta-2023@published",
+              "reason": null,
+              "state": "empty"
+            }
+          ],
+          "state": "empty",
+          "stored": 0,
+          "topic": 0,
+          "warnings": 0,
+          "x": 4.755,
+          "z": -1.545
+        },
+        {
+          "angle": 2.827,
+          "citing_notes": 1,
+          "files": 1,
+          "id": "w:delta-2021",
+          "level": "personal",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:delta-2021@published",
+              "reason": null,
+              "state": "stored"
+            },
+            {
+              "id": "v:delta-2021@preprint",
+              "reason": "fetch-blocked",
+              "state": "queued"
+            }
+          ],
+          "state": "stored",
+          "stored": 1,
+          "topic": 2,
+          "warnings": 0,
+          "x": -4.755,
+          "z": 1.545
+        },
+        {
+          "angle": -2.827,
+          "citing_notes": 0,
+          "files": 0,
+          "id": "w:eps-2020",
+          "level": "secret",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:eps-2020@published",
+              "reason": null,
+              "state": "empty"
+            }
+          ],
+          "state": "empty",
+          "stored": 0,
+          "topic": 2,
+          "warnings": 0,
+          "x": -4.755,
+          "z": -1.545
+        },
+        {
+          "angle": 0.524,
+          "citing_notes": 0,
+          "files": 0,
+          "id": "w:gamma-2022",
+          "level": "personal",
+          "missing": false,
+          "queue": "paywall",
+          "rooms": [
+            {
+              "id": "v:gamma-2022@published",
+              "reason": null,
+              "state": "empty"
+            }
+          ],
+          "state": "queued",
+          "stored": 0,
+          "topic": null,
+          "warnings": 0,
+          "x": 2.598,
+          "z": 1.5
+        },
+        {
+          "angle": 1.222,
+          "citing_notes": 0,
+          "files": 0,
+          "id": "w:renamed-2024",
+          "level": "secret",
+          "missing": true,
+          "queue": null,
+          "rooms": [],
+          "state": "warning",
+          "stored": 0,
+          "topic": null,
+          "warnings": 1,
+          "x": 1.026,
+          "z": 2.819
+        },
+        {
+          "angle": 0.873,
+          "citing_notes": 0,
+          "files": 0,
+          "id": "w:zeta-2019",
+          "level": "secret",
+          "missing": false,
+          "queue": null,
+          "rooms": [
+            {
+              "id": "v:zeta-2019@published",
+              "reason": null,
+              "state": "empty"
+            }
+          ],
+          "state": "warning",
+          "stored": 0,
+          "topic": null,
+          "warnings": 2,
+          "x": 1.928,
+          "z": 2.298
+        }
+      ],
+      "kind": "long",
+      "level": "secret",
+      "radius": 8.75,
+      "ring_road": 4.0,
+      "roads": [
+        {
+          "parent": null,
+          "points": [
+            [
+              2.0,
+              0.0
+            ],
+            [
+              6.0,
+              0.0
+            ]
+          ],
+          "topic": 0
+        },
+        {
+          "parent": 0,
+          "points": [
+            [
+              6.0,
+              0.0
+            ],
+            [
+              7.5,
+              0.0
+            ]
+          ],
+          "topic": 1
+        },
+        {
+          "parent": null,
+          "points": [
+            [
+              -2.0,
+              0.0
+            ],
+            [
+              -5.5,
+              0.0
+            ]
+          ],
+          "topic": 2
+        }
+      ],
+      "status": "active"
+    }
+  ],
+  "level": "secret",
+  "max_level": "secret",
+  "schema": 1,
+  "sizes": {
+    "cell": 1.0,
+    "house": 0.7,
+    "road": 0.5,
+    "town_hall": 2.0
+  },
+  "workspace": "solo"
+}

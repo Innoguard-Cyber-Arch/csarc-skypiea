@@ -6,6 +6,7 @@ in a module of this package and add it to :data:`COMMANDS`.
 
 from csarc_skypiea.commands import (
     islands,
+    layout,
     notes,
     rag,
     sources,
@@ -27,6 +28,7 @@ COMMANDS: tuple[Command, ...] = (
     notes.INVENTORY,
     notes.EXTRACT,
     islands.COMMAND,
+    layout.COMMAND,
     rag.COMMAND,
 )
 
