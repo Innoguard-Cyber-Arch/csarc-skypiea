@@ -1,0 +1,969 @@
+import io
+import json
+import re
+from collections.abc import Callable
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from conftest import FakeHttp, make_pages_pdf
+
+from csarc_skypiea.cards import (
+    CardRepository,
+    FileRecord,
+    SourceCard,
+    Version,
+    is_short_code,
+)
+from csarc_skypiea.cli import main
+from csarc_skypiea.commands import islands as island_command
+from csarc_skypiea.islands import (
+    CARD_ID,
+    DATE,
+    NOTE_PATH,
+    TOPIC_NAME,
+    TOPIC_PATH,
+    Island,
+    IslandError,
+    IslandRepository,
+    IslandSource,
+    is_island_code,
+    parse_island,
+    schema_text,
+    show_island,
+    topic_paths,
+    visible_cards,
+)
+from csarc_skypiea.notes import load_notes
+from csarc_skypiea.store import Classification, ContentStore, LocalBackend
+
+Run = Callable[..., tuple[int, str, str]]
+LEVELS = ("public", "personal", "private", "secret")
+PDF = make_pages_pdf(["first page", "second page", "third page"])
+TODAY = date(2026, 12, 9)
+LABELS = '---\nclassification: "personal"\ntlp: "TLP:GREEN"\n---\n'
+README = Path(__file__).parent.parent / "README.md"
+
+
+@pytest.fixture
+def notes(tmp_path: Path) -> Path:
+    path = tmp_path / "notes-repo"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def store(isolated_home: Path) -> ContentStore:
+    """The 'solo-local' store of the example configuration."""
+    root = isolated_home / "stores" / "solo"
+    return ContentStore(
+        "solo-local", LocalBackend(root), Classification(LEVELS), "secret"
+    )
+
+
+@pytest.fixture
+def cli(
+    example_config: Path, notes: Path, monkeypatch: pytest.MonkeyPatch
+) -> Run:
+    del example_config
+    fixed = datetime(2026, 12, 9, 8, 0, tzinfo=UTC)
+    monkeypatch.setattr(island_command, "utc_now", lambda: fixed)
+
+    def run(*argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        status = main(
+            ["--notes", str(notes), *argv],
+            stdout=out,
+            stderr=err,
+            http=FakeHttp(),
+        )
+        return status, out.getvalue(), err.getvalue()
+
+    return run
+
+
+def make_card(
+    short: str,
+    *,
+    level: str = "personal",
+    tlp: str = "TLP:GREEN",
+    digest: str | None = None,
+    status: str | None = None,
+    manual_reason: str | None = None,
+    fetch_status: str | None = None,
+) -> SourceCard:
+    files = []
+    if digest:
+        files.append(
+            FileRecord(
+                digest,
+                len(PDF),
+                "application/pdf",
+                "scan:x.pdf",
+                "2026-12-07T00:00:00Z",
+            )
+        )
+    versions = [
+        Version(f"v:{short}@published", "published", "published", files=files)
+    ]
+    if fetch_status:
+        versions.append(
+            Version(
+                f"v:{short}@preprint",
+                "preprint",
+                "preprint",
+                fetch_status=fetch_status,
+            )
+        )
+    return SourceCard(
+        id=f"w:{short}",
+        title=f"Title of {short}",
+        status=status or ("downloaded" if digest else "candidate"),
+        classification=level,
+        tlp=tlp,
+        added="2026-12-07",
+        identifiers={"doi": f"10.5555/{short}"},
+        versions=versions,
+        manual_reason=manual_reason,
+    )
+
+
+def save_cards(notes: Path, *cards: SourceCard) -> None:
+    for card in cards:
+        CardRepository(notes).save(card)
+
+
+def write(notes: Path, relative: str, text: str) -> Path:
+    path = notes / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def island_data(notes: Path, code: str) -> dict[str, Any]:
+    text = (notes / "islands" / code / "island.yaml").read_text()
+    return yaml.safe_load(text)
+
+
+def write_island(notes: Path, code: str, data: dict[str, Any]) -> None:
+    write(notes, f"islands/{code}/island.yaml", yaml.safe_dump(data))
+
+
+BASE = {
+    "title": "Injection",
+    "question": "How do indirect prompt injections work?",
+    "kind": "once",
+    "status": "active",
+    "created": "2026-12-01",
+}
+
+
+# AC1: the lifecycle reads and writes islands/<code>/island.yaml.
+
+
+def test_new_once_island(cli: Run, notes: Path) -> None:
+    status, out, err = cli(
+        "island", "new", "pi", "--kind", "once", "--question", "Why?"
+    )
+    assert status == 0, err
+    assert out.splitlines()[1] == (
+        "OK: Created once island 'pi' in 'islands/pi/island.yaml'."
+    )
+    assert island_data(notes, "pi") == {
+        "title": "pi",
+        "question": "Why?",
+        "kind": "once",
+        "status": "active",
+        "created": "2026-12-09",
+        "sources": [],
+    }
+
+
+def test_new_long_island_has_a_review_cycle(cli: Run, notes: Path) -> None:
+    cli(
+        "island",
+        "new",
+        "watch",
+        "--kind",
+        "long",
+        "--title",
+        "Watch list",
+        "--question",
+        "What is new?",
+        "--review-every",
+        "14",
+    )
+    data = island_data(notes, "watch")
+    assert data["title"] == "Watch list"
+    assert (data["review_every"], data["last_reviewed"]) == (14, "2026-12-09")
+    cli("island", "new", "dflt", "--kind", "long", "--question", "Q?")
+    assert island_data(notes, "dflt")["review_every"] == 30
+
+
+def test_new_refuses_an_existing_island(cli: Run) -> None:
+    cli("island", "new", "pi", "--kind", "once", "--question", "Q?")
+    status, _, err = cli(
+        "island", "new", "pi", "--kind", "long", "--question", "Q?"
+    )
+    assert status == 1
+    assert "ERROR: Island 'pi' was not created: " in err
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "ok-1",
+        "a.b_c",
+        "x" * 120,
+        "Bad",
+        "-x",
+        ".hidden",
+        "a/b",
+        "..",
+        "x" * 121,
+    ],
+)
+def test_island_code_rule_is_the_card_short_code_rule(code: str) -> None:
+    assert is_island_code(code) == is_short_code(code)
+
+
+@pytest.mark.parametrize("code", ["Bad", "../escape", "a/b", ".x"])
+def test_new_refuses_a_code_that_is_not_a_short_code(
+    cli: Run, notes: Path, code: str
+) -> None:
+    status, _, err = cli(
+        "island", "new", code, "--kind", "once", "--question", "Q?"
+    )
+    assert status == 1
+    assert f"ERROR: Island code '{code}' is not valid: " in err
+    assert not (notes / "islands").exists()
+    assert not (notes / "escape").exists()
+
+
+def test_add_puts_cards_on_an_island_with_a_topic(
+    cli: Run, notes: Path
+) -> None:
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    cli("island", "new", "pi", "--kind", "once", "--question", "Q?")
+    status, out, err = cli(
+        "island", "add", "pi", "alpha-2024", "w:beta-2024", "--topic", "a/b"
+    )
+    assert status == 0, err
+    assert out.splitlines()[1:] == [
+        "OK: Added 'w:alpha-2024' to island 'pi' under topic 'a/b'.",
+        "OK: Added 'w:beta-2024' to island 'pi' under topic 'a/b'.",
+    ]
+    status, out, _ = cli("island", "add", "pi", "alpha-2024")
+    assert out.splitlines()[1] == (
+        "NOTICE: Card 'w:alpha-2024' is already on island 'pi'."
+    )
+    status, out, _ = cli("island", "add", "pi", "beta-2024", "--topic", "c")
+    assert out.splitlines()[1] == (
+        "OK: Moved 'w:beta-2024' to topic 'c' on island 'pi'."
+    )
+    assert island_data(notes, "pi")["sources"] == [
+        {"id": "w:alpha-2024", "topic": "a/b"},
+        {"id": "w:beta-2024", "topic": "c"},
+    ]
+
+
+def test_add_without_topic_writes_the_plain_id(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    cli("island", "new", "pi", "--kind", "once", "--question", "Q?")
+    cli("island", "add", "pi", "alpha-2024")
+    assert island_data(notes, "pi")["sources"] == ["w:alpha-2024"]
+
+
+def test_add_refuses_an_unknown_card_and_writes_nothing(
+    cli: Run, notes: Path
+) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    cli("island", "new", "pi", "--kind", "once", "--question", "Q?")
+    status, _, err = cli("island", "add", "pi", "alpha-2024", "ghost")
+    assert status == 1
+    assert "ERROR: Cards 'ghost' were not found: " in err
+    assert island_data(notes, "pi")["sources"] == []
+
+
+@pytest.mark.parametrize("topic", ["/a", "a/", "a//b", " a"])
+def test_add_refuses_a_bad_topic(cli: Run, notes: Path, topic: str) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    cli("island", "new", "pi", "--kind", "once", "--question", "Q?")
+    status, _, err = cli("island", "add", "pi", "alpha-2024", "--topic", topic)
+    assert status == 1
+    assert f"ERROR: Topic '{topic}' is not valid: " in err
+
+
+def test_add_to_an_unknown_island(cli: Run) -> None:
+    status, _, err = cli("island", "add", "nope", "alpha-2024")
+    assert status == 1
+    assert "ERROR: Island 'nope' was not found: " in err
+
+
+def test_review_updates_last_reviewed(cli: Run, notes: Path) -> None:
+    write_island(
+        notes,
+        "watch",
+        BASE
+        | {"kind": "long", "review_every": 7, "last_reviewed": "2026-11-01"},
+    )
+    status, out, err = cli("island", "review", "watch")
+    assert status == 0, err
+    assert out.splitlines()[1] == (
+        "OK: Recorded a review of island 'watch'; the next review is due by "
+        "2026-12-16."
+    )
+    assert island_data(notes, "watch")["last_reviewed"] == "2026-12-09"
+
+
+def test_review_refuses_a_once_island(cli: Run, notes: Path) -> None:
+    write_island(notes, "pi", BASE)
+    status, _, err = cli("island", "review", "pi")
+    assert status == 1
+    assert "only 'long' islands have a review cycle" in err
+
+
+def test_conclude_archive_and_reopen(cli: Run, notes: Path) -> None:
+    write_island(notes, "pi", BASE)
+    status, _, err = cli("island", "conclude", "pi", "answer.md")
+    assert status == 1
+    assert "note 'islands/pi/answer.md' does not exist" in err
+    write(notes, "islands/pi/answer.md", LABELS + "Answer.\n")
+    status, out, err = cli("island", "conclude", "pi", "answer.md")
+    assert status == 0, err
+    assert "OK: Concluded island 'pi' with 'islands/pi/answer.md'." in out
+    data = island_data(notes, "pi")
+    assert (data["status"], data["conclusion"]) == ("concluded", "answer.md")
+    status, _, err = cli("island", "conclude", "pi", "answer.md")
+    assert status == 1
+    assert "its status is 'concluded', not 'active'" in err
+    status, out, _ = cli("island", "archive", "pi")
+    assert status == 0
+    assert "OK: Archived island 'pi'; its folder stays in place." in out
+    assert island_data(notes, "pi")["status"] == "archived"
+    assert (notes / "islands/pi/answer.md").is_file()
+    status, out, _ = cli("island", "archive", "pi")
+    assert "NOTICE: Island 'pi' is already archived." in out
+    status, out, _ = cli("island", "reopen", "pi")
+    assert status == 0
+    assert island_data(notes, "pi")["status"] == "active"
+    status, _, err = cli("island", "reopen", "pi")
+    assert status == 1
+    assert "its status is 'active'" in err
+
+
+@pytest.mark.parametrize("note", ["../escape.md", "/abs.md", "a.txt", ".x.md"])
+def test_conclude_refuses_a_path_outside_the_folder(
+    cli: Run, notes: Path, note: str
+) -> None:
+    write_island(notes, "pi", BASE)
+    status, _, err = cli("island", "conclude", "pi", note)
+    assert status == 1
+    assert f"ERROR: Conclusion '{note}' is not valid: " in err
+
+
+def test_add_refuses_an_archived_island(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(notes, "pi", BASE | {"status": "archived"})
+    status, _, err = cli("island", "add", "pi", "alpha-2024")
+    assert status == 1
+    assert "it is archived. Run 'csarc-skypiea island reopen pi' first." in err
+
+
+# AC2: island.yaml has a JSON Schema, and check checks islands.
+
+
+def schema() -> dict[str, Any]:
+    return json.loads(schema_text())
+
+
+TYPES = {
+    "object": dict,
+    "array": list,
+    "string": str,
+    "integer": int,
+}
+
+
+def valid(value: object, rule: dict[str, Any], root: dict[str, Any]) -> bool:
+    """Return whether ``value`` matches the keywords the island schema uses."""
+    if "$ref" in rule:
+        name = rule["$ref"].removeprefix("#/$defs/")
+        if not valid(value, root["$defs"][name], root):
+            return False
+    if "type" in rule and (
+        not isinstance(value, TYPES[rule["type"]]) or isinstance(value, bool)
+    ):
+        return False
+    checks = [
+        "const" not in rule or value == rule["const"],
+        "enum" not in rule or value in rule["enum"],
+        all(valid(value, r, root) for r in rule.get("allOf", [])),
+        "anyOf" not in rule
+        or any(valid(value, r, root) for r in rule["anyOf"]),
+    ]
+    if "if" in rule and valid(value, rule["if"], root):
+        checks.append(valid(value, rule["then"], root))
+    if isinstance(value, str):
+        checks += [
+            len(value) >= rule.get("minLength", 0),
+            "pattern" not in rule or bool(re.search(rule["pattern"], value)),
+        ]
+    if isinstance(value, int):
+        checks.append(value >= rule.get("minimum", value))
+    if isinstance(value, list):
+        checks += [valid(item, rule.get("items", {}), root) for item in value]
+    if isinstance(value, dict):
+        checks.append(valid_object(value, rule, root))
+    return all(checks)
+
+
+def valid_object(
+    value: dict[str, Any], rule: dict[str, Any], root: dict[str, Any]
+) -> bool:
+    properties = rule.get("properties", {})
+    extra = rule.get("additionalProperties", {})
+    checks = [
+        set(rule.get("required", ())) <= value.keys(),
+        len(value) >= rule.get("minProperties", 0),
+        len(value) <= rule.get("maxProperties", len(value)),
+    ]
+    for key, item in value.items():
+        checks.append(valid(key, rule.get("propertyNames", {}), root))
+        if key in properties:
+            checks.append(valid(item, properties[key], root))
+        elif extra is False:
+            checks.append(False)
+        else:
+            checks.append(valid(item, extra, root))
+    return all(checks)
+
+
+VALIDATOR_KEYWORDS = {
+    "$ref",
+    "type",
+    "const",
+    "enum",
+    "allOf",
+    "anyOf",
+    "if",
+    "then",
+    "minLength",
+    "pattern",
+    "minimum",
+    "items",
+    "required",
+    "properties",
+    "additionalProperties",
+    "propertyNames",
+    "minProperties",
+    "maxProperties",
+}
+ANNOTATIONS = {"$schema", "$id", "$defs", "title", "description"}
+
+
+def keywords(rule: object) -> set[str]:
+    """Return every keyword that a schema and its subschemas use."""
+    if isinstance(rule, list):
+        return set().union(*(keywords(r) for r in rule))
+    if not isinstance(rule, dict):
+        return set()
+    found = set(rule)
+    for key, value in rule.items():
+        if key in ("properties", "$defs"):
+            for child in value.values():
+                found |= keywords(child)
+        elif isinstance(value, (dict, list)) and key not in (
+            "enum",
+            "required",
+        ):
+            found |= keywords(value)
+    return found
+
+
+def test_validator_checks_every_schema_keyword() -> None:
+    assert keywords(schema()) <= VALIDATOR_KEYWORDS | ANNOTATIONS
+
+
+def test_schema_is_draft_2020_12() -> None:
+    assert schema()["$schema"] == (
+        "https://json-schema.org/draft/2020-12/schema"
+    )
+
+
+def test_schema_patterns_match_the_code() -> None:
+    root = schema()
+    defs = root["$defs"]
+    assert defs["card_id"]["pattern"] == f"^{CARD_ID.pattern}$"
+    assert defs["date"]["pattern"] == f"^{DATE.pattern}$"
+    assert defs["topic_name"]["pattern"] == f"^{TOPIC_NAME.pattern}$"
+    assert defs["topic_path"]["pattern"] == f"^{TOPIC_PATH.pattern}$"
+    conclusion = root["properties"]["conclusion"]["pattern"]
+    assert conclusion == f"^{NOTE_PATH.pattern}$"
+
+
+FULL = BASE | {
+    "kind": "long",
+    "status": "concluded",
+    "sources": ["w:alpha-2024", {"id": "w:beta-2024", "topic": "a/b"}],
+    "topics": [{"a": ["b", {"c": ["d"]}]}, "e"],
+    "review_every": 30,
+    "last_reviewed": "2026-12-05",
+    "conclusion": "answer.md",
+}
+
+
+def test_written_islands_match_the_schema(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    cli("island", "new", "pi", "--kind", "once", "--question", "Q?")
+    cli("island", "add", "pi", "alpha-2024", "--topic", "a/b")
+    cli("island", "new", "watch", "--kind", "long", "--question", "Q?")
+    for code in ("pi", "watch"):
+        assert valid(island_data(notes, code), schema(), schema())
+    assert valid(FULL, schema(), schema())
+    island = parse_island(yaml.safe_dump(FULL), "full")
+    assert topic_paths(island.topics or []) == ["a", "a/b", "a/c", "a/c/d", "e"]
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"kind": "long"}, "review_every: is required when kind is 'long'"),
+        (
+            {"status": "concluded"},
+            "conclusion: is required when status is 'concluded'",
+        ),
+        ({"kind": "sometimes"}, "kind: 'sometimes' is not one of once, long"),
+        ({"sources": ["alpha"]}, "sources[0]: must be 'w:' and a lower-case"),
+        ({"sources": [{"id": "w:a", "topic": "/x"}]}, "sources[0].topic:"),
+        ({"topics": [{"a": "b"}]}, "topics[0].a: must be a list"),
+        ({"topics": ["a/b"]}, "topics[0]: must be a topic name"),
+        ({"review_every": 0}, "review_every: must be a positive number"),
+        ({"created": "2026-13-40"}, "created: must be a date"),
+        ({"conclusion": "../x.md"}, "conclusion: must be the path of a"),
+        ({"color": "blue"}, "color: unknown field"),
+    ],
+)
+def test_parser_and_schema_refuse_the_same_island(
+    change: dict[str, Any], problem: str
+) -> None:
+    data = BASE | change
+    if change.keys() != {"created"}:
+        assert not valid(data, schema(), schema())
+    with pytest.raises(IslandError) as raised:
+        parse_island(yaml.safe_dump(data), "pi")
+    assert any(problem in p for p in raised.value.problems), (
+        raised.value.problems
+    )
+
+
+def test_unquoted_dates_are_read(notes: Path) -> None:
+    write(
+        notes,
+        "islands/pi/island.yaml",
+        "title: T\nquestion: Q\nkind: once\nstatus: active\n"
+        "created: 2026-12-01\n",
+    )
+    assert IslandRepository(notes).load("pi").created == "2026-12-01"
+
+
+def check_lines(cli: Run) -> tuple[int, list[str], list[str]]:
+    status, out, err = cli("check", "--store-check", "skip")
+    return status, out.splitlines(), err.splitlines()
+
+
+def test_check_passes_a_clean_island(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(notes, "pi", BASE | {"sources": ["w:alpha-2024"]})
+    write(notes, "islands/pi/a.md", LABELS + "Claim [@w:alpha-2024].\n")
+    status, out, err = check_lines(cli)
+    assert status == 0, err
+    assert out[1] == "OK: Checked 1 source card, 1 note, and 1 island."
+
+
+def test_check_lists_every_island_problem(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(
+        notes,
+        "ghosts",
+        BASE | {"sources": ["w:alpha-2024", "w:renamed-2024"]},
+    )
+    write_island(notes, "long", BASE | {"kind": "long"})
+    write_island(notes, "done", BASE | {"status": "concluded"})
+    write_island(
+        notes,
+        "gone",
+        BASE | {"status": "concluded", "conclusion": "answer.md"},
+    )
+    write(notes, "islands/empty/a.md", LABELS + "Text.\n")
+    write(notes, "islands/Bad/island.yaml", yaml.safe_dump(BASE))
+    status, _, err = check_lines(cli)
+    assert status == 1
+    problems = [line.strip() for line in err if line.startswith("  ")]
+    assert problems == [
+        "islands/Bad: folder name: must be a short code",
+        "islands/done/island.yaml: conclusion: is required when status is "
+        "'concluded'",
+        "islands/empty: 'island.yaml' is missing",
+        "islands/long/island.yaml: review_every: is required when kind is "
+        "'long'",
+        "islands/ghosts/island.yaml: sources[1]: 'w:renamed-2024' has no "
+        "source card; add the card or remove the ID",
+        "islands/gone/island.yaml: conclusion: note 'islands/gone/answer.md' "
+        "does not exist",
+    ]
+
+
+def test_check_warns_about_a_topic_outside_the_tree(
+    cli: Run, notes: Path
+) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(
+        notes,
+        "pi",
+        BASE
+        | {
+            "sources": [{"id": "w:alpha-2024", "topic": "x/y"}],
+            "topics": [{"a": ["b"]}],
+        },
+    )
+    status, _, err = check_lines(cli)
+    assert status == 0
+    assert err == [
+        "WARNING: islands/pi/island.yaml: sources[0]: topic 'x/y' is not in "
+        "'topics'."
+    ]
+
+
+def test_island_notes_are_checked_like_notes(cli: Run, notes: Path) -> None:
+    write_island(notes, "pi", BASE)
+    write(
+        notes,
+        "islands/pi/a.md",
+        LABELS + "Claim [@w:missing-2024].\nBad [@w:x, page 2].\n",
+    )
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert "  islands/pi/a.md:6: citation '@w:x, page 2' is not" in "\n".join(
+        err
+    )
+    assert (
+        "  islands/pi/a.md:5: 'w:missing-2024' has no source card or version"
+        in err
+    )
+
+
+# R2: island notes follow the same level rules as other notes.
+
+
+def test_island_note_lower_than_its_source_is_refused(
+    cli: Run, notes: Path
+) -> None:
+    save_cards(notes, make_card("secret-2024", level="secret", tlp="TLP:RED"))
+    write_island(notes, "pi", BASE | {"sources": ["w:secret-2024"]})
+    write(notes, "islands/pi/a.md", LABELS + "Claim [@w:secret-2024].\n")
+    write(notes, "islands/pi/top.md", "---\nclassification: top\n---\nText.\n")
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/a.md:5: note level 'personal' is lower than 'secret' "
+        "of 'w:secret-2024'; raise the note level"
+    ) in err
+    assert (
+        "  islands/pi/a.md:5: note TLP 'TLP:GREEN' is less restricted than "
+        "'TLP:RED' of 'w:secret-2024'; restrict the note"
+    ) in err
+    assert (
+        "  islands/pi/top.md: classification: 'top' is not a level of this "
+        "workspace"
+    ) in err
+
+
+def test_unlabeled_island_note_counts_as_highest(notes: Path) -> None:
+    write(notes, "islands/pi/a.md", "Text.\n")
+    loaded, problems = load_notes(notes)
+    assert problems == []
+    assert [(n.path, n.classification) for n in loaded] == [
+        ("islands/pi/a.md", None)
+    ]
+
+
+# AC3: island show, inventory --island, and queue --island.
+
+
+@pytest.fixture
+def busy(notes: Path, store: ContentStore) -> Path:
+    """An island with stored, queued, missing, and cited cards."""
+    digest = store.put_bytes(PDF, level="personal").address
+    save_cards(
+        notes,
+        make_card("alpha-2024", digest=digest),
+        make_card("beta-2024"),
+        make_card(
+            "gamma-2024",
+            status="manual-download",
+            manual_reason="paywall",
+        ),
+        make_card("delta-2024", digest=digest, fetch_status="fetch-blocked"),
+        make_card("outside-2024"),
+    )
+    write_island(
+        notes,
+        "pi",
+        BASE
+        | {
+            "kind": "long",
+            "review_every": 7,
+            "last_reviewed": "2026-11-01",
+            "sources": [
+                {"id": "w:alpha-2024", "topic": "attacks/injection"},
+                "w:beta-2024",
+                "w:gamma-2024",
+                "w:delta-2024",
+                "w:renamed-2024",
+            ],
+        },
+    )
+    write(
+        notes,
+        "islands/pi/a.md",
+        LABELS
+        + "Claim [@v:alpha-2024@published, pp. 2-3].\n\n"
+        + "Other [@w:outside-2024].\n\nNo citation here.\n",
+    )
+    write(notes, "notes/b.md", LABELS + "Elsewhere [@w:beta-2024].\n")
+    return notes
+
+
+@pytest.mark.usefixtures("busy")
+def test_show_reports_cards_queue_citations_and_progress(cli: Run) -> None:
+    assert cli("extract", "w:alpha-2024")[0] == 0
+    status, out, err = cli("island", "show", "pi")
+    assert status == 0, err
+    assert out.splitlines()[1:] == [
+        "island: pi",
+        "title: Injection",
+        "question: How do indirect prompt injections work?",
+        "kind: long  status: active",
+        "created: 2026-12-01",
+        "review: every 7 days  last 2026-11-01  next 2026-11-08  review due",
+        "progress: cards 5  stored 2  extracted 2  cited 1  notes 1  "
+        "uncited paragraphs 1",
+        "cards: 5",
+        "  w:alpha-2024  downloaded  personal  topic attacks/injection  "
+        "files 1/1 in store  text yes  cited by 1",
+        "  w:beta-2024  candidate  personal  files 0/0 in store  text no  "
+        "cited by 0",
+        "  w:gamma-2024  manual-download  personal  files 0/0 in store  "
+        "text no  cited by 0",
+        "  w:delta-2024  downloaded  personal  files 1/1 in store  text yes  "
+        "cited by 0",
+        "  w:renamed-2024  missing: no source card",
+        "topics: 2",
+        "  attacks",
+        "  attacks/injection",
+        "queue: 2",
+        "  w:gamma-2024  paywall  Title of gamma-2024",
+        "  v:delta-2024@preprint  blocked-version: fetch-blocked  "
+        "Title of delta-2024",
+        "citations: 2",
+        "  islands/pi/a.md:5  v:alpha-2024@published  p.2-3",
+        "  islands/pi/a.md:7  w:outside-2024  not on island",
+    ]
+
+
+def test_show_returns_data_for_other_front_ends(busy: Path) -> None:
+    island = IslandRepository(busy).load("pi")
+    cards = CardRepository(busy).load_all()
+    loaded, _ = load_notes(busy)
+    view = show_island(island, cards, loaded, None, TODAY)
+    progress = view.progress
+    assert (progress.cards, progress.stored, progress.extracted) == (
+        5,
+        None,
+        None,
+    )
+    assert (progress.cited, progress.uncited_paragraphs) == (1, 1)
+    assert (progress.review_due, progress.next_review) == (True, "2026-11-08")
+    assert [c.id for c in view.cards if c.missing] == ["w:renamed-2024"]
+    assert view.cards[0].cited_by == ["islands/pi/a.md"]
+    on_time = show_island(island, cards, loaded, None, date(2026, 11, 8))
+    assert on_time.progress.review_due is False
+
+
+def test_show_of_a_once_island_has_no_review(cli: Run, notes: Path) -> None:
+    write_island(notes, "pi", BASE)
+    status, out, _ = cli("island", "show", "pi", "--skip-store")
+    assert status == 0
+    lines = out.splitlines()
+    assert not any(line.startswith("review:") for line in lines)
+    assert (
+        "progress: cards 0  stored not checked  extracted not checked  "
+        "cited 0  notes 0  uncited paragraphs 0"
+    ) in lines
+
+
+def test_show_uses_the_topic_tree_when_given(notes: Path) -> None:
+    island = Island(
+        "pi",
+        "T",
+        "Q",
+        "once",
+        "active",
+        "2026-12-01",
+        [IslandSource("w:a", "x")],
+        topics=[{"x": ["y"]}],
+    )
+    view = show_island(island, [], [], None, TODAY)
+    assert view.topics == ["x", "x/y"]
+
+
+@pytest.mark.usefixtures("busy")
+def test_inventory_island(cli: Run) -> None:
+    status, out, err = cli("inventory", "--island", "pi", "--skip-store")
+    assert status == 0, err
+    assert [line.split()[0] for line in out.splitlines()[1:]] == [
+        "w:alpha-2024",
+        "w:beta-2024",
+        "w:delta-2024",
+        "w:gamma-2024",
+    ]
+    status, _, err = cli("inventory", "--island", "nope")
+    assert status == 1
+    assert "ERROR: Island 'nope' was not found: " in err
+
+
+@pytest.mark.usefixtures("busy")
+def test_queue_island(cli: Run, notes: Path) -> None:
+    save_cards(
+        notes,
+        make_card(
+            "other-2024", status="manual-download", manual_reason="not-found"
+        ),
+    )
+    status, out, _ = cli("queue")
+    assert "w:other-2024" in out
+    status, out, err = cli("queue", "--island", "pi")
+    assert status == 0, err
+    assert "w:gamma-2024" in out
+    assert "v:delta-2024@preprint" in out
+    assert "w:other-2024" not in out
+
+
+# AC4: archived islands are hidden by default; --all lists them.
+
+
+def test_list_hides_archived_islands(cli: Run, notes: Path) -> None:
+    write_island(notes, "active", BASE | {"sources": ["w:a", "w:b"]})
+    write_island(
+        notes,
+        "due",
+        BASE
+        | {"kind": "long", "review_every": 1, "last_reviewed": "2026-12-01"},
+    )
+    write_island(notes, "old", BASE | {"status": "archived"})
+    status, out, _ = cli("island", "list")
+    assert status == 0
+    assert out.splitlines()[1:] == [
+        "active  active  once  cards 2  Injection",
+        "due  active  long  cards 0  review due  Injection",
+        "NOTICE: Left out 1 archived island. Add '--all' to list them.",
+    ]
+    status, out, _ = cli("island", "list", "--all")
+    assert "old  archived  once  cards 0  Injection" in out
+    assert "Left out" not in out
+    assert (notes / "islands/old/island.yaml").is_file()
+
+
+def test_list_with_only_archived_islands(cli: Run, notes: Path) -> None:
+    write_island(notes, "old", BASE | {"status": "archived"})
+    _, out, _ = cli("island", "list")
+    assert out.splitlines()[1] == (
+        "NOTICE: No islands to list (1 archived; add '--all' to list them)."
+    )
+
+
+def test_list_warns_about_invalid_islands(cli: Run, notes: Path) -> None:
+    write(notes, "islands/broken/island.yaml", "title: 3\n")
+    status, _, err = cli("island", "list")
+    assert status == 0
+    assert err.startswith(
+        "WARNING: The list leaves out islands that are not valid: 5 problems "
+        "found. Run 'csarc-skypiea check'."
+    )
+
+
+def test_queue_hides_cards_only_on_archived_islands(
+    cli: Run, notes: Path
+) -> None:
+    def waiting(short: str) -> SourceCard:
+        return make_card(
+            short, status="manual-download", manual_reason="paywall"
+        )
+
+    save_cards(
+        notes, waiting("loose-2024"), waiting("both-2024"), waiting("old-2024")
+    )
+    write_island(
+        notes,
+        "old",
+        BASE | {"status": "archived", "sources": ["w:old-2024", "w:both-2024"]},
+    )
+    write_island(notes, "new", BASE | {"sources": ["w:both-2024"]})
+    status, out, _ = cli("queue")
+    assert status == 0
+    assert "w:loose-2024" in out
+    assert "w:both-2024" in out
+    assert "w:old-2024" not in out
+    status, out, _ = cli("queue", "--all")
+    assert "w:old-2024" in out
+    status, out, _ = cli("queue", "--island", "old")
+    assert "NOTICE: Island 'old' is archived." in out
+    assert "w:old-2024" in out
+
+
+def test_visible_cards() -> None:
+    cards = [make_card(s) for s in ("a", "b", "c")]
+    islands = [
+        Island(
+            "x",
+            "T",
+            "Q",
+            "once",
+            "archived",
+            "2026-12-01",
+            [IslandSource("w:a")],
+        ),
+        Island(
+            "y",
+            "T",
+            "Q",
+            "once",
+            "concluded",
+            "2026-12-01",
+            [IslandSource("w:b")],
+        ),
+    ]
+    assert [c.id for c in visible_cards(cards, islands)] == ["w:b", "w:c"]
+    every = visible_cards(cards, islands, include_archived=True)
+    assert [c.id for c in every] == ["w:a", "w:b", "w:c"]
+
+
+# AC5: the README explains how to use islands.
+
+
+def test_readme_documents_every_island_action() -> None:
+    text = README.read_text(encoding="utf-8")
+    for action in ("new", "add", "review", "conclude", "archive", "reopen"):
+        assert f"island {action}" in text
+    for usage in (
+        "island list --all",
+        "island show",
+        "inventory --island",
+        "queue --island",
+        "--topic",
+        "island.yaml",
+    ):
+        assert usage in text

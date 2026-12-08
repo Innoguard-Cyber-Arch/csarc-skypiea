@@ -7,6 +7,7 @@ from csarc_skypiea.check import STORE_MODES, check
 from csarc_skypiea.commands.base import Command, Context
 from csarc_skypiea.config import parse_levels
 from csarc_skypiea.extract import extract_file
+from csarc_skypiea.islands import IslandRepository, island_cards
 from csarc_skypiea.notes import load_notes
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import ContentStore, StoreUnavailableError, open_store
@@ -66,6 +67,7 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         return 1
     cards, card_problems = CardRepository(ctx.notes).load_valid()
     notes, note_problems = load_notes(ctx.notes)
+    islands, island_problems = IslandRepository(ctx.notes).load_valid()
     stores = [] if args.store_check == "skip" else _readable_stores(ctx)
     report = check(
         cards,
@@ -73,18 +75,23 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         ctx.workspace.classification,
         stores,
         store_mode=args.store_check,
-        problems=[*card_problems, *note_problems],
+        problems=[*card_problems, *note_problems, *island_problems],
         warn_uncited=args.warn_uncited,
+        islands=islands,
     )
     for warning in report.warnings:
         ctx.err(f"WARNING: {warning}.")
     if report.ok:
         card_noun = "source card" if len(cards) == 1 else "source cards"
         note_noun = "note" if len(notes) == 1 else "notes"
-        ctx.out(
-            f"OK: Checked {len(cards)} {card_noun} and "
-            f"{len(notes)} {note_noun}."
-        )
+        checked = f"{len(cards)} {card_noun} and {len(notes)} {note_noun}"
+        if count := len(islands) + len(island_problems):
+            island_noun = "island" if count == 1 else "islands"
+            checked = (
+                f"{len(cards)} {card_noun}, {len(notes)} {note_noun}, and "
+                f"{count} {island_noun}"
+            )
+        ctx.out(f"OK: Checked {checked}.")
         return 0
     count = len(report.errors)
     noun = "problem" if count == 1 else "problems"
@@ -107,11 +114,19 @@ def configure_inventory(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="do not look for files in the stores",
     )
+    parser.add_argument(
+        "--island",
+        metavar="CODE",
+        help="list only the source cards of this research island",
+    )
 
 
 def run_inventory(ctx: Context, args: argparse.Namespace) -> int:
     """List each source with status, level, versions, and stored files."""
     cards = CardRepository(ctx.notes).load_all()
+    if args.island is not None:
+        island = IslandRepository(ctx.notes).load(args.island)
+        cards = island_cards(cards, island)
     stores = [] if args.skip_store else _readable_stores(ctx)
     if not cards:
         ctx.out("NOTICE: No source cards found.")
