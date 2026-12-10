@@ -285,6 +285,25 @@ csarc-skypiea rag-manifest --previous rag/solo.json --output rag/solo.json
 - 命名與架構：[docs/adr/csarc-skypiea-naming-and-architecture.md](docs/adr/csarc-skypiea-naming-and-architecture.md)
 - 架構圖：[docs/assets/architecture-workspaces-and-repos.png](docs/assets/architecture-workspaces-and-repos.png)
 
+### 把全文複製到本機資料夾
+
+RAG 服務的同步只從本機的 store 資料夾讀全文，路徑是 `blobs/sha256/<前兩碼>/<雜湊>`。團隊的檔案放在 S3 相容的 store 時，先用 `store mirror` 把清單要用的全文複製到本機資料夾，再讓同步讀這個資料夾。
+
+```bash
+csarc-skypiea store mirror --manifest rag/team.json rag/team-store
+csarc-skypiea store mirror --manifest rag/team.json rag/team-store --store team-s3 --json
+```
+
+- 只複製清單裡 `kind` 是 `sources` 的知識庫列出的檔案；筆記由 RAG 服務從筆記 repo 讀，不複製。同一份檔案只複製一次。接受 `schema: 1` 和 `schema: 2` 的清單；清單的 `workspace` 要是目前的工作區。
+- 只讀清單列出的檔案，不列出整個 bucket。依設定順序找工作區的 store，`--store` 只找一個。遠端的檔案經本機快取讀取，規則和 `store get` 相同。
+- 每份檔案先寫成暫存檔、比對 sha256，相符才放到最終位置，設成唯讀；資料夾裡不會有寫到一半的檔案。資料夾已經有、而且雜湊相符的檔案不再下載。
+- 一份檔案失敗（store 沒有、雜湊不符、連線失敗）不會中斷其他檔案。每份失敗的檔案印一行 `ERROR:`，最後印出總數，結束碼是 1。再跑一次只會補還沒成功的檔案。
+- 資料夾裡已有、但雜湊不符的檔案不會被覆蓋，會列為失敗；確認後刪掉它再跑一次。
+- 文件的分級高於工作區的 `rag.max_level`（沒有 `rag` 設定時是最高等級），或不是工作區的等級時，不讀這份檔案，列為失敗。
+- 資料夾裡清單沒列的檔案不刪，只回報數量。
+- 憑證照 store 的設定讀，不會印出，也不寫進資料夾。
+- `--json` 的鍵：`folder`、`listed`（清單列了幾份不同的檔案）、`copied`（這次複製的，每份有 `address`、`store`）、`present`（原本就在的數量）、`failed`（每份有 `address`、`error`）、`unlisted`（清單沒列的檔案數）。失敗時結束碼照樣是 1，失敗原因只放在 JSON 裡。
+
 ## 本機 GUI
 
 `gui` 在本機開一個只讀的網頁，用 3D 畫出目前工作區的群島。和其他命令一樣，在筆記 repo 的根目錄跑，或用 `--notes` 指定。
