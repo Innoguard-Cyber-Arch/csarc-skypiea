@@ -1,8 +1,9 @@
 """Commands that collect sources: search, intake, fetch, queue, and scan."""
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from csarc_skypiea.cards import (
@@ -22,7 +23,12 @@ from csarc_skypiea.collect import (
     suggested_name,
     utc_now,
 )
-from csarc_skypiea.commands.base import JSON_HELP, Command, Context
+from csarc_skypiea.commands.base import (
+    JSON_HELP,
+    Command,
+    Context,
+    add_json_option,
+)
 from csarc_skypiea.config import TLP_LABELS
 from csarc_skypiea.identifiers import (
     Identifier,
@@ -65,38 +71,106 @@ def _level(ctx: Context, requested: str | None) -> str:
     return requested
 
 
-def _intake(
-    ctx: Context, identifiers: list[Identifier], args: argparse.Namespace
-) -> int:
-    level = _level(ctx, args.level)
+@dataclass(frozen=True)
+class IntakeItem:
+    """The outcome of one identifier given to ``intake``.
+
+    Attributes:
+        input: The identifier, as ``<scheme>:<value>``.
+        id: The card ID, or ``None`` when the lookup failed.
+        title: The card title, or ``None`` when the lookup failed.
+        created: Whether a new card was added.
+        possible_duplicates: Cards with an equal title but no shared
+            identifier.
+        error: Why the lookup failed, or ``None``.
+    """
+
+    input: str
+    id: str | None
+    title: str | None
+    created: bool
+    possible_duplicates: list[str]
+    error: str | None
+
+
+@dataclass(frozen=True)
+class IntakeReport:
+    """The outcome of ``intake``, one item per identifier, in order."""
+
+    cards: list[IntakeItem]
+
+
+def intake(
+    ctx: Context,
+    identifiers: list[Identifier],
+    level: str | None,
+    tlp: str,
+    report: Callable[[IntakeItem], None] | None = None,
+) -> IntakeReport:
+    """Add or update one card per identifier.
+
+    ``report`` gets each item as soon as it is done. A failed lookup is
+    an item with an ``error``; the other identifiers still run.
+    """
+    chosen = _level(ctx, level)
     repository = CardRepository(ctx.notes)
     cards = repository.load_all()
     sources = Sources.over(ctx.http)
-    failures = 0
+    items = []
     for identifier in identifiers:
+        name = f"{identifier.kind}:{identifier.value}{identifier.version or ''}"
         try:
             record = lookup(sources, identifier)
         except (SourceError, NetworkError) as error:
-            ctx.err(f"ERROR: {error}")
-            failures += 1
-            continue
-        result = intake_record(
-            repository, cards, record, level=level, tlp=args.tlp, now=utc_now()
-        )
-        if result.created:
-            ctx.out(f"OK: Added card '{result.card.id}': {result.card.title}.")
+            item = IntakeItem(name, None, None, False, [], str(error))
         else:
-            ctx.out(
-                f"NOTICE: Card '{result.card.id}' already has this identifier; "
-                "no new card was added."
+            result = intake_record(
+                repository, cards, record, level=chosen, tlp=tlp, now=utc_now()
             )
-        for other in result.possible_duplicates:
-            ctx.err(
-                f"WARNING: Card '{result.card.id}' may duplicate '{other}': "
-                "the titles are equal but no identifier is shared. Review "
-                "both cards."
+            item = IntakeItem(
+                name,
+                result.card.id,
+                result.card.title,
+                result.created,
+                list(result.possible_duplicates),
+                None,
             )
-    return 1 if failures else 0
+        items.append(item)
+        if report is not None:
+            report(item)
+    return IntakeReport(items)
+
+
+def _say_intake(ctx: Context, item: IntakeItem) -> None:
+    if item.error is not None:
+        ctx.err(f"ERROR: {item.error}")
+        return
+    if item.created:
+        ctx.out(f"OK: Added card '{item.id}': {item.title}.")
+    else:
+        ctx.out(
+            f"NOTICE: Card '{item.id}' already has this identifier; "
+            "no new card was added."
+        )
+    for other in item.possible_duplicates:
+        ctx.err(
+            f"WARNING: Card '{item.id}' may duplicate '{other}': "
+            "the titles are equal but no identifier is shared. Review "
+            "both cards."
+        )
+
+
+def _intake(
+    ctx: Context, identifiers: list[Identifier], args: argparse.Namespace
+) -> int:
+    if getattr(args, "json", False):
+        result = intake(ctx, identifiers, args.level, args.tlp)
+        ctx.json(result)
+    else:
+        result = intake(
+            ctx, identifiers, args.level, args.tlp, partial(_say_intake, ctx)
+        )
+    return 1 if any(item.error for item in result.cards) else 0
 
 
 # search.
@@ -141,6 +215,7 @@ def configure_intake(parser: argparse.ArgumentParser) -> None:
         "inputs", nargs="+", metavar="ID", help="DOI, arXiv ID, or URL"
     )
     _add_label_options(parser)
+    add_json_option(parser)
 
 
 def run_intake(ctx: Context, args: argparse.Namespace) -> int:
@@ -166,6 +241,7 @@ def configure_fetch(parser: argparse.ArgumentParser) -> None:
         metavar="WORK_ID",
         help="cards to fetch; default: every candidate card",
     )
+    add_json_option(parser)
 
 
 def _select(cards: list[SourceCard], wanted: list[str]) -> list[SourceCard]:
@@ -182,39 +258,92 @@ def _select(cards: list[SourceCard], wanted: list[str]) -> list[SourceCard]:
     return [by_id[w] for w in wanted]
 
 
-def run_fetch(ctx: Context, args: argparse.Namespace) -> int:
-    """Download open PDFs; mark cards without one for manual download."""
+@dataclass(frozen=True)
+class FetchItem:
+    """The outcome of fetching one card.
+
+    Attributes:
+        id: The card ID.
+        outcome: ``downloaded``, ``manual-download``, or ``retry``. A
+            ``retry`` card was not saved; run ``fetch`` again later.
+        address: The ``sha256:<hex>`` address of the stored PDF, or
+            ``None``.
+        notes: What each attempt found.
+    """
+
+    id: str
+    outcome: str
+    address: str | None
+    notes: list[str]
+
+
+@dataclass(frozen=True)
+class FetchReport:
+    """The outcome of ``fetch``, one item per card, in order."""
+
+    cards: list[FetchItem]
+
+
+def fetch(
+    ctx: Context,
+    wanted: list[str],
+    report: Callable[[FetchItem], None] | None = None,
+) -> FetchReport:
+    """Download open PDFs; mark cards without one for manual download.
+
+    Without ``wanted``, every candidate card is fetched. ``report`` gets
+    each item as soon as it is done.
+    """
     repository = CardRepository(ctx.notes)
-    targets = _select(repository.load_all(), args.cards)
+    targets = _select(repository.load_all(), wanted)
     if not targets:
-        ctx.out("NOTICE: No candidate cards to fetch.")
-        return 0
+        return FetchReport([])
     stores = ctx.primary_stores()
-    retry = 0
+    items = []
     for card in targets:
         result = fetch_card(card, ctx.http, stores, now=utc_now())
-        if result.outcome == "retry":
-            retry += 1
-            ctx.err(
-                f"WARNING: Card '{card.id}' was not fetched: a request "
-                "failed. Run 'csarc-skypiea fetch' again later."
-            )
-            for note in result.notes:
-                # message-pattern: allow X5 one line of the fetch report
-                ctx.err(f"  {note}")
-            continue
-        repository.save(card)
-        if result.stored is not None:
-            ctx.out(f"OK: Stored '{result.stored.address}' for '{card.id}'.")
-        else:
-            ctx.out(
-                f"NOTICE: Card '{card.id}' needs a manual download: no open "
-                "PDF was found."
-            )
-        for note in result.notes:
+        if result.outcome != "retry":
+            repository.save(card)
+        address = None if result.stored is None else result.stored.address
+        item = FetchItem(card.id, result.outcome, address, list(result.notes))
+        items.append(item)
+        if report is not None:
+            report(item)
+    return FetchReport(items)
+
+
+def _say_fetch(ctx: Context, item: FetchItem) -> None:
+    if item.outcome == "retry":
+        ctx.err(
+            f"WARNING: Card '{item.id}' was not fetched: a request "
+            "failed. Run 'csarc-skypiea fetch' again later."
+        )
+        for note in item.notes:
             # message-pattern: allow X5 one line of the fetch report
-            ctx.out(f"  {note}")
-    return 1 if retry else 0
+            ctx.err(f"  {note}")
+        return
+    if item.address is not None:
+        ctx.out(f"OK: Stored '{item.address}' for '{item.id}'.")
+    else:
+        ctx.out(
+            f"NOTICE: Card '{item.id}' needs a manual download: no open "
+            "PDF was found."
+        )
+    for note in item.notes:
+        # message-pattern: allow X5 one line of the fetch report
+        ctx.out(f"  {note}")
+
+
+def run_fetch(ctx: Context, args: argparse.Namespace) -> int:
+    """Download open PDFs; mark cards without one for manual download."""
+    if args.json:
+        result = fetch(ctx, args.cards)
+        ctx.json(result)
+    else:
+        result = fetch(ctx, args.cards, partial(_say_fetch, ctx))
+        if not result.cards:
+            ctx.out("NOTICE: No candidate cards to fetch.")
+    return 1 if any(item.outcome == "retry" for item in result.cards) else 0
 
 
 # queue and mark-manual.
@@ -495,11 +624,48 @@ def run_mark_manual(ctx: Context, args: argparse.Namespace) -> int:
 def configure_scan(parser: argparse.ArgumentParser) -> None:
     """Add the scan arguments."""
     parser.add_argument("folder", type=Path, help="folder with dropped PDFs")
+    add_json_option(parser)
 
 
-def run_scan(ctx: Context, args: argparse.Namespace) -> int:
-    """Match dropped PDFs to cards; list every file that does not match."""
-    folder: Path = args.folder
+@dataclass(frozen=True)
+class ScanItem:
+    """The outcome of one PDF file that ``scan`` found.
+
+    Attributes:
+        file: The file name, without its folder.
+        outcome: ``stored``, ``unmatched``, ``ambiguous``, or ``not-pdf``.
+        card: The card the file was stored on, or ``None``.
+        address: The ``sha256:<hex>`` address of the stored file, or
+            ``None``.
+        candidates: The cards an ``ambiguous`` file matches.
+    """
+
+    file: str
+    outcome: str
+    card: str | None
+    address: str | None
+    candidates: list[str]
+
+
+@dataclass(frozen=True)
+class ScanReport:
+    """The outcome of ``scan``, one item per PDF file, by file name."""
+
+    files: list[ScanItem]
+
+
+def scan(
+    ctx: Context,
+    folder: Path,
+    report: Callable[[ScanItem], None] | None = None,
+) -> ScanReport:
+    """Match dropped PDFs to cards and store each match.
+
+    ``report`` gets each item as soon as it is done.
+
+    Raises:
+        SourceError: ``folder`` is not a folder.
+    """
     if not folder.is_dir():
         raise SourceError(
             f"Folder '{folder}' was not found: scan needs a folder. Pass the "
@@ -509,34 +675,54 @@ def run_scan(ctx: Context, args: argparse.Namespace) -> int:
     cards = repository.load_all()
     files = sorted(p for p in folder.iterdir() if p.suffix.lower() == ".pdf")
     if not files:
-        ctx.out(f"NOTICE: Folder '{folder}' has no PDF files.")
-        return 0
+        return ScanReport([])
     stores = ctx.primary_stores()
-    left = 0
+    items = []
     for path in files:
         result = scan_file(
             path, cards, stores, now=utc_now(), save=repository.save
         )
-        if result.outcome == "stored" and result.card and result.stored:
-            ctx.out(
-                f"OK: Stored '{path.name}' as '{result.stored.address}' "
-                f"for '{result.card.id}'."
-            )
-            continue
-        left += 1
-        if result.outcome == "not-pdf":
-            reason = "it is not a PDF file"
-        elif result.outcome == "ambiguous":
-            reason = "it matches " + ", ".join(
-                f"'{c}'" for c in result.candidates
-            )
-        else:
-            reason = "no card has its file name or first-page title"
-        ctx.err(
-            f"WARNING: File '{path.name}' was not stored: {reason}. Rename it "
-            "to a name from 'csarc-skypiea queue'."
+        item = ScanItem(
+            file=path.name,
+            outcome=result.outcome,
+            card=None if result.card is None else result.card.id,
+            address=None if result.stored is None else result.stored.address,
+            candidates=list(result.candidates),
         )
-    return 1 if left else 0
+        items.append(item)
+        if report is not None:
+            report(item)
+    return ScanReport(items)
+
+
+def _say_scan(ctx: Context, item: ScanItem) -> None:
+    if item.outcome == "stored":
+        ctx.out(
+            f"OK: Stored '{item.file}' as '{item.address}' for '{item.card}'."
+        )
+        return
+    if item.outcome == "not-pdf":
+        reason = "it is not a PDF file"
+    elif item.outcome == "ambiguous":
+        reason = "it matches " + ", ".join(f"'{c}'" for c in item.candidates)
+    else:
+        reason = "no card has its file name or first-page title"
+    ctx.err(
+        f"WARNING: File '{item.file}' was not stored: {reason}. Rename it "
+        "to a name from 'csarc-skypiea queue'."
+    )
+
+
+def run_scan(ctx: Context, args: argparse.Namespace) -> int:
+    """Match dropped PDFs to cards; list every file that does not match."""
+    if args.json:
+        result = scan(ctx, args.folder)
+        ctx.json(result)
+    else:
+        result = scan(ctx, args.folder, partial(_say_scan, ctx))
+        if not result.files:
+            ctx.out(f"NOTICE: Folder '{args.folder}' has no PDF files.")
+    return 1 if any(item.outcome != "stored" for item in result.files) else 0
 
 
 SEARCH = Command(

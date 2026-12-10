@@ -218,7 +218,7 @@ csarc-skypiea layout --max-level personal
 
 ## JSON 輸出
 
-`workspace`、`inventory`、`queue`、`check`、`island list`、`island show` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
+`workspace`、`inventory`、`queue`、`check`、`island list`、`island show`、`rag-manifest`、`store put|verify|get|link|range`、`intake`、`fetch`、`scan` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
 
 ```bash
 csarc-skypiea workspace --json
@@ -227,6 +227,9 @@ csarc-skypiea queue --json
 csarc-skypiea check --store-check skip --json
 csarc-skypiea island list --all --json
 csarc-skypiea island show prompt-injection --json
+csarc-skypiea rag-manifest --output manifest.json --json
+csarc-skypiea store verify <雜湊> --json
+csarc-skypiea fetch --json
 ```
 
 - stdout 只有一份 JSON，不印 `workspace: <名稱>` 那一行；工作區名稱放在 `workspace` 鍵。
@@ -240,6 +243,15 @@ csarc-skypiea island show prompt-injection --json
   - `check`：`ok`、`cards`、`notes`、`islands`（檢查了幾張卡、幾則筆記、幾座格式正確的島）、`errors`、`warnings`。結束碼和文字輸出相同，有錯時是 1。錯誤和警告只放在 JSON 裡，不另外印到 stderr；store 無法使用的警告照樣印到 stderr。
   - `island list`：`islands` 和 `archived_hidden`（沒列出的封存島數）。每座島有 `code`、`title`、`kind`、`status`、`cards`、`review_due`，依島代號排序。
   - `island show`：`island`（`code`、`title`、`question`、`kind`、`status`、`created`、`review_every`、`last_reviewed`、`conclusion`，`conclusion` 是相對於筆記 repo 的路徑）、`progress`、`cards`、`topics`、`queue`、`citations`。卡和進度裡的 `stored`、`extracted` 在加 `--skip-store` 時是 `null`；找不到來源卡的卡 `missing` 是 `true`。
+  - `rag-manifest`：`written`、`output`、`collections`。每個知識庫有 `name`、`documents`、`add`、`update`、`delete`（數量）。工作區沒有 `rag` 設定時 `written` 是 `false`、`output` 是 `null`、`collections` 是空的。清單本身照樣寫到 `--output`。
+  - `store put`：`stored`；每個主要 store 一筆，有 `store`、`address`、`created`（store 原本已有這份檔案時是 `false`）。
+  - `store verify`：`address`、`stores`；每個查過的 store 有 `store`、`found`、`size`（沒有這份檔案時 `found` 是 `false`、`size` 是 `null`）。打不開的 store 不列，警告照樣印到 stderr。
+  - `store get`：`copies`；每份有 `address`、`store`、`path`（本機副本的路徑），照命令列的順序。
+  - `store link`：`address`、`store`、`url`、`expires`（秒）、`recipient`（沒給 `--to` 時是 `null`）、`log`（記錄連結的檔案）。`url` 是短效連結，拿到的人在期限內都能讀這份檔案，和文字輸出一樣只印到 stdout，不寫進紀錄檔。沒給 `--to` 的警告照樣印到 stderr。
+  - `store range`：`address`、`store`、`missing`（先查過、沒有這份檔案的 store）、`start`、`length`（讀到的位元組數）、`seconds`、`out`（沒給 `--out` 時是 `null`）。讀到的位元組只寫到 `--out`。
+  - `intake`：`cards`；每個輸入一筆，照命令列的順序，有 `input`（`<種類>:<值>`）、`id`、`title`、`created`、`possible_duplicates`、`error`。查詢失敗的輸入 `error` 是原因，`id` 和 `title` 是 `null`，其他輸入照樣處理，結束碼是 1。
+  - `fetch`：`cards`；每張卡有 `id`、`outcome`（`downloaded`、`manual-download` 或 `retry`）、`address`（存進 store 的檔案，沒有時是 `null`）、`notes`（每次嘗試的結果）。有 `retry` 時結束碼是 1，這張卡沒有存檔，之後再跑一次。沒有候選卡時 `cards` 是空的。
+  - `scan`：`files`；每個 PDF 一筆，依檔名排序，有 `file`（檔名，不含資料夾）、`outcome`（`stored`、`unmatched`、`ambiguous` 或 `not-pdf`）、`card`、`address`、`candidates`（`ambiguous` 時對到的卡）。有檔案沒存進去時結束碼是 1。
 - 設定有錯或命令失敗時，stdout 沒有 JSON，錯誤照樣印到 stderr，結束碼是 1。
 
 ## RAG 同步清單
