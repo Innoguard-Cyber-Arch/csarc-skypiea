@@ -1,0 +1,84 @@
+# Product-owned composite action (Issue #72); the template does not manage
+# this file. A notes repository runs `csarc-skypiea check` on its pull
+# requests with one step pinned to a csarc-skypiea commit SHA:
+#
+#   uses: Innoguard-Cyber-Arch/csarc-skypiea/actions/notes-check@<SHA>
+#
+# The action installs csarc-skypiea from that same commit, so one SHA sets
+# both the action and the tool. It needs no secret and no config file: the
+# levels come from the `levels` input, and the store check is skipped
+# because CI has no store. The calling job chooses the runner (`runs-on`)
+# and should grant only `contents: read`.
+name: csarc-skypiea notes check
+description: >-
+  Check the cards and notes of a csarc-skypiea notes repository: format,
+  IDs, citations and classification. Installs csarc-skypiea from the
+  commit this action is pinned to.
+
+inputs:
+  levels:
+    description: >-
+      The classification levels of the workspace, lowest first, separated
+      by commas, for example public,personal,private,secret.
+    required: true
+  warn-uncited:
+    description: >-
+      'true' also lists paragraphs without a citation, as warnings that do
+      not change the result.
+    required: false
+    default: "true"
+  workspace:
+    description: >-
+      Workspace name for the output; empty prints 'workspace: -'.
+    required: false
+    default: ""
+  checkout:
+    description: >-
+      'true' checks out the calling repository first, without keeping the
+      token. Use 'false' when an earlier step already checked it out.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Check out the notes repository
+      if: inputs.checkout == 'true'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up uv 0.12.15
+      uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      with:
+        enable-cache: false
+        version: "0.12.15"
+
+    - name: Install csarc-skypiea from this action's commit
+      shell: bash
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        uv tool install --python 3.14 "$GITHUB_ACTION_PATH/../.."
+        echo "$(csarc-skypiea --version) from ${ACTION_REF:-a local path}"
+
+    - name: Run check
+      shell: bash
+      env:
+        LEVELS: ${{ inputs.levels }}
+        WARN_UNCITED: ${{ inputs.warn-uncited }}
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        args=(check --store-check skip --levels "$LEVELS")
+        case "$WARN_UNCITED" in
+          true) args+=(--warn-uncited) ;;
+          false) ;;
+          *)
+            echo "ERROR: Input 'warn-uncited' is '$WARN_UNCITED': it must be 'true' or 'false'. Set it to 'true' or 'false'." >&2
+            exit 1
+            ;;
+        esac
+        if [[ -n "$WORKSPACE" ]]; then
+          args=(--workspace "$WORKSPACE" "${args[@]}")
+        fi
+        csarc-skypiea "${args[@]}"
