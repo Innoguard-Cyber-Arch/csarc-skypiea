@@ -1,6 +1,6 @@
 # 研究文件管理套件的定位與分層
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2026-12-07
 - **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
 - **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
@@ -60,6 +60,10 @@ ownership：本套件的維護者負責這些 ADR；之後每次改分層，都�
 - 團隊工作區的筆記 repo 是 org 裡的 private repo；PDF 放 R2。
 - 團隊以外的工作區，筆記 repo 和檔案不放進 org，由各自的擁有者保管；本套件只透過 `config.toml` 指到它們。
 - 因為要開源，repo 內不能有任何內部資訊：主機名稱、路徑、內部代號、客戶資料、Issue 編號以外的內部連結。push 前要先過一道檢查（做法類似 bibliopolis 的 scrub gate）。
+
+## Unresolved
+
+- 交換層和兩邊 `audit/` 的紀錄還沒實作，見 [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md)（2026-12-10 檢查）。
 
 ## 評估過的替代方案
 

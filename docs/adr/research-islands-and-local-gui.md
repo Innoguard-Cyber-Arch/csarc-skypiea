@@ -1,6 +1,6 @@
 # 研究島與本機 GUI
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2026-12-09
 - **來源 Issue：**[Issue #58](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/58)
 - **實作 PR：**[PR #63](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/63)

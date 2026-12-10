@@ -1,6 +1,6 @@
 # 用 config.toml 設定工作區、儲存與 repo
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2026-12-07
 - **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
 - **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
@@ -55,6 +55,10 @@ send_tlp = ["TLP:CLEAR", "TLP:GREEN"]
 6. **團隊工作區和自己的工作區可以在不同機器上**：每台機器只設定它被允許打開的工作區。
 
 ownership 與驗證：本套件的維護者負責。設定的 JSON Schema 放在 repo 裡，測試用範例設定（不含真實路徑和 secret）。
+
+## Unresolved
+
+- 決定 2 的 JSON Schema 還沒發布；目前設定由 `config.py` 驗證，錯誤一次全部列出（2026-12-10 檢查）。
 
 ## 評估過的替代方案
 

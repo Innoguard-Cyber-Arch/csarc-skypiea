@@ -1,6 +1,6 @@
 # metadata 來源、格式與相依套件
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2026-12-07
 - **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)、[Issue #7](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/7)
 - **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
@@ -46,6 +46,10 @@
 **授權**：本套件直接依賴的套件，只用 MIT、BSD、Apache-2.0 這類寬鬆授權。GPL、AGPL 的專案（例如 Zotero、papis，以實際授權為準）只當參考或外部工具，不 import 也不 vendor。每個依賴的授權在加入時再查核一次。
 
 ownership 與驗證：本套件的維護者負責。CI 檢查依賴的授權清單；對外部 API 的測試一律用錄好的回應，不連網。
+
+## Unresolved
+
+- 已實作的 metadata 來源是 OpenAlex 和 arXiv；Crossref、Unpaywall、CSL-JSON 與 BibTeX 的匯入匯出，以及用 Docling 轉文字，還沒實作（2026-12-10 檢查）。
 
 ## 評估過的替代方案
 

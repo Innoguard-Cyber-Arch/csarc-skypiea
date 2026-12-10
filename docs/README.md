@@ -9,7 +9,7 @@
 | 行為是否仍成立？ | Test-Driven Development（TDD）、Behavior-Driven Development（BDD）、CI 與 release evidence |
 | Agent 如何開始？ | `AGENTS.md` 與本頁 |
 
-所有 ADR 的狀態都是 `Proposed`。最早的一批以 Issue #1 和 PR #2 收進本 repo，之後的各自記在 ADR 開頭。
+功能已發布的 ADR 是 `Accepted`，還有缺口的在本文用 `Unresolved` 標出；還沒實作的 [cross-workspace-exchange-and-audit](adr/cross-workspace-exchange-and-audit.md) 和 [web-capture-provenance](adr/web-capture-provenance.md) 仍是 `Proposed`（2026-12-10 檢查）。最早的一批以 Issue #1 和 PR #2 收進本 repo，之後的各自記在 ADR 開頭。
 
 ## Decision records
 
