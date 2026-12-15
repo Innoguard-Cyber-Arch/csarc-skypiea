@@ -16,8 +16,7 @@ a test fixture, is exempt when one line of `.machine-path-allowlist` at
 the repository root matches its repository-relative path as a glob (`*`
 also matches `/`; `#` starts a comment).
 
-Shared verbatim between `.githooks/` and `template/.githooks/`; keep both
-copies byte-identical. This file must parse under the Python 3.12 grammar
+The scrub gate in `scripts/scrub_gate.py` reuses these patterns. This file must parse under the Python 3.12 grammar
 and use only the standard library.
 """
 
