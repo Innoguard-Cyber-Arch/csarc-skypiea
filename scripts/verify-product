@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Product verification hook. The template's verify and verify-fast run it
-# (see .csarc/docs/ci-policy.md). It runs the scrub gate on the commits that
+# Product verification hook. It runs the scrub gate on the commits that
 # this branch adds to its base (Issue #8).
 set -euo pipefail
 

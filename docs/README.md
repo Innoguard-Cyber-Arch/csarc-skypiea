@@ -4,13 +4,10 @@
 
 | 問題 | Canonical source |
 | --- | --- |
-| 現在必須做到什麼？ | `docs/specs/` 的 living Spec-Driven Development（SDD）契約 |
 | 為什麼這樣選？ | `docs/adr/` 的 Architecture Decision Records（ADR） |
 | 何時提案與交付？ | GitHub Issue、PR 與 commit |
 | 行為是否仍成立？ | Test-Driven Development（TDD）、Behavior-Driven Development（BDD）、CI 與 release evidence |
 | Agent 如何開始？ | `AGENTS.md` 與本頁 |
-
-從舊版公版更新的專案可能仍有 project-owned `docs/decisions/`；搜尋時一併讀取，新紀錄寫入 `docs/adr/`，不自動搬移或覆寫既有內容。
 
 所有 ADR 的狀態都是 `Proposed`。最早的一批以 Issue #1 和 PR #2 收進本 repo，之後的各自記在 ADR 開頭。
 
@@ -34,7 +31,7 @@
 
 ## 待決定（各 ADR 的 Unresolved 彙整）
 
-已決定：名稱 `csarc-skypiea`、授權 Apache-2.0、rag 不包進套件、放在 `Innoguard-Cyber-Arch` 開源、團隊以外的工作區不把筆記和檔案放進 org、本機搜尋用 DuckDB、Python 3.14、來源卡用 YAML（PyYAML，核心唯一的必要依賴）、引用的頁碼用 PDF 頁序（#40）。② 團隊內容 repo 叫 `csarc-skypiea-notes`，不套 repo 公版；① 套公版。
+已決定：名稱 `csarc-skypiea`、授權 Apache-2.0、rag 不包進套件、放在 `Innoguard-Cyber-Arch` 開源、團隊以外的工作區不把筆記和檔案放進 org、本機搜尋用 DuckDB、Python 3.14、來源卡用 YAML（PyYAML，核心唯一的必要依賴）、引用的頁碼用 PDF 頁序（#40）。團隊內容 repo 叫 `csarc-skypiea-notes`。
 
 還沒決定：
 
@@ -47,17 +44,12 @@
 
 | 類型 | 路徑 |
 | --- | --- |
-| Delivery Milestone 格式 | `.csarc/docs/milestone-description.md` |
-| 文件治理 | `.csarc/docs/documentation-policy.md` |
 | 架構圖 | `docs/assets/architecture-workspaces-and-repos.png`；`.svg` 是原始檔，改圖時改 SVG 再匯出 PNG |
 | bibliopolis-open 選型研究 | `docs/bibliopolis-open-review.md` |
 
 ## 維護方式
 
-1. 先讀相關 current spec，再搜尋 ADR、既有 `docs/decisions/` 與 open／closed Issues。
+1. 先搜尋 ADR 與 open／closed Issues。
 2. 在 work item 記錄已確認的限制、替代方案與舊決策 disposition。
-3. 以 scoped PR 更新 current spec、ADR 與對外文件；不保存完整聊天逐字稿或未確認推論。
+3. 以 scoped PR 更新 ADR 與對外文件；不保存完整聊天逐字稿或未確認推論。
 
-## 手冊與內部發布
-
-模板不提供手冊，也不代管內部文件網站。手冊或說明文件要在組織內部發布時，交給 csarc-devops 維護，或交給未來獨立的內部實驗網站。文件只寫入口名稱與路徑，不寫網站的主機名稱。
