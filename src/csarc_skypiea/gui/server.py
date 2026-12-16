@@ -252,7 +252,8 @@ def _one(query: Mapping[str, list[str]], name: str) -> str | None:
 class GuiHandler(BaseHTTPRequestHandler):
     """Check each request, then serve a page, a static file, or JSON."""
 
-    server: GuiServer
+    # Narrows the base class type; the server always passes a GuiServer.
+    server: GuiServer  # ty: ignore[incompatible-mutable-override]
     server_version = "csarc-skypiea-gui"
     sys_version = ""
     policy: str | None = None
