@@ -2,9 +2,17 @@
 
 import argparse
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
-from csarc_skypiea.commands.base import Command, Context, common_options
+from csarc_skypiea.commands.base import (
+    Command,
+    Context,
+    add_json_option,
+    common_options,
+)
 from csarc_skypiea.store import (
     DIGEST_PREFIX,
     BlobCache,
@@ -37,18 +45,21 @@ def configure(parser: argparse.ArgumentParser) -> None:
     put.add_argument(
         "--sha256", help="expected digest; refuse the file if it differs"
     )
+    add_json_option(put)
     verify = actions.add_parser(
         "verify",
         parents=[common_options()],
         help="check a blob against its digest in every workspace store",
     )
     verify.add_argument("digest", help="sha256 digest of the blob")
+    add_json_option(verify)
     get = actions.add_parser(
         "get",
         parents=[common_options()],
         help="make checked local copies of blobs, through the cache",
     )
     get.add_argument("digests", nargs="+", metavar="DIGEST", help="sha256")
+    add_json_option(get)
     link = actions.add_parser(
         "link",
         parents=[common_options()],
@@ -67,6 +78,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
         metavar="RECIPIENT",
         help="who receives the link; recorded with the link",
     )
+    add_json_option(link)
     part = actions.add_parser(
         "range",
         parents=[common_options()],
@@ -81,43 +93,117 @@ def configure(parser: argparse.ArgumentParser) -> None:
     part.add_argument(
         "--store", help="store name; default: first store with the blob"
     )
+    add_json_option(part)
 
 
 def run(ctx: Context, args: argparse.Namespace) -> int:
     """Run the selected subcommand."""
     if args.action == "put":
-        return put(ctx, args.file, args.level, args.sha256)
+        return run_put(ctx, args)
     if args.action == "get":
-        return get_copies(ctx, args.digests)
+        return run_get(ctx, args)
     if args.action == "link":
-        return link(ctx, args.digest, args.expires, args.store, args.to)
+        return run_link(ctx, args)
     if args.action == "range":
-        return read_range(ctx, args)
-    return verify(ctx, args.digest)
+        return run_range(ctx, args)
+    return run_verify(ctx, args)
 
 
-def put(ctx: Context, file: Path, level: str | None, sha256: str | None) -> int:
+@dataclass(frozen=True)
+class StoredBlob:
+    """One write of ``store put``.
+
+    Attributes:
+        store: The store name.
+        address: The ``sha256:<hex>`` address of the blob.
+        created: False if the store already had a verified copy.
+    """
+
+    store: str
+    address: str
+    created: bool
+
+
+@dataclass(frozen=True)
+class PutReport:
+    """The writes of ``store put``, one per primary store."""
+
+    stored: list[StoredBlob]
+
+
+def put(
+    ctx: Context, file: Path, level: str | None, sha256: str | None
+) -> PutReport:
     """Add ``file`` to every primary store; refuse before any write fails."""
     stores = ctx.primary_stores()
     for store in stores:
         store.check_level(level)
+    stored = []
     for store in stores:
         result = store.put_file(file, level=level, sha256=sha256)
-        if result.created:
-            ctx.out(f"OK: Stored '{result.address}' in '{store.name}'.")
+        stored.append(StoredBlob(store.name, result.address, result.created))
+    return PutReport(stored)
+
+
+def run_put(ctx: Context, args: argparse.Namespace) -> int:
+    """Print the writes of ``store put``."""
+    result = put(ctx, args.file, args.level, args.sha256)
+    if args.json:
+        ctx.json(result)
+        return 0
+    for blob in result.stored:
+        if blob.created:
+            ctx.out(f"OK: Stored '{blob.address}' in '{blob.store}'.")
         else:
             ctx.out(
-                f"NOTICE: Store '{store.name}' already has "
-                f"'{result.address}'; its copy is verified."
+                f"NOTICE: Store '{blob.store}' already has "
+                f"'{blob.address}'; its copy is verified."
             )
     return 0
 
 
-def verify(ctx: Context, digest: str) -> int:
-    """Check one blob in every store of the workspace that has it."""
+@dataclass(frozen=True)
+class StoreCheck:
+    """One store that ``store verify`` searched.
+
+    Attributes:
+        store: The store name.
+        found: Whether the store has the blob and it matches its digest.
+        size: The size in bytes, or ``None`` when the blob is not there.
+    """
+
+    store: str
+    found: bool
+    size: int | None
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    """The stores that ``store verify`` searched, in read order.
+
+    Stores that could not be opened are left out; a warning names them.
+    """
+
+    address: str
+    stores: list[StoreCheck]
+
+
+def verify(
+    ctx: Context,
+    digest: str,
+    report: Callable[[str, StoreCheck], None] | None = None,
+) -> VerifyResult:
+    """Check one blob in every store of the workspace that has it.
+
+    ``report`` gets the address and each store check as soon as the
+    store is searched.
+
+    Raises:
+        BlobNotFoundError: No store of the workspace has the blob.
+    """
     bare = parse_digest(digest)
     address = DIGEST_PREFIX + bare
-    found = 0
+    checks = []
     for config in ctx.stores():
         try:
             store = open_store(config, ctx.workspace)
@@ -125,19 +211,41 @@ def verify(ctx: Context, digest: str) -> int:
             ctx.err(f"WARNING: {error}")
             continue
         try:
-            size = store.verify(bare)
+            check = StoreCheck(store.name, found=True, size=store.verify(bare))
         except BlobNotFoundError:
-            ctx.out(f"NOTICE: Store '{store.name}' has no '{address}'.")
-            continue
-        found += 1
-        ctx.out(f"OK: Store '{store.name}' has '{address}' ({size} bytes).")
-    if not found:
+            check = StoreCheck(store.name, found=False, size=None)
+        checks.append(check)
+        if report is not None:
+            report(address, check)
+    if not any(check.found for check in checks):
         raise BlobNotFoundError(
             f"Blob '{address}' is missing: no store of workspace "
             f"'{ctx.workspace.name}' has it. Run 'csarc-skypiea store put' "
             "first."
         )
+    return VerifyResult(address, checks)
+
+
+def _say_check(ctx: Context, address: str, check: StoreCheck) -> None:
+    if check.found:
+        ctx.out(
+            f"OK: Store '{check.store}' has '{address}' ({check.size} bytes)."
+        )
+    else:
+        _say_missing(ctx, check.store, address)
+
+
+def run_verify(ctx: Context, args: argparse.Namespace) -> int:
+    """Print each store that has the blob and each that does not."""
+    if args.json:
+        ctx.json(verify(ctx, args.digest))
+    else:
+        verify(ctx, args.digest, partial(_say_check, ctx))
     return 0
+
+
+def _say_missing(ctx: Context, store: str, address: str) -> None:
+    ctx.out(f"NOTICE: Store '{store}' has no '{address}'.")
 
 
 def _open(
@@ -165,26 +273,84 @@ def _open(
     return stores
 
 
-def get_copies(ctx: Context, digests: list[str]) -> int:
-    """Print a checked local path for each blob, in configuration order."""
+@dataclass(frozen=True)
+class LocalCopy:
+    """One checked local copy that ``store get`` made.
+
+    Attributes:
+        address: The ``sha256:<hex>`` address of the blob.
+        store: The store the blob came from.
+        path: The checked local copy.
+    """
+
+    address: str
+    store: str
+    path: str
+
+
+@dataclass(frozen=True)
+class GetResult:
+    """The local copies of ``store get``, in the order asked for."""
+
+    copies: list[LocalCopy]
+
+
+def get_copies(ctx: Context, digests: list[str]) -> GetResult:
+    """Make a checked local copy of each blob, in configuration order."""
     stores = _open(ctx, None, None)
     cache = BlobCache(ctx.config.cache.path, ctx.config.cache.max_bytes)
+    copies = []
     for digest in digests:
         path, store = local_copy(stores, cache, digest)
+        address = DIGEST_PREFIX + parse_digest(digest)
+        copies.append(LocalCopy(address, store.name, str(path)))
+    return GetResult(copies)
+
+
+def run_get(ctx: Context, args: argparse.Namespace) -> int:
+    """Print a checked local path for each blob."""
+    result = get_copies(ctx, args.digests)
+    if args.json:
+        ctx.json(result)
+        return 0
+    for copy in result.copies:
         ctx.out(
-            f"OK: '{DIGEST_PREFIX}{parse_digest(digest)}' from "
-            f"'{store.name}' is at '{path}'."
+            f"OK: '{copy.address}' from '{copy.store}' is at '{copy.path}'."
         )
     return 0
 
 
+@dataclass(frozen=True)
+class LinkResult:
+    """A short-lived URL that ``store link`` made, and its record.
+
+    Attributes:
+        address: The ``sha256:<hex>`` address of the blob.
+        store: The store the URL reads from.
+        url: The short-lived URL; anyone who has it can read the blob.
+        expires: The lifetime in seconds.
+        recipient: Who receives the link, or ``None`` without ``--to``.
+        log: The file that records the link.
+    """
+
+    address: str
+    store: str
+    url: str
+    expires: int
+    recipient: str | None
+    log: str
+
+
 def link(
     ctx: Context, digest: str, expires: int, name: str | None, to: str | None
-) -> int:
-    """Print a short-lived URL for one blob and record who receives it.
+) -> LinkResult:
+    """Make a short-lived URL for one blob and record who receives it.
 
     The record holds no URL and no signature. If the record cannot be
-    written, no URL is printed.
+    written, no URL is returned.
+
+    Raises:
+        BlobNotFoundError: No searched store has the blob.
     """
     bare = parse_digest(digest)
     address = DIGEST_PREFIX + bare
@@ -207,36 +373,99 @@ def link(
                 f"WARNING: The record of the link to '{address}' names no "
                 "recipient: '--to' was not given. Give '--to' for each link."
             )
-        ctx.err(
-            f"OK: Link to '{address}' in '{store.name}' works for "
-            f"{expires} s; recorded in '{log}'."
+        return LinkResult(
+            address, store.name, url, expires, to or None, str(log)
         )
-        ctx.out(url)
-        return 0
     raise _missing(ctx, bare)
 
 
-def read_range(ctx: Context, args: argparse.Namespace) -> int:
-    """Read part of one blob and report how long it took."""
+def run_link(ctx: Context, args: argparse.Namespace) -> int:
+    """Print a short-lived URL for one blob."""
+    result = link(ctx, args.digest, args.expires, args.store, args.to)
+    if args.json:
+        ctx.json(result)
+        return 0
+    ctx.err(
+        f"OK: Link to '{result.address}' in '{result.store}' works for "
+        f"{result.expires} s; recorded in '{result.log}'."
+    )
+    ctx.out(result.url)
+    return 0
+
+
+@dataclass(frozen=True)
+class RangeResult:
+    """The part of a blob that ``store range`` read.
+
+    Attributes:
+        address: The ``sha256:<hex>`` address of the blob.
+        store: The store the bytes came from.
+        missing: The stores searched first that do not have the blob.
+        start: The offset of the first byte.
+        length: The number of bytes read.
+        seconds: How long the read took.
+        out: The file the bytes were written to, or ``None``.
+    """
+
+    address: str
+    store: str
+    missing: list[str]
+    start: int
+    length: int
+    seconds: float
+    out: str | None
+
+
+def read_range(
+    ctx: Context,
+    args: argparse.Namespace,
+    on_missing: Callable[[str, str], None] | None = None,
+) -> RangeResult:
+    """Read part of one blob, time it, and write it to ``--out``.
+
+    ``on_missing`` gets the store name and the address of each store
+    without the blob, as soon as it is searched.
+
+    Raises:
+        BlobNotFoundError: No searched store has the blob.
+    """
     bare = parse_digest(args.digest)
+    missing = []
     for store in _open(ctx, args.store, None):
         began = time.monotonic()
         try:
             data = store.read_range(bare, args.start, args.length)
         except BlobNotFoundError:
-            ctx.out(
-                f"NOTICE: Store '{store.name}' has no '{DIGEST_PREFIX}{bare}'."
-            )
+            missing.append(store.name)
+            if on_missing is not None:
+                on_missing(store.name, DIGEST_PREFIX + bare)
             continue
         seconds = time.monotonic() - began
         if args.out:
             args.out.write_bytes(data)
-        ctx.out(
-            f"OK: Read {len(data)} bytes at offset {args.start} of "
-            f"'{DIGEST_PREFIX}{bare}' from '{store.name}' in {seconds:.3f} s."
+        return RangeResult(
+            address=DIGEST_PREFIX + bare,
+            store=store.name,
+            missing=missing,
+            start=args.start,
+            length=len(data),
+            seconds=seconds,
+            out=None if args.out is None else str(args.out),
         )
-        return 0
     raise _missing(ctx, bare)
+
+
+def run_range(ctx: Context, args: argparse.Namespace) -> int:
+    """Print how many bytes were read, from where, and how long it took."""
+    if args.json:
+        ctx.json(read_range(ctx, args))
+        return 0
+    result = read_range(ctx, args, partial(_say_missing, ctx))
+    ctx.out(
+        f"OK: Read {result.length} bytes at offset {result.start} of "
+        f"'{result.address}' from '{result.store}' in {result.seconds:.3f} s."
+    )
+    return 0
 
 
 def _missing(ctx: Context, bare: str) -> BlobNotFoundError:
