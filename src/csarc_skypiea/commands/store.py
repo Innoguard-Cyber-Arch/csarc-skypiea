@@ -1,6 +1,7 @@
 """The ``store`` command: add, verify, and read blobs in workspace stores."""
 
 import argparse
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,6 +14,14 @@ from csarc_skypiea.commands.base import (
     add_json_option,
     common_options,
 )
+from csarc_skypiea.mirror import (
+    CopiedBlob,
+    FailedBlob,
+    MirrorResult,
+    listed_blobs,
+    mirror,
+)
+from csarc_skypiea.rag import ManifestError
 from csarc_skypiea.store import (
     DIGEST_PREFIX,
     BlobCache,
@@ -30,7 +39,7 @@ DEFAULT_LINK_SECONDS = 900
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
-    """Add the ``put``, ``verify``, ``get``, ``link``, and ``range`` actions."""
+    """Add the store actions, from ``put`` to ``mirror``."""
     actions = parser.add_subparsers(dest="action", required=True)
     put = actions.add_parser(
         "put",
@@ -95,6 +104,27 @@ def configure(parser: argparse.ArgumentParser) -> None:
     )
     add_json_option(part)
 
+    copy = actions.add_parser(
+        "mirror",
+        parents=[common_options()],
+        help="copy the full-text blobs of a RAG manifest into a local folder",
+    )
+    copy.add_argument(
+        "--manifest",
+        type=Path,
+        required=True,
+        help="RAG sync manifest from 'rag-manifest'",
+    )
+    copy.add_argument(
+        "folder",
+        type=Path,
+        help="folder to copy into, laid out like a local store",
+    )
+    copy.add_argument(
+        "--store", help="store to read from; default: every workspace store"
+    )
+    add_json_option(copy)
+
 
 def run(ctx: Context, args: argparse.Namespace) -> int:
     """Run the selected subcommand."""
@@ -106,6 +136,8 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
         return run_link(ctx, args)
     if args.action == "range":
         return run_range(ctx, args)
+    if args.action == "mirror":
+        return run_mirror(ctx, args)
     return run_verify(ctx, args)
 
 
@@ -466,6 +498,73 @@ def run_range(ctx: Context, args: argparse.Namespace) -> int:
         f"'{result.address}' from '{result.store}' in {result.seconds:.3f} s."
     )
     return 0
+
+
+def mirror_blobs(
+    ctx: Context,
+    manifest: Path,
+    folder: Path,
+    name: str | None,
+    report: Callable[[CopiedBlob | FailedBlob], None] | None = None,
+) -> MirrorResult:
+    """Copy the full-text blobs that ``manifest`` lists into ``folder``.
+
+    Raises:
+        ManifestError: The manifest is not a manifest of the workspace.
+    """
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ManifestError(
+            [f"manifest '{manifest}': not JSON: {error.msg}"]
+        ) from None
+    blobs = listed_blobs(data, ctx.workspace.name)
+    stores = _open(ctx, name, None)
+    cache = BlobCache(ctx.config.cache.path, ctx.config.cache.max_bytes)
+    return mirror(ctx.workspace, blobs, stores, cache, folder, report)
+
+
+def _say_blob(ctx: Context, blob: CopiedBlob | FailedBlob) -> None:
+    if isinstance(blob, CopiedBlob):
+        ctx.out(f"OK: Copied '{blob.address}' from '{blob.store}'.")
+    else:
+        ctx.err(f"ERROR: {blob.error}")
+
+
+def run_mirror(ctx: Context, args: argparse.Namespace) -> int:
+    """Copy the blobs, then print what was copied, kept, and missed."""
+    report = None if args.json else partial(_say_blob, ctx)
+    try:
+        result = mirror_blobs(
+            ctx, args.manifest, args.folder, args.store, report
+        )
+    except ManifestError as error:
+        ctx.err(f"ERROR: {error}")
+        for problem in error.problems:
+            # message-pattern: allow X5 one line of the manifest report
+            ctx.err(f"  {problem}")
+        return 1
+    status = 1 if result.failed else 0
+    if args.json:
+        ctx.json(result)
+        return status
+    ctx.out(
+        f"OK: The manifest lists {result.listed} full-text blobs: "
+        f"{len(result.copied)} copied, {result.present} already in "
+        f"'{result.folder}', {len(result.failed)} failed."
+    )
+    if result.unlisted:
+        ctx.out(
+            f"NOTICE: Folder '{result.folder}' has {result.unlisted} blobs "
+            "that the manifest does not list; they were kept."
+        )
+    if result.failed:
+        ctx.err(
+            f"ERROR: {len(result.failed)} blobs were not copied: each is "
+            "listed above. Fix the cause, then run 'csarc-skypiea store "
+            "mirror' again; it copies only the missing blobs."
+        )
+    return status
 
 
 def _missing(ctx: Context, bare: str) -> BlobNotFoundError:
