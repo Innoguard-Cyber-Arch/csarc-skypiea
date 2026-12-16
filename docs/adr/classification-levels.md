@@ -1,6 +1,6 @@
 # 文件分級與分享標記
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2026-12-07
 - **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
 - **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
@@ -43,6 +43,7 @@ ownership 與驗證：索引層的維護者負責。測試涵蓋：沒標的預�
 ## Unresolved
 
 - 團隊工作區的正式分級名稱，以及每一級可以在哪些裝置上打開，都還沒定。
+- 交換層還沒實作，所以「交換層只送出 TLP 標記允許的項目」還沒有程式可以驗證（2026-12-10 檢查）。
 
 ## 評估過的替代方案
 

@@ -1,6 +1,6 @@
 # 文件身分：作品、版本、檔案三層
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2026-12-07
 - **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
 - **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
@@ -49,6 +49,10 @@ ID 只用 rag 允許的字元，所以可以直接當 `doc_id`。
 **引用的頁碼**：`p.N` 是那個版本 PDF 的頁序，從 1 開始，和 `extract` 產生的 `page-0001.txt` 一一對應。期刊和會議論集的印刷頁碼常從別的數字開始，也可能用羅馬數字，但引用一律寫頁序。需要讓讀者對照紙本時，可以在內文另外寫「印刷頁 233」，`check` 不檢查這一段。版本上不記錄頁碼偏移。這和現有的做法相同，已寫好的筆記不用改。（2026-12-08 決定，#40，來自 #6 的走查。）
 
 ownership 與驗證：索引層的維護者負責。`check` 驗證 ID 格式、識別碼不重複、每個關係都指得到對象。
+
+## Unresolved
+
+- 判斷同一作品的規則 2（Crossref 的版本關係）還沒實作；目前用識別碼和 OpenAlex 判斷（2026-12-10 檢查）。
 
 ## 評估過的替代方案
 

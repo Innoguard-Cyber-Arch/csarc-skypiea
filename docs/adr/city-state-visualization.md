@@ -1,6 +1,6 @@
 # 城邦視覺化：保留概念，引擎自己做
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2026-12-07
 - **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
 - **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
@@ -27,6 +27,10 @@
 4. **輸出**：本套件自己定義的版面 JSON，由 GUI 用 Three.js 畫成 3D 的島和群島（2026-12-09 改，見 [research-islands-and-local-gui](research-islands-and-local-gui.md) 決定 5）。不輸出、也不匯出 bibliopolis 的任何格式；原本的 SVG 和選配的 `library.json` 匯出都取消。
 
 ownership 與驗證：呈現層的維護者負責。用合成資料產生的 golden 版面 JSON，以 sha256 釘住，測試時逐位元組比對。
+
+## Unresolved
+
+- 路住滿後開新路、市政紀事和回放，以及組合檢視時跨工作區的橋，還沒實作；目前的版面引擎每次從現況算出整份版面（2026-12-10 檢查）。
 
 ## 評估過的替代方案
 

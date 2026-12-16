@@ -1,6 +1,6 @@
 # 工作區：在不同身分、團隊之間切換與組合
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2026-12-07
 - **來源 Issue：**[Issue #1](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/1)
 - **實作 PR：**[PR #2](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/2)
@@ -39,6 +39,7 @@ ownership 與驗證：索引層的維護者負責。測試要涵蓋：預設拒�
 ## Unresolved
 
 - 每個團隊工作區能開放哪些項目給其他工作區、由誰批准，要由各擁有者決定。
+- 決定 4 的組合檢視和決定 6 的交換層還沒實作；目前每個指令只作用在一個工作區（2026-12-10 檢查）。
 
 ## 評估過的替代方案
 
