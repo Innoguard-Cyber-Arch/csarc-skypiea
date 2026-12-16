@@ -112,19 +112,37 @@ csarc-skypiea extract
 
 ### 在 CI 跑 check
 
-CI 沒有設定檔時，用 `--levels` 直接給工作區的等級，由低到高、用逗號分隔。在筆記 repo 的根目錄跑，目前資料夾就是筆記 repo。
+筆記 repo 在 PR 上跑 `check` 時，呼叫本 repo 的 composite action `actions/notes-check`，只要一個 step。它從自己被釘住的那個 commit 安裝 csarc-skypiea，所以筆記 repo 改一個 SHA，就同時升級 action 和工具。
 
 ```yaml
+name: check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@<commit SHA>
-      - uses: astral-sh/setup-uv@<commit SHA>
-      - run: >-
-          uvx --from "git+https://github.com/Innoguard-Cyber-Arch/csarc-skypiea@<版本>"
-          csarc-skypiea check --store-check skip
-          --levels public,personal,private,secret
+      - uses: Innoguard-Cyber-Arch/csarc-skypiea/actions/notes-check@<SHA> # <版本>
+        with:
+          levels: public,personal,private,secret
+```
+
+- `<SHA>` 用發版 tag 指到的完整 commit SHA，版本寫在後面的註解；tag 可以移動，所以不要寫 tag 或分支。
+- 輸入：`levels`（必填，工作區的等級，由低到高、用逗號分隔）、`warn-uncited`（預設 `true`，另外列出沒有引用的段落，只是警告）、`workspace`（輸出第一行的工作區名稱，預設印 `workspace: -`）、`checkout`（預設 `true`，先 checkout 呼叫端的 repo；前面已經 checkout 過就設 `false`）。
+- 不需要任何 secret，也不讀設定檔。checkout 不保留 token（`persist-credentials: false`）。呼叫端的 workflow 只給 `contents: read`。
+- runner 由呼叫端的 `runs-on` 決定。私有 repo 不能用 GitHub 代管的 runner 時，換成自架 runner 的 label。
+- action 用的第三方 actions 都釘完整 commit SHA，uv 固定在 0.12.15；Python 3.14 由 uv 安裝。測試（`tests/test_notes_check_action.py`）檢查 SHA 釘選、輸入，以及本段範例和 action 的輸入一致。
+
+action 內部跑的是下面這個命令。不用 action、自己在 CI 跑時，也照這樣給 `--levels`：
+
+```bash
+csarc-skypiea check --store-check skip --levels public,personal,private,secret --warn-uncited
 ```
 
 - 給了 `--levels` 就不讀設定檔。這時一定要加 `--store-check skip`，因為沒有設定檔就不知道有哪些 store。
