@@ -51,6 +51,15 @@ def test_the_tool_comes_from_the_action_commit() -> None:
     assert ACTION.parent.parent.parent == ROOT
 
 
+def test_the_tool_bin_directory_does_not_depend_on_the_runner() -> None:
+    # Issue #92: the default tool bin directory may not be writable.
+    script = step("Install csarc-skypiea from this action's commit")["run"]
+    assert 'tool_bin="$RUNNER_TEMP/' in script
+    assert 'export UV_TOOL_BIN_DIR="$tool_bin"' in script
+    assert '>> "$GITHUB_PATH"' in script
+    assert script.index("UV_TOOL_BIN_DIR") < script.index("uv tool install")
+
+
 # AC2: inputs, no secret, and no token left behind.
 
 
