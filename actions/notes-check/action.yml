@@ -59,6 +59,13 @@ runs:
       env:
         ACTION_REF: ${{ github.action_ref }}
       run: |
+        # Use a private bin directory: the default one can be preset to a
+        # location the job user cannot write to.
+        tool_bin="$RUNNER_TEMP/csarc-skypiea-bin"
+        mkdir -p "$tool_bin"
+        export UV_TOOL_BIN_DIR="$tool_bin"
+        echo "$tool_bin" >> "$GITHUB_PATH"
+        export PATH="$tool_bin:$PATH"
         uv tool install --python 3.14 "$GITHUB_ACTION_PATH/../.."
         echo "$(csarc-skypiea --version) from ${ACTION_REF:-a local path}"
 
