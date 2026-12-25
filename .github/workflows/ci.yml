@@ -21,12 +21,17 @@ permissions:
 jobs:
   verify:
     name: verify
+    # Temporary patch: fork guard from the template change that adds it; drop it when that template version is applied.
     if: >-
       ${{
+        (github.event_name != 'pull_request_target' ||
+        github.event.pull_request.head.repo.full_name == github.repository) &&
+        (
         github.event_name != 'pull_request_target' ||
         github.event.action == 'ready_for_review' ||
         (github.event.action != 'converted_to_draft' &&
         github.event.pull_request.draft != true)
+        )
       }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -57,8 +62,9 @@ jobs:
               --destination "$RUNNER_TEMP/trusted-executor"
             echo "executor=trusted-base" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning title=Trusted verification executor::The base predates the trusted executor; verification runs the candidate entry point as candidate-legacy until the base syncs."
-            echo "executor=candidate-legacy" >> "$GITHUB_OUTPUT"
+            # Temporary patch: same template change; drop it when that template version is applied.
+            echo "::error title=Trusted verification executor::The base predates the trusted executor. A public repository never runs the candidate entry point; sync the base first."
+            exit 1
           fi
           if [[ "$GUIDED_RELEASE" == "true" && -f .csarc/scripts/verify-release-candidate ]]; then
             python3 .csarc/scripts/trusted_executor.py prepare \
