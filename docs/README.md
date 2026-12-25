@@ -58,3 +58,5 @@
 2. 在 work item 記錄已確認的限制、替代方案與舊決策 disposition。
 3. 以 scoped PR 更新 current spec、ADR 與對外文件；不保存完整聊天逐字稿或未確認推論。
 
+
+This line only exists to test how checks treat a pull request from a fork.
