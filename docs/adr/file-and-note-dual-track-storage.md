@@ -59,7 +59,7 @@
 
 **Range 與短效連結實測**（S3 相容實作：MinIO，2026-12-07）
 
-- 環境：本機 Docker 跑 MinIO `RELEASE.2026-12-07T00-10-36Z`（`cgr.dev/chainguard/minio` 映像檔；2026-12-07 時拿不到 MinIO 官方在 Docker Hub、quay.io 的映像檔）。測完停掉並刪除容器。
+- 環境：本機 Docker 跑 MinIO `RELEASE.2026-12-07T00-10-36Z`（`cgr.dev/chainguard/minio` 映像檔；2026-12-07 時拿不到 MinIO 官方在 Docker Hub、quay.io 的映像檔）。測完停掉並移除該測試環境。
 - 方法：用 `csarc-skypiea` 的 S3 store 寫入一個 5,243,003 bytes 的隨機檔，再用 `store link` 發的 presigned URL 和 store 本身的 Range 讀取逐項檢查。另用 300,000 bytes 的檔案跑一次 CLI（`store put`、`verify`、`range`、`link` 加 `curl -r`、`get`）。
 
 | 項目 | 請求 | 結果 |
