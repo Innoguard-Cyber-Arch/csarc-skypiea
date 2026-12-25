@@ -1,0 +1,62 @@
+# TEMPORARY. This file only reports the required `ci` check until the
+# required checks are switched to the template checks (`verify`, title and
+# review). Removal is tracked in issue #97 (Remove the temporary ci bridge
+# workflow). It is product-owned: the template does not manage it.
+#
+# It runs on `pull_request` (never `pull_request_target`), with read-only
+# contents access, no secrets, no variables and no environments, on a
+# GitHub-hosted runner. It runs what the template verify runs for the fast
+# tier (`.csarc/scripts/verify-fast`, which calls `scripts/verify-product`
+# and so the scrub gate), plus the lint and test commands from AGENTS.md.
+name: ci-bridge
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+concurrency:
+  group: ci-bridge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Python 3.14
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+      - name: Set up uv 0.12.15
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: false
+          version: "0.12.15"
+      - name: Install the locked dependencies
+        run: uv sync --locked --all-extras
+      - name: Lint
+        run: |
+          uv run ruff check
+          uv run ruff format --check
+      - name: Test
+        run: uv run pytest
+      - name: Template fast verification and scrub gate
+        env:
+          CSARC_CI_BASE: ${{ github.event.pull_request.base.ref }}
+          CSARC_CI_TIER: fast
+        run: ./.csarc/scripts/verify-fast
+      - name: Check the added commits for internal information
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 -I scripts/scrub_gate.py --base "$BASE_SHA"
