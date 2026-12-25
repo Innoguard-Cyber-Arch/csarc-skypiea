@@ -1,0 +1,42 @@
+{
+  "applied_at": "2026-12-25T16:24:35+00:00",
+  "commit_sha": "91685a4753a37e7573a231971b869a22d78608cd",
+  "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/91685a4753a37e7573a231971b869a22d78608cd/docs/agent-install.md",
+  "release": {
+    "immutable_releases": "not-required",
+    "ownership": "verification-only",
+    "reason": "No product release writer was detected; CSARC verifies only.",
+    "required_inputs": [],
+    "selected_workflow": null,
+    "settings_owner": "none"
+  },
+  "release_attestation_verified": true,
+  "release_id": 497109174,
+  "release_immutable": true,
+  "release_tag": "v0.134.0",
+  "repository": "Innoguard-Cyber-Arch/csarc-repo-template",
+  "repository_id": 1340899393,
+  "schema_version": 1,
+  "settings": {
+    "config_sha256": "675f78c1ec2646a6d7de75c29f5681d6b3546a21839a854e0d76a5388ffaeb31",
+    "context": {
+      "copyright_holder": "Innoguard-Cyber-Arch",
+      "package_name": "csarc_skypiea",
+      "project_description": "Research notes toolkit: content-addressed files, git-reviewed notes, workspaces, exchange audit and a city-state map",
+      "project_license": "Apache-2.0",
+      "project_mode": "existing",
+      "project_name": "csarc-skypiea",
+      "project_run_command": "uv run python -c 'import csarc_skypiea'",
+      "project_slug": "csarc-skypiea",
+      "project_visibility": "public",
+      "repository_url": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea"
+    },
+    "context_sha256": "184f616dee7b0a3bdf6e4f18b4f25d9973c82f0bb830d63c24e9df6821beb907",
+    "project_mode": "existing",
+    "record_sha256": "d197aaf69591f79a603946f78236214faaf8d64b0fbdaab1013b9b1cace9ed62",
+    "schema_version": 2
+  },
+  "signature_verified": true,
+  "verification": "verified",
+  "writing_guide_sha256": "5bb00622bb774847462c8096fac5f1c313f95bf0f8bc16bd296e3c8ee24dbf4d"
+}

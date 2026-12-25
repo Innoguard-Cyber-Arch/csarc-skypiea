@@ -20,8 +20,11 @@ Owner: @matheme-justyn.
 
 The owner acknowledges a report within 3 business days and fixes
 it, or gives the reporter a fix plan, within 30 days.
+Roles and accounts: `docs/repository-roles.md`.
 
 ## Scope
 
 This policy covers this repository, not third-party dependencies; report
-those upstream. Dependabot also tracks dependency vulnerabilities.
+those upstream. Dependabot and OSV-Scanner (`.csarc/scripts/verify-dependencies`)
+also track dependency vulnerabilities. The scan checks every lockfile in the
+repository and fails when it finds none, unless `languages` is empty.

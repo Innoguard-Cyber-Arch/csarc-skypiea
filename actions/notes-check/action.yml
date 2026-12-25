@@ -58,7 +58,9 @@ runs:
       shell: bash
       env:
         ACTION_REF: ${{ github.action_ref }}
-      run: |
+      # The path written to GITHUB_PATH is a fixed directory this step creates
+      # under RUNNER_TEMP; no input or untrusted value reaches it.
+      run: |  # zizmor: ignore[github-env]
         # Use a private bin directory: the default one can be preset to a
         # location the job user cannot write to.
         tool_bin="$RUNNER_TEMP/csarc-skypiea-bin"

@@ -1,0 +1,101 @@
+{
+  "schema": "csarc-product/1",
+  "key": "csarc-skypiea",
+  "name": "csarc-skypiea",
+  "lane": "product",
+  "summary": "研究筆記協作的工具層：把蒐集來的文件（散落在大地上的城邦）整理成特定主題的研究（空島）。",
+  "handbook": null,
+  "adrs": [
+    {
+      "file": "docs/adr/research-islands-and-local-gui.md",
+      "title": "研究島與本機 GUI",
+      "status": "Accepted",
+      "date": "2026-12-09",
+      "decision": "1. 一座島是一個研究主題，放在工作區的筆記 repo 裡，路徑是 islands/<島代號>/。島代號的規則和來源卡的短碼相同。 2. islands/<島代號>/island.yaml 描述這座島："
+    },
+    {
+      "file": "docs/adr/city-state-visualization.md",
+      "title": "城邦視覺化：保留概念，引擎自己做",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "1. 沿用的概念，在文件註明出處：    - 一個作品是一棟房子，主題是路，子主題是岔路，主題樹的根是市政廳，還沒分類的作品住在環形大道上。    - 一條路住滿了，同一子主題的一組房子就搬出去開新路。門檻和挑選方式由本套件自己設計、自己定數值（2026-12-09 改，原本照抄它的預設值）。    - 每次開路都寫進市政紀事，可以回放到任一時刻。    - 同樣的輸入產生逐位元組相同的輸出。 2. 自己實作引擎，資料來源是本套件的⋯⋯"
+    },
+    {
+      "file": "docs/adr/classification-levels.md",
+      "title": "文件分級與分享標記",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "分級分成兩個軸，兩個都要標： ・機密等級：每個工作區自己定義一組有順序的等級。 ・團隊工作區：照擁有者組織的正式分級。 ・自己的工作區：預設四級：public（公開）、personal（個人）、private（私密）、secret（機密）。 ・分享標記：用 TLP 2.0（FIRST，2022），因為資安圈本來就在用： ・TLP:CLEAR：可以公開 ・TLP:GREEN：可以分享給社群，但不公開 ・TLP:AMBER：只能分享給自⋯⋯"
+    },
+    {
+      "file": "docs/adr/config-toml.md",
+      "title": "用 config.toml 設定工作區、儲存與 repo",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "1. 設定檔放在 repo 外面，預設路徑是 ~/.config/csarc-skypiea/config.toml，可以用環境變數換掉。本機路徑只會出現在這個檔案裡。 2. 格式是 TOML（標準庫的 tomllib 就能讀），並有 JSON Schema 做驗證。 3. 主要的區段："
+    },
+    {
+      "file": "docs/adr/cross-workspace-exchange-and-audit.md",
+      "title": "跨工作區交換文件清單，並留紀錄",
+      "status": "Proposed",
+      "date": "2026-12-07",
+      "decision": "1. 交換的單位是清單（manifest），不是檔案或筆記。清單的每一項包括：    - 作品 ID 和版本 ID    - 識別碼：DOI、arXiv ID、URL    - 書目：標題、作者、年份    - 檔案的 sha256    - 分級與 TLP 標記    - 預設不含筆記，也不含檔案內容。 2. 拿到清單以後，自己去取得檔案。 例如團隊工作區收到自己的工作區的清單，用 DOI 自己去下載；或者用 sha256 確認手⋯⋯"
+    },
+    {
+      "file": "docs/adr/csarc-skypiea-naming-and-architecture.md",
+      "title": "研究筆記協作的工具層命名為 csarc-skypiea",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "工具層，也就是 ① 工具 repo，命名為 csarc-skypiea： | 用途 | 名稱 | |---|---| | GitHub repo | csarc-skypiea | | PyPI 套件 | csarc-skypiea | | Python import | csarc_skypiea |"
+    },
+    {
+      "file": "docs/adr/document-identity-and-versions.md",
+      "title": "文件身分：作品、版本、檔案三層",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "三層身分"
+    },
+    {
+      "file": "docs/adr/file-and-note-dual-track-storage.md",
+      "title": "檔案和筆記雙軌儲存，雲地都能放",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "檔案軌"
+    },
+    {
+      "file": "docs/adr/rag-interface.md",
+      "title": "RAG 介面：每個工作區分開的知識庫",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "2026-12-07 決定：rag 服務不包進本套件。"
+    },
+    {
+      "file": "docs/adr/scope-and-layers.md",
+      "title": "研究文件管理套件的定位與分層",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "本套件分成五層，每層只做一件事： | 層 | 做什麼 | ADR | | --- | --- | --- | | 檔案層 | 原檔、擷取快照、抽出的全文；以內容雜湊定址，可放本機或 S3 相容儲存 | file-and-note-dual-track-storage、web-capture-provenance | | 筆記層 | 來源卡、筆記、專案；放在 git repo，用 PR 合併，check 通過即合併 | 同上 | | ⋯⋯"
+    },
+    {
+      "file": "docs/adr/upstream-sources-and-dependencies.md",
+      "title": "metadata 來源、格式與相依套件",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "語言：Python 3.14，和 repo 公版的 requires-python、.python-version 一致（2026-12-07 確認）。使用者用 uv 安裝時會自動取得 3.14，不必先有系統 Python。核心（索引、check、交換、設定）只用標準庫，唯一的例外是 PyYAML。網路、PDF、S3 等功能放在選配的 extra 裡。"
+    },
+    {
+      "file": "docs/adr/web-capture-provenance.md",
+      "title": "網頁與新聞擷取：保存軌跡",
+      "status": "Proposed",
+      "date": "2026-12-07",
+      "decision": "1. 每次擷取都是一筆不可修改的快照，存在檔案層，內容包括：    - 單一檔案的 HTML 打包，圖片內嵌（做法類似 SingleFile、corpus-capture）    - 整頁截圖（PNG）    - 可以抽出文字時，另存一份文字    - 一張擷取紀錄：URL、最終 URL（跟過轉址之後）、擷取時間（UTC）、擷取者、工具與版本、HTTP 狀態，以及上面每個檔案的 sha256 2. 同一個 URL 再抓一次，就是新的⋯⋯"
+    },
+    {
+      "file": "docs/adr/workspaces.md",
+      "title": "工作區：在不同身分、團隊之間切換與組合",
+      "status": "Accepted",
+      "date": "2026-12-07",
+      "decision": "1. 工作區是最上層的隔離單位，代表一個身分或一個團隊。每個工作區有自己的：    - 筆記 repo（一個或多個）    - 檔案 store（一個或多個）    - 分級：等級清單和上限    - 對外政策：哪些工作區可以讀它的文件清單、可以要哪些東西 2. 切換身分，就是切換目前的工作區。 指令預設只作用在目前的工作區，畫面上隨時看得出自己在哪個工作區。 3. 每個工作區各存一份。 同一個作品在兩個工作區各有一張來源卡、各有各⋯⋯"
+    }
+  ]
+}

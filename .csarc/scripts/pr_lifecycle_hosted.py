@@ -1,0 +1,754 @@
+"""Hosted-only half of `pr_lifecycle.py`, which lends it its globals."""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pr_lifecycle import (
+        GH_RETRY,
+        REVIEW_CHECK_CONTEXT,
+        GitHub,
+        authenticated_dependabot_commit,
+        commit_tree_sha,
+        malformed_check,
+        parse_time,
+        verification_evidence,
+    )
+
+DEPENDABOT_ELIGIBILITY_CONTEXT = "dependabot-merge-eligible"
+GITHUB_ACTIONS_APP_ID = 15368
+SUCCESSFUL_CHECK_CONCLUSIONS = {"neutral", "skipped", "success"}
+TRUSTED_CHECK_PRODUCERS: dict[str, tuple[str, frozenset[str]]] = {
+    DEPENDABOT_ELIGIBILITY_CONTEXT: (
+        ".github/workflows/dependabot-auto-merge.yml",
+        frozenset({"pull_request_target"}),
+    ),
+    "title": (
+        ".github/workflows/pr-policy.yml",
+        frozenset({"merge_group", "pull_request_target"}),
+    ),
+    "verify": (
+        ".github/workflows/ci.yml",
+        frozenset({"merge_group", "pull_request_target"}),
+    ),
+    "review": (
+        ".github/workflows/pr-review.yml",
+        frozenset(
+            {
+                "issue_comment",
+                "merge_group",
+                "pull_request_review",
+                "pull_request_target",
+            }
+        ),
+    ),
+}
+REQUIRED_CHECKS_POLICY = Path("policies") / "rulesets-required-checks.json"
+
+
+def declared_required_contexts() -> set[tuple[str, int]]:
+    """Read the trusted base's declared required checks (Issue #1076)."""
+    path = Path(__file__).resolve().parents[1] / REQUIRED_CHECKS_POLICY
+    try:
+        policy = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"Required checks: unreadable: {error}. Fix the declaration."
+        ) from error
+    rules = policy.get("rules") if isinstance(policy, dict) else None
+    valid = isinstance(rules, list) and all(isinstance(x, dict) for x in rules)
+    groups = [
+        params.get("required_status_checks")
+        if isinstance(params := rule.get("parameters"), dict)
+        else None
+        for rule in (rules if valid else [])
+        if rule.get("type") == "required_status_checks"
+    ]
+    if not valid or any(
+        not isinstance(items, list) or any(map(malformed_check, items))
+        for items in groups
+    ):
+        raise RuntimeError(
+            "Required checks: malformed declaration. Fix '.csarc/config.yml'."
+        )
+    contexts = {
+        (item["context"], item["integration_id"])
+        for items in groups
+        if isinstance(items, list)
+        for item in items
+    }
+    if not contexts:
+        raise RuntimeError(
+            "Hosted merge: no declared required checks. Declare them."
+        )
+    return contexts
+
+
+def check_run_matches_context(
+    item: dict[str, Any], context: str, integration_id: int
+) -> bool:
+    """Match a check only when its pinned GitHub App identity is exact."""
+    if item.get("name") != context:
+        return False
+    app = item.get("app")
+    return (
+        isinstance(app, dict)
+        and type(app.get("id")) is int
+        and app["id"] > 0
+        and app["id"] == integration_id
+    )
+
+
+def trusted_check_run_matches_context(
+    github: GitHub,
+    repo: str,
+    head_sha: str,
+    item: dict[str, Any],
+    context: str,
+    integration_id: int,
+    run_cache: dict[int, dict[str, Any]],
+    pull_base: dict[str, Any] | None = None,
+) -> bool:
+    """Match a required check to its trusted workflow, event, and base."""
+    if item.get("head_sha") != head_sha or not check_run_matches_context(
+        item, context, integration_id
+    ):
+        return False
+    producer = TRUSTED_CHECK_PRODUCERS.get(context)
+    if producer is None:
+        return False
+    try:
+        run_url = actions_run_url(str(item.get("details_url") or ""), repo)
+    except RuntimeError:
+        return False
+    run_id = int(run_url.rsplit("/", 1)[1])
+    if run_id not in run_cache:
+        payload = github.get(repo, f"actions/runs/{run_id}")
+        if not isinstance(payload, dict):
+            raise RuntimeError(
+                "Required check: malformed Actions run. Rerun it in GitHub "
+                "Actions."
+            )
+        run_cache[run_id] = payload
+    run = run_cache[run_id]
+    repository = run.get("repository")
+    check_suite = item.get("check_suite")
+    workflow_path, trusted_events = producer
+    suite_matches = (
+        isinstance(check_suite, dict)
+        and type(check_suite.get("id")) is int
+        and check_suite["id"] > 0
+        and type(run.get("check_suite_id")) is int
+        and run["check_suite_id"] == check_suite["id"]
+    )
+    published_review_matches = (
+        context == REVIEW_CHECK_CONTEXT
+        and isinstance(check_suite, dict)
+        and type(check_suite.get("id")) is int
+        and check_suite["id"] > 0
+        and item.get("external_id") == f"csarc-review:{run_id}:{head_sha}"
+        and item.get("details_url") == run.get("html_url")
+    )
+    return (
+        type(run.get("id")) is int
+        and run["id"] == run_id
+        and (suite_matches or published_review_matches)
+        and run.get("head_sha") == head_sha
+        and isinstance(repository, dict)
+        and repository.get("full_name") == repo
+        and run.get("path") == workflow_path
+        and run.get("event") in trusted_events
+        and (pull_base is None or run_targets_base(run, pull_base))
+    )
+
+
+def run_targets_base(run: dict[str, Any], pull_base: dict[str, Any]) -> bool:
+    """Return whether one Actions run was produced for the lease base."""
+    # Issue #1775: a rerun keeps its original event payload, so a run binds
+    # only when created after the last base change (`changed_at`).
+    base_ref = pull_base["ref"]
+    if run.get("event") == "merge_group":
+        return str(run.get("head_branch") or "").startswith(
+            f"gh-readonly-queue/{base_ref}/"
+        )
+    pulls = run.get("pull_requests")
+    if not isinstance(pulls, list) or any(
+        not isinstance(item, dict)
+        or (
+            item.get("number") == pull_base["number"]
+            and (item.get("base") or {}).get("ref") != base_ref
+        )
+        for item in pulls
+    ):
+        return False
+    changed_at = pull_base.get("changed_at")
+    if changed_at is None:
+        return True
+    try:
+        created_at = parse_time(run.get("created_at"), "Actions run")
+    except RuntimeError:
+        return False
+    return created_at > changed_at
+
+
+def require_evidence_base(
+    evidence: dict[str, object], pull_base: dict[str, Any]
+) -> None:
+    """Require hosted evidence of the trusted executor for the lease base."""
+    if evidence.get("executor") != verification_evidence.EXECUTOR_TRUSTED:
+        raise RuntimeError(
+            "Verify evidence: a legacy run without the trusted-base executor "
+            "or base. Push a new commit so 'verify' runs again."
+        )
+    if (evidence.get("base"), evidence.get("base_sha")) != (
+        pull_base["ref"],
+        pull_base["sha"],
+    ):
+        raise RuntimeError(
+            f"Verify evidence: ran for base {evidence.get('base')} at "
+            f"{str(evidence.get('base_sha'))[:12]}, not {pull_base['ref']} at "
+            f"{str(pull_base['sha'])[:12]}. Update the branch from its base "
+            "so 'verify' runs again."
+        )
+
+
+def trusted_required_check_runs(
+    github: GitHub,
+    repo: str,
+    head_sha: str,
+    contexts: set[tuple[str, int]],
+    check_runs: list[dict[str, Any]],
+    pull_base: dict[str, Any] | None = None,
+) -> tuple[dict[tuple[str, int], dict[str, Any]], dict[int, dict[str, Any]]]:
+    """Select each newest check once after validating trusted provenance."""
+    run_cache: dict[int, dict[str, Any]] = {}
+    required_runs: dict[tuple[str, int], dict[str, Any]] = {}
+    for context, integration_id in contexts:
+        candidates = [
+            item
+            for item in check_runs
+            if trusted_check_run_matches_context(
+                github,
+                repo,
+                head_sha,
+                item,
+                context,
+                integration_id,
+                run_cache,
+                pull_base,
+            )
+        ]
+        if candidates:
+            required_runs[(context, integration_id)] = max(
+                candidates, key=lambda item: int(item["id"])
+            )
+    return required_runs, run_cache
+
+
+def require_verified_dependabot_head(
+    github: GitHub,
+    repo: str,
+    pull: dict[str, Any],
+    head_sha: str,
+    base_sha: str,
+) -> str:
+    """Reauthenticate one exact Dependabot head and its trusted eligibility."""
+    kind, _commit = authenticated_dependabot_commit(
+        github, repo, pull, head_sha, base_sha
+    )
+    check_runs = github.collection(
+        repo,
+        f"commits/{head_sha}/check-runs?filter=latest&per_page=100",
+        "check_runs",
+    )
+    identity = (DEPENDABOT_ELIGIBILITY_CONTEXT, GITHUB_ACTIONS_APP_ID)
+    selected, _ = trusted_required_check_runs(
+        github, repo, head_sha, {identity}, check_runs
+    )
+    check = selected.get(identity)
+    if (
+        check is None
+        or check.get("status") != "completed"
+        or check.get("conclusion") != "success"
+    ):
+        raise RuntimeError(
+            "Dependabot head: no trusted merge eligibility. Merge it manually."
+        )
+    return kind
+
+
+def require_verified_run(  # noqa: C901
+    github: GitHub,
+    repo: str,
+    head_sha: str,
+    integration_id: int,
+    *,
+    max_age_hours: float | None = None,
+    required_tier: str | None = None,
+    now: datetime | None = None,
+    check_runs: list[dict[str, Any]] | None = None,
+    durable: dict[str, Any] | None = None,
+    pull_base: dict[str, Any] | None = None,
+) -> dict[str, object]:
+    """Require fresh hosted execution evidence for one exact commit."""
+    available = (
+        check_runs
+        if check_runs is not None
+        else github.collection(
+            repo,
+            f"commits/{head_sha}/check-runs?filter=latest&per_page=100",
+            "check_runs",
+        )
+    )
+    identity = ("verify", integration_id)
+    selected, run_cache = trusted_required_check_runs(
+        github, repo, head_sha, {identity}, available, pull_base
+    )
+    check_run = selected.get(identity)
+    if check_run is None:
+        raise RuntimeError(
+            "Verify check: no trusted producer on the exact head. Rerun "
+            "'verify' on the exact head."
+        )
+    run_url = actions_run_url(str(check_run.get("details_url") or ""), repo)
+    run_id = int(run_url.rsplit("/", 1)[1])
+    workflow_run = run_cache[run_id]
+    commit = github.get(repo, f"git/commits/{head_sha}")
+    tree = commit.get("tree") if isinstance(commit, dict) else None
+    tree_sha = tree.get("sha") if isinstance(tree, dict) else None
+    if not isinstance(tree_sha, str):
+        raise RuntimeError(f"Exact-head Git tree: unavailable. {GH_RETRY}.")
+    jobs = github.collection(
+        repo,
+        f"actions/runs/{run_id}/jobs?filter=latest&per_page=100",
+        "jobs",
+    )
+    matching_jobs = [
+        job
+        for job in jobs
+        if job.get("html_url") == check_run.get("details_url")
+    ]
+    if len(matching_jobs) != 1:
+        raise RuntimeError(
+            "Trusted verify check: no unique Actions job. Rerun 'verify' on "
+            "the exact head."
+        )
+    job = matching_jobs[0]
+    annotations = (
+        github.pages(
+            repo,
+            f"check-runs/{check_run['id']}/annotations?per_page=100",
+        )
+        if verification_evidence.needs_route_annotations(job)
+        else []
+    )
+    source_evidence = None
+    source_ids = verification_evidence.evidence_source_ids(job, annotations)
+    if source_ids is not None:
+        source_kind, source_run_id, source_job_id, source_check_id = source_ids
+        source_check = github.get(repo, f"check-runs/{source_check_id}")
+        source_run = github.get(repo, f"actions/runs/{source_run_id}")
+        if not isinstance(source_check, dict) or not isinstance(
+            source_run, dict
+        ):
+            raise RuntimeError(
+                "Verification reuse source: unavailable. Rerun verify."
+            )
+        source_head = source_check.get("head_sha")
+        if not isinstance(source_head, str) or (
+            source_kind == "reuse" and source_head != head_sha
+        ):
+            raise RuntimeError(
+                "Verification reuse source: invalid head. Rerun verify."
+            )
+        source_cache = {source_run_id: source_run}
+        if not trusted_check_run_matches_context(
+            github,
+            repo,
+            source_head,
+            source_check,
+            "verify",
+            integration_id,
+            source_cache,
+        ):
+            raise RuntimeError(
+                "Verification reuse source: invalid producer. Rerun verify."
+            )
+        source_jobs = github.collection(
+            repo,
+            f"actions/runs/{source_run_id}/jobs?filter=latest&per_page=100",
+            "jobs",
+        )
+        matching_sources = [
+            source_job
+            for source_job in source_jobs
+            if source_job.get("id") == source_job_id
+            and source_job.get("html_url") == source_check.get("details_url")
+        ]
+        if len(matching_sources) != 1:
+            raise RuntimeError(
+                "Verification reuse source: no unique job. Rerun verify."
+            )
+        source_job = matching_sources[0]
+        source_commit = (
+            commit
+            if source_head == head_sha
+            else github.get(repo, f"git/commits/{source_head}")
+        )
+        source_tree = (
+            source_commit.get("tree")
+            if isinstance(source_commit, dict)
+            else None
+        )
+        source_tree_sha = (
+            source_tree.get("sha") if isinstance(source_tree, dict) else None
+        )
+        if not isinstance(source_tree_sha, str):
+            raise RuntimeError(
+                "Verification reuse source: tree unavailable. Rerun verify."
+            )
+        source_evidence = (
+            source_check,
+            source_run,
+            source_job,
+            source_tree_sha,
+        )
+    evidence = verification_evidence.validate_verification_job(
+        check_run,
+        workflow_run,
+        job,
+        repo=repo,
+        head_sha=head_sha,
+        tree_sha=tree_sha,
+        now=now,
+        max_age_hours=max_age_hours,
+        required_tier=required_tier,
+        source_evidence=source_evidence,
+        annotations=annotations,
+        commit_tree=lambda sha: commit_tree_sha(github, repo, sha),
+        full_command=(
+            "./.csarc/scripts/verify-template.sh"
+            if Path(".csarc/scripts/verify-template.sh").is_file()
+            else "./.csarc/scripts/verify"
+        ),
+    )
+    if pull_base is not None:
+        require_evidence_base(evidence, pull_base)
+    if durable is not None:
+        durable.clear()
+        durable.update(
+            hosted_payload(
+                evidence, workflow_run, job, check_run, integration_id
+            )
+        )
+    return evidence
+
+
+def evidence_time(value: object, label: str) -> str:
+    """Normalize a GitHub timestamp to the evidence `...Z` second form."""
+    return parse_time(value, label).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def hosted_payload(
+    evidence: dict[str, object],
+    workflow_run: dict[str, Any],
+    job: dict[str, Any],
+    check_run: dict[str, Any],
+    integration_id: int,
+) -> dict[str, Any]:
+    """Normalize derived hosted facts into one canonical evidence payload."""
+    repository = workflow_run.get("repository")
+    repository_id = (
+        repository.get("id") if isinstance(repository, dict) else None
+    )
+    labels = job.get("labels")
+    toolchain = evidence.get("toolchain")
+    scopes = evidence.get("scopes")
+    payload: dict[str, Any] = {
+        "schema_version": 1,
+        "trust": "github-hosted",
+        "success": True,
+        "conclusion": str(check_run.get("conclusion") or ""),
+        "repository": {
+            "full_name": str(evidence["repository"]),
+            **(
+                {"id": repository_id}
+                if type(repository_id) is int and repository_id > 0
+                else {}
+            ),
+        },
+        "head_sha": str(evidence["head_sha"]),
+        "tree_sha": str(evidence["tree_sha"]),
+        "base_ref": str(evidence.get("base") or ""),
+        "base_sha": str(evidence.get("base_sha") or ""),
+        "tier": str(evidence["tier"]),
+        "scopes": sorted(str(item) for item in scopes)
+        if isinstance(scopes, list)
+        else [],
+        "command": str(evidence["command"]),
+        "toolchain": sorted(str(item) for item in toolchain)
+        if isinstance(toolchain, list)
+        else [],
+        "runner_labels": sorted(str(item) for item in labels)
+        if isinstance(labels, list)
+        else [],
+        "executor": {
+            "kind": "github-hosted",
+            "id": f"{evidence['run_id']}/{workflow_run.get('run_attempt')}",
+            "run_id": evidence["run_id"],
+            "run_attempt": workflow_run.get("run_attempt"),
+            "job_id": evidence["job_id"],
+            "check_run_id": evidence["check_run_id"],
+            "app_id": integration_id,
+        },
+        "started_at": evidence_time(job.get("started_at"), "Verify start"),
+        "completed_at": evidence_time(
+            evidence.get("completed_at"), "Verify completion"
+        ),
+    }
+    if evidence.get("reused"):
+        payload["source"] = {
+            "run_id": evidence.get("source_run_id"),
+            "job_id": evidence.get("source_job_id"),
+            "check_run_id": evidence.get("source_check_run_id"),
+            "sync_main_sha": evidence.get("sync_main_sha") or "",
+        }
+    return payload
+
+
+def authoritative_check_runs(
+    check_runs: list[dict[str, Any]], head_sha: str
+) -> list[dict[str, Any]]:
+    """Keep the newest check for each strict GitHub App identity."""
+    candidate_runs = [
+        item for item in check_runs if item.get("head_sha") == head_sha
+    ]
+    identities: list[tuple[str, int, int]] = []
+    latest_ids: dict[tuple[str, int], int] = {}
+    for item in candidate_runs:
+        name = item.get("name")
+        check_id = item.get("id")
+        app = item.get("app")
+        app_id = app.get("id") if isinstance(app, dict) else None
+        if (
+            not isinstance(name, str)
+            or not name
+            or type(check_id) is not int
+            or check_id <= 0
+            or type(app_id) is not int
+            or app_id <= 0
+        ):
+            raise RuntimeError(
+                "Check run: malformed identity. Rerun the check in GitHub "
+                "Actions."
+            )
+        identity = (name, app_id)
+        identities.append((name, app_id, check_id))
+        latest_ids[identity] = max(latest_ids.get(identity, 0), check_id)
+    return [
+        item
+        for item, (name, app_id, check_id) in zip(
+            candidate_runs, identities, strict=True
+        )
+        if latest_ids[(name, app_id)] == check_id
+    ]
+
+
+def require_successful_checks(  # noqa: C901
+    github: GitHub,
+    repo: str,
+    head_sha: str,
+    contexts: set[tuple[str, int]],
+    quota_run_urls: set[str] | None = None,
+    durable: dict[str, Any] | None = None,
+    *,
+    pull_base: dict[str, Any] | None = None,
+    required_tier: str | None = None,
+) -> str:
+    """Require protected contexts to pass or have exact quota evidence."""
+    # Issue #1775: a merge binds every context and the `verify` evidence to
+    # the lease base (`pull_base`) and the merge tier.
+    check_runs = github.collection(
+        repo,
+        f"commits/{head_sha}/check-runs?filter=latest&per_page=100",
+        "check_runs",
+    )
+    authoritative_runs = authoritative_check_runs(check_runs, head_sha)
+    required_runs, _run_cache = trusted_required_check_runs(
+        github, repo, head_sha, contexts, check_runs, pull_base
+    )
+    statuses = github.collection(
+        repo,
+        f"commits/{head_sha}/status?per_page=100",
+        "statuses",
+        head_sha,
+    )
+    missing = [
+        (context, integration_id)
+        for context, integration_id in contexts
+        if (item := required_runs.get((context, integration_id))) is None
+        or item.get("status") != "completed"
+        or (
+            item.get("conclusion") != "success"
+            if context == "verify"
+            else item.get("conclusion") not in SUCCESSFUL_CHECK_CONCLUSIONS
+        )
+    ]
+    missing.sort()
+    for context, integration_id in contexts:
+        item = required_runs.get((context, integration_id))
+        if (
+            context == "verify"
+            and item is not None
+            and item.get("status") == "completed"
+            and item.get("conclusion") == "success"
+        ):
+            require_verified_run(
+                github,
+                repo,
+                head_sha,
+                integration_id,
+                required_tier=required_tier,
+                check_runs=check_runs,
+                durable=durable,
+                pull_base=pull_base,
+            )
+    if quota_run_urls:
+        non_quota_failures: set[str] = set()
+        for item in authoritative_runs:
+            name = str(item.get("name") or "unnamed check")
+            if item.get("status") != "completed":
+                non_quota_failures.add(name)
+                continue
+            if item.get("conclusion") in SUCCESSFUL_CHECK_CONCLUSIONS:
+                continue
+            if item.get("conclusion") != "failure":
+                non_quota_failures.add(name)
+                continue
+            try:
+                run_url = actions_run_url(
+                    str(item.get("details_url") or ""), repo
+                )
+            except RuntimeError:
+                non_quota_failures.add(name)
+                continue
+            if run_url not in quota_run_urls:
+                non_quota_failures.add(name)
+        non_quota_failures.update(
+            str(item.get("context") or "unnamed status")
+            for item in statuses
+            if item.get("state") in {"error", "failure"}
+        )
+        if non_quota_failures:
+            raise RuntimeError(
+                "Exact head: non-quota check failures: "
+                + ", ".join(sorted(non_quota_failures))
+                + ". Fix the failed jobs."
+            )
+    if not missing:
+        return "quota-fallback" if quota_run_urls else "success"
+    if quota_run_urls:
+        if any(context == "verify" for context, _integration_id in missing):
+            raise RuntimeError(
+                "Quota fallback: cannot replace trusted verify evidence. "
+                "Rerun verify."
+            )
+        for context, integration_id in missing:
+            failed_run = required_runs.get((context, integration_id))
+            if (
+                failed_run is None
+                or failed_run.get("status") != "completed"
+                or failed_run.get("conclusion") != "failure"
+            ):
+                break
+            run_url = actions_run_url(
+                str(failed_run.get("details_url") or ""), repo
+            )
+            if run_url not in quota_run_urls:
+                break
+        else:
+            return "quota-fallback"
+    raise RuntimeError(
+        "Required checks: not passed on the exact head: "
+        + ", ".join(context for context, _integration_id in missing)
+        + (
+            ". Checks from before the last base change do not count; push "
+            "a new commit"
+            if pull_base is not None and pull_base.get("changed_at")
+            else ""
+        )
+        + ". Wait for them to pass."
+    )
+
+
+def non_required_check_failures(
+    github: GitHub,
+    repo: str,
+    head_sha: str,
+    contexts: set[tuple[str, int]],
+) -> list[dict[str, str]]:
+    """List exact-head checks outside `contexts` that did not pass (#1661)."""
+    check_runs = github.collection(
+        repo,
+        f"commits/{head_sha}/check-runs?filter=latest&per_page=100",
+        "check_runs",
+    )
+    failures = {
+        (
+            str(item.get("name")),
+            str(item.get("conclusion") or item.get("status") or "unknown"),
+        )
+        for item in authoritative_check_runs(check_runs, head_sha)
+        if not any(
+            check_run_matches_context(item, context, integration_id)
+            for context, integration_id in contexts
+        )
+        and (
+            item.get("status") != "completed"
+            or item.get("conclusion") not in SUCCESSFUL_CHECK_CONCLUSIONS
+        )
+    }
+    statuses = github.collection(
+        repo,
+        f"commits/{head_sha}/status?per_page=100",
+        "statuses",
+        head_sha,
+    )
+    failures.update(
+        (
+            str(item.get("context") or "unnamed status"),
+            str(item.get("state") or "unknown"),
+        )
+        for item in statuses
+        if item.get("state") != "success"
+    )
+    return [
+        {"name": " ".join(name.split()), "conclusion": " ".join(state.split())}
+        for name, state in sorted(failures)
+    ]
+
+
+def actions_run_url(details_url: str, repo: str) -> str:
+    """Normalize an exact-repository Actions check URL to its run URL."""
+    parsed = urllib.parse.urlparse(details_url)
+    match = re.fullmatch(
+        rf"/{re.escape(repo)}/actions/runs/(\d+)(?:/job/\d+)?",
+        parsed.path,
+    )
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc.casefold() != "github.com"
+        or match is None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise RuntimeError(
+            "Failed check: no Actions run URL here. Rerun it in GitHub Actions."
+        )
+    return f"https://github.com/{repo}/actions/runs/{match.group(1)}"
