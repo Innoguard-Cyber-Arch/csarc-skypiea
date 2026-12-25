@@ -1,3 +1,10 @@
+<!-- csarc:product-icon -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/product-icon-dark.svg">
+  <img src="docs/assets/product-icon-light.svg" alt="csarc-skypiea" width="48" height="48">
+</picture>
+<!-- /csarc:product-icon -->
+
 # csarc-skypiea
 
 研究筆記協作的工具層：把蒐集來的文件（散落在大地上的城邦）整理成特定主題的研究（空島）。

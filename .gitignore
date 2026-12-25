@@ -54,3 +54,5 @@ htmlcov/
 *.egg-info/
 .eggs/
 build/
+
+.csarc/**/__pycache__/

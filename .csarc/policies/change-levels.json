@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "description": "Change levels (Issue #1595). The trusted base reads this file, never the candidate copy; a change takes the highest level of its paths. Patterns use / separators: ** matches any characters, * matches within one segment. trusted_executor.py adds its control files and this file as a governance floor.",
+  "security_docs": [
+    "AGENTS.md",
+    "SECURITY.md",
+    ".github/SECURITY.md",
+    "docs/ci-policy.md",
+    ".csarc/docs/ci-policy.md"
+  ],
+  "governance": [
+    "policies/**",
+    ".github/**",
+    ".githooks/**",
+    ".csarc/**",
+    "template/.csarc/scripts/**",
+    "template/.csarc/policies/**"
+  ],
+  "docs": ["docs/**", "**/*.md"],
+  "docs_exclude": ["template/**"],
+  "release_security": {
+    "description": "Security changes section of every version's notes (Issue #1602). A commit is listed when its squash message has a CSARC-Security trailer (the linked Issue's security risks), its Conventional Commit scope is in scopes or dependency_scopes, or it changes a path in paths, osv_exceptions, or dependency_paths. Patterns follow the rules above.",
+    "scopes": ["security", "secrets", "supply-chain", "vuln"],
+    "paths": [
+      "SECURITY.md",
+      ".github/SECURITY.md",
+      "template/SECURITY.md",
+      ".gitleaks.toml",
+      "zizmor.yml",
+      "policies/security-scanning.json",
+      ".csarc/policies/security-scanning.json",
+      "template/.csarc/policies/security-scanning.json"
+    ],
+    "osv_exceptions": ["**/osv-scanner.toml"],
+    "dependency_scopes": ["deps", "deps-dev"],
+    "dependency_paths": [
+      "**/uv.lock",
+      "**/pnpm-lock.yaml",
+      "**/package-lock.json",
+      "**/yarn.lock",
+      "**/go.sum",
+      "**/Cargo.lock"
+    ]
+  },
+  "audit_exceptions": {
+    "description": "Exception flags of the merged pull request report (Issue #1629). The report reads this object at its Git reference, only presents the flags, and never stops a merge or a release. A rule whose input is unknown counts as undetermined, not as an exception, except an unknown verification kind or authorization mode, which counts as missing. Authorization modes are the CSARC-Approval values and the delivery record modes; a mode in neither list counts as none. Config orders run from the strictest value, which an omitted key takes.",
+    "exceptions": {
+      "untraced": "The merge commit has no CSARC trailers.",
+      "missing-verification": "The verification kind is not in verified_kinds.",
+      "governance-without-authorization": "A governance-level change whose authorization mode is not in exact_head_authorization.",
+      "self-merge-without-review": "The author merged it with no independent review of the exact head.",
+      "governance-without-independent-review": "A governance-level change with no independent review of the exact head.",
+      "adr-without-independent-review": "A change to an adr_paths path with no independent review of the exact head."
+    },
+    "verified_kinds": ["hosted", "vm"],
+    "exact_head_authorization": ["comment", "review"],
+    "standing_rule_authorization": ["delegated", "delegation", "docs-sync", "self-merge"],
+    "adr_paths": ["docs/adr/**", "docs/decisions/**"],
+    "config": {
+      "path": ".csarc/config.yml",
+      "orders": {
+        "admin_bypass": ["off", "beta-only", "always"],
+        "copilot_review": ["off", "allowed"],
+        "governance_mode": ["managed", "observe"],
+        "self_hosted_fallback": ["off", "local"],
+        "verification_mode_private": ["hosted", "self-hosted", "local"],
+        "verification_mode_public": ["hosted", "local"]
+      },
+      "enables": ["delegate_normal_changes"],
+      "grants": ["single_writer_merger"]
+    }
+  }
+}
