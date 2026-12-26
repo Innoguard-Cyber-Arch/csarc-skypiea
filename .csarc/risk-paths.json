@@ -1,0 +1,11 @@
+{
+  "high_risk_tokens": [
+    ".csarc/config.yml",
+    ".csarc/risk-paths.json",
+    ".githooks/",
+    ".github/workflows",
+    "changelog",
+    "codeowners",
+    "security"
+  ]
+}
