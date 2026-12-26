@@ -3,7 +3,7 @@
 - **狀態：**Proposed
 - **日期：**2026-12-26
 - **來源 Issue：**[Issue #112](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/112)
-- **實作 PR：**無（只有文件；實作要另開 Milestone）
+- **實作 PR：**[PR #113](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/113)（只有文件；實作要另開 Milestone）
 - **關係：**修訂 [research-islands-and-local-gui](research-islands-and-local-gui.md) 的決定 1 與 4；補充 [workspaces](workspaces.md) 的決定 3、4 與 [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md)。不改變工作區的隔離規則、分級，也不改變本機 GUI 與 Three.js 的決定。
 
 ## 問題與限制
