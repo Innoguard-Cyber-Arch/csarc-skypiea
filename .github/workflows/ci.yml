@@ -1,14 +1,14 @@
 name: CI
 
 on:
-  pull_request_target:  # zizmor: ignore[dangerous-triggers]
+  pull_request:
     types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -21,17 +21,12 @@ permissions:
 jobs:
   verify:
     name: verify
-    # Temporary patch: fork guard from the template change that adds it; drop it when that template version is applied.
     if: >-
       ${{
-        (github.event_name != 'pull_request_target' ||
-        github.event.pull_request.head.repo.full_name == github.repository) &&
-        (
-        github.event_name != 'pull_request_target' ||
+        github.event_name != 'pull_request' ||
         github.event.action == 'ready_for_review' ||
         (github.event.action != 'converted_to_draft' &&
         github.event.pull_request.draft != true)
-        )
       }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -50,7 +45,7 @@ jobs:
       - name: Preserve the trusted verification policy
         id: trusted
         env:
-          GUIDED_RELEASE: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') }}
+          GUIDED_RELEASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') }}
         run: |
           mkdir -p "$RUNNER_TEMP/trusted-verification"
           cp .csarc/scripts/*.py .csarc/scripts/check-trusted-verification \
@@ -107,7 +102,7 @@ jobs:
             echo "route=ordinary"
             echo "clean=false"
           } >> "$GITHUB_OUTPUT"
-          if [[ "$EVENT_NAME" != "pull_request_target" || "$PR_HEAD" != sync/main-to-* ]]; then
+          if [[ "$EVENT_NAME" != "pull_request" || "$PR_HEAD" != sync/main-to-* ]]; then
             exit 0
           fi
           main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
@@ -144,7 +139,7 @@ jobs:
         id: plan
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
-          EVENT_NAME: ${{ github.event_name == 'pull_request_target' && 'pull_request' || github.event_name }}
+          EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           PR_DRAFT: ${{ github.event.pull_request.draft || false }}
@@ -201,7 +196,7 @@ jobs:
             echo "suite=$PATH_TIER" >> "$GITHUB_OUTPUT"
           fi
       - name: Validate same-PR release materialization
-        if: ${{ github.event_name == 'pull_request_target' && steps.sync.outputs.route == 'ordinary' && !startsWith(github.event.pull_request.head.ref, 'promote/m') && steps.release.outputs.ownership == 'csarc-owned' }}
+        if: ${{ github.event_name == 'pull_request' && steps.sync.outputs.route == 'ordinary' && !startsWith(github.event.pull_request.head.ref, 'promote/m') && steps.release.outputs.ownership == 'csarc-owned' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -227,7 +222,7 @@ jobs:
             "${checkpoint_args[@]}" \
             "${title_args[@]}"
       - name: Validate Milestone promotion version materialization
-        if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'promote/m') && steps.release.outputs.ownership == 'csarc-owned' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'promote/m') && steps.release.outputs.ownership == 'csarc-owned' }}
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RELEASE_LEVEL: ${{ steps.level.outputs.level }}
@@ -373,7 +368,7 @@ jobs:
           evidence="${evidence//'%'/'%25'}"
           printf '::notice title=Trusted verification route evidence::%s\n' "$evidence"
       - name: Validate the guided release candidate
-        if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') && steps.release.outputs.ownership == 'csarc-owned' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') && steps.release.outputs.ownership == 'csarc-owned' }}
         env:
           CSARC_PUBLISH_CANDIDATE_STATUS: "false"
           CSARC_RELEASE_CANDIDATE_BUNDLE: "false"
@@ -401,13 +396,13 @@ jobs:
             "$trusted/.csarc/scripts/verify-release-candidate" "$RUNNER_TEMP/release-pr.json"
 
       - name: Set up Python 3.14
-        if: ${{ steps.sync.outputs.clean != 'true' && ((steps.reuse.outputs.reuse != 'true' && (steps.effective.outputs.suite == 'full' || steps.plan.outputs.run_project == 'true' || steps.plan.outputs.run_osv == 'true')) || (github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') && steps.release.outputs.ownership == 'csarc-owned')) }}
+        if: ${{ steps.sync.outputs.clean != 'true' && ((steps.reuse.outputs.reuse != 'true' && (steps.effective.outputs.suite == 'full' || steps.plan.outputs.run_project == 'true' || steps.plan.outputs.run_osv == 'true')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') && steps.release.outputs.ownership == 'csarc-owned')) }}
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.14"
 
       - name: Set up uv 0.12.15
-        if: ${{ steps.sync.outputs.clean != 'true' && (steps.reuse.outputs.reuse != 'true' || (github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') && steps.release.outputs.ownership == 'csarc-owned')) }}
+        if: ${{ steps.sync.outputs.clean != 'true' && (steps.reuse.outputs.reuse != 'true' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') && steps.release.outputs.ownership == 'csarc-owned')) }}
         uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: false
@@ -437,7 +432,7 @@ jobs:
             "$entry_root/.csarc/scripts/verify-fast"
           fi
       - name: Package the guided release candidate
-        if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') && steps.release.outputs.ownership == 'csarc-owned' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'release/v') && steps.release.outputs.ownership == 'csarc-owned' }}
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           TRUSTED_PINS: ${{ steps.trusted.outputs.release_pins }}
