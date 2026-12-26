@@ -1,0 +1,15 @@
+{
+  "admins": [
+    "jachline28",
+    "matheme-justyn",
+    "wayhong0928"
+  ],
+  "developers": [
+    "EYarchJim",
+    "timmyen"
+  ],
+  "generated_at": "2026-12-09T04:42:18Z",
+  "schema_version": 1,
+  "source_commit": "c3de32f83d3f1f56d3b7b6b11315f6a955660718",
+  "testers": []
+}

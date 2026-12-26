@@ -37,6 +37,9 @@ required_checks:
 - verify
 - pr-policy
 - merge-check
+roster_snapshot:
+  path: roster/snapshot.json
+  sha256: c8da5962d77398113146824aa58aefd839a50104d03d08f1138f830852aecd97
 scheduled_checks: []
 schema_version: 2
 sdlc_profile: base
