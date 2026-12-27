@@ -235,7 +235,7 @@ function skyGroup(input, houseSize, places, smoke) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(input.links, 3));
     lines = new THREE.LineSegments(
-      geometry, new THREE.LineBasicMaterial({ color: 0x2f6fb3 }));
+      geometry, new THREE.LineBasicMaterial({ color: 0xe8590c }));
     group.add(lines);
   }
   // Smoke: all puffs of all plumes are one Points buffer; the color of each
@@ -308,10 +308,9 @@ export function createScene(container, layout, handlers, land = null, sky = null
 
   const byCode = new Map();
   const pickable = [];
-  // The land stands at the origin. The old islands keep their layout among
-  // themselves but move beside the land so that they do not overlap it.
+  // The land stands at the origin.
   const input = landInput(land);
-  let dx = 0;
+  const dx = 0;
   const labels = [];
   const labelLayer = document.createElement('div');
   const landHouses = new Map();
@@ -323,8 +322,6 @@ export function createScene(container, layout, handlers, land = null, sky = null
     for (const entry of input.houses) {
       entry.ids.forEach((id, i) => landHouses.set(id, { x: entry.x[i], z: entry.z[i], h: entry.height[i] }));
     }
-    const left = Math.min(...layout.islands.map((i) => i.center[0] - i.radius), 0);
-    dx = input.radius + 12 - (layout.islands.length ? left : 0);
     const nodes = labelNodes(input.labels, (tag) => document.createElement(tag));
     nodes.forEach((node, i) => {
       const name = input.labels[i].text;
@@ -389,18 +386,22 @@ export function createScene(container, layout, handlers, land = null, sky = null
     });
   }
   if (!input) container.append(labelLayer);
-  layout.islands.forEach((island, index) => {
-    const built = islandGroup(island, layout.sizes);
-    built.phase = index;
-    built.group.position.x += dx;
-    byCode.set(island.code, built);
-    scene.add(built.group);
-    pickable.push(...built.pickable);
-  });
-  for (const link of layout.bridges) {
-    const span = bridge(link);
-    span.position.x += dx;
-    scene.add(span);
+  // The workspace is the land and the sky islands. The old "a document is an
+  // island" scene is only a fallback when there is no land to draw.
+  if (!input) {
+    layout.islands.forEach((island, index) => {
+      const built = islandGroup(island, layout.sizes);
+      built.phase = index;
+      built.group.position.x += dx;
+      byCode.set(island.code, built);
+      scene.add(built.group);
+      pickable.push(...built.pickable);
+    });
+    for (const link of layout.bridges) {
+      const span = bridge(link);
+      span.position.x += dx;
+      scene.add(span);
+    }
   }
 
   setSky(sky);
@@ -441,7 +442,11 @@ export function createScene(container, layout, handlers, land = null, sky = null
   }
   function showIsland(code) {
     const built = byCode.get(code);
-    if (!built) return;
+    // With a land the old document islands are not drawn: fly to the sky island.
+    if (!built) {
+      showSkyIsland(code);
+      return;
+    }
     marker.visible = false;
     const r = built.island.radius;
     flyTo(built.group.position.clone().setY(0), new THREE.Vector3(0, r * 1.3, r * 1.7));

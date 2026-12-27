@@ -41,6 +41,7 @@ from csarc_skypiea.gui.server import (
     UnsatisfiableRangeError,
     byte_range,
 )
+from csarc_skypiea.sky import build_sky
 from csarc_skypiea.store import Classification, ContentStore, LocalBackend
 
 # Taken at import time, before the autouse fixture replaces them.
@@ -3068,3 +3069,182 @@ def test_land_can_zoom_and_filter_is_wired() -> None:
     root = Path(__file__).parents[1]
     readme = (root / "README.md").read_text(encoding="utf-8")
     assert "手動驗證大地的縮放、標籤與島的篩選" in readme
+
+
+# Issue #184: the sky islands must float over the land, not cover it. The data
+# is the real shape (three islands, eleven cards, one island builds on one),
+# with fake cards.
+
+
+def fixture_sky() -> tuple[
+    dict[str, Any], dict[str, tuple[float, float]], float
+]:
+    import test_layout as lay
+
+    layout = lay.lay_out_land(lay.SKY_CARDS, lay.SKY_TREE)
+    land = lay.spots(layout)
+    document = build_sky(
+        [
+            lay.sky_island("alpha", [0, 1, 2, 3]),
+            lay.sky_island("beta", [10, 11, 12, 13, 14]),
+            lay.sky_island("gamma", [20, 30], builds_on=("alpha",)),
+        ],
+        [],
+        land,
+        workspace="solo",
+        radius=layout["radius"],
+    )
+    return document, land, layout["radius"]
+
+
+def test_sky_islands_do_not_cover_the_land() -> None:
+    import math
+
+    document, land, edge = fixture_sky()
+    islands = document["islands"]
+    assert len(islands) == 3
+    for island in islands:
+        cx, cz = island["center"]
+        # Clearly smaller than the land, and high above it.
+        assert island["radius"] <= 0.4 * edge
+        assert island["height"] >= 8.0
+        # No house lies under the footprint of any island.
+        assert all(
+            math.hypot(x - cx, z - cz) > island["radius"]
+            for x, z in land.values()
+        )
+    # Together the islands cover a small part of the land's area.
+    area = sum(i["radius"] ** 2 for i in islands)
+    assert area <= 0.3 * edge**2
+    # Islands do not touch each other: they do not merge into one plate.
+    for n, one in enumerate(islands):
+        for other in islands[n + 1 :]:
+            gap = math.dist(one["center"], other["center"])
+            assert gap > one["radius"] + other["radius"]
+
+
+def test_sky_island_size_follows_the_cited_cards() -> None:
+    document, _, _ = fixture_sky()
+    size = {i["code"]: i["radius"] for i in document["islands"]}
+    assert size["beta"] > size["alpha"] > size["gamma"]
+    assert min(size.values()) >= 2.0
+
+
+def test_sky_bridge_joins_islands_that_are_apart() -> None:
+    import math
+
+    document, _, _ = fixture_sky()
+    (bridge,) = document["bridges"]
+    assert (bridge["newer"], bridge["older"]) == ("gamma", "alpha")
+    by_code = {i["code"]: i for i in document["islands"]}
+    # The bridge has a visible length, and the new island is higher.
+    assert math.dist(bridge["from"], bridge["to"]) > 1.0
+    assert by_code["gamma"]["height"] > by_code["alpha"]["height"]
+
+
+def test_scene_draws_no_old_document_islands_over_the_land() -> None:
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    body = scene.split("  if (!input) {\n    layout.islands.forEach", 1)[1]
+    assert "for (const link of layout.bridges)" in body.split("setSky(sky)")[0]
+    assert "oldIslands" not in scene
+
+
+def test_show_island_falls_back_to_the_sky_island() -> None:
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    body = scene.split("function showIsland(code) {", 1)[1].split(
+        "function showSkyIsland", 1
+    )[0]
+    # The old island is absent when a land is drawn: fly to the sky island.
+    assert "if (!built) {\n      showSkyIsland(code);\n      return;" in body
+
+
+# Issue #168 (relayout on a topic tree change): the links are made from the
+# land that the chosen tree gives, so a new tree gives new link ends.
+
+
+def sky_citing(ids: list[str]) -> dict[str, Any]:
+    """A sky with two islands that cite every id in ``ids``; fake data."""
+    doc = sky_doc(2, links=0)
+    for island in doc["islands"]:
+        island["cards"] = [
+            {"id": card, "weight": 1, "missing": False} for card in ids
+        ]
+    return doc
+
+
+LINK_BODY = (
+    "const i = m.skyInput(data.sky, data.land);"
+    "return { links: Array.from(i.links), count: i.linkCount,"
+    " cited: i.cited, missing: i.missing };"
+)
+
+
+@needs_node
+def test_relayout_updates_island_links(
+    mounted_servers: Callable[[bool], GuiServer],
+) -> None:
+    server = mounted_servers(True)
+    cookie = login(server)
+    lands = {
+        tree: api_json(server, cookie, f"/api/land?tree={tree}")
+        for tree in ("team", "me")
+    }
+    assert lands["team"]["houses"] != lands["me"]["houses"]
+    ids = sorted({h["id"] for land in lands.values() for h in land["houses"]})
+    sky = sky_citing(ids)
+    seen = {}
+    for tree, land in lands.items():
+        out = run_sky(LINK_BODY, {"sky": sky, "land": land})
+        places = {h["id"]: h for h in land["houses"]}
+        # Every link ends at the house of this land, never at the old tree's,
+        # in the order of the data.
+        want = [
+            (places[c]["x"], places[c]["z"])
+            for _island in range(2)
+            for c in ids
+            if c in places
+        ]
+        ends = [
+            (out["links"][n + 3], out["links"][n + 5])
+            for n in range(0, len(out["links"]), 6)
+        ]
+        assert out["count"] == len(want) == 2 * len(places)
+        assert out["cited"] == sorted(places)
+        assert ends == [
+            (pytest.approx(x, rel=1e-6), pytest.approx(z, rel=1e-6))
+            for x, z in want
+        ]
+        # A card that only the other tree has is a missing house here.
+        assert out["missing"] == 2 * (len(ids) - len(places))
+        seen[tree] = out
+    assert seen["team"]["links"] != seen["me"]["links"]
+    again = run_sky(LINK_BODY, {"sky": sky, "land": lands["me"]})
+    assert again == seen["me"]
+
+
+def test_relayout_on_tree_change_without_reload() -> None:
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "async function changeTree" in app
+    assert "onTree:" in app
+    # The tree choice builds the scene again from the new land and redraws
+    # the sky; only the other choices still reload the page.
+    body = app.split("async function changeTree", 1)[1].split("\n}\n", 1)[0]
+    assert "state.makeScene(" in body
+    assert "await showSky(null)" in body  # draws the sky of the new tree
+    assert "location.reload" not in body
+    mounts = (STATIC / "workspaces.js").read_text(encoding="utf-8")
+    assert "onTree" in mounts
+    root = Path(__file__).parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "手動驗證換主題樹後的重排" in readme
+
+
+def test_change_tree_places_the_sky_over_the_new_land() -> None:
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    body = app.split("async function changeTree() {", 1)[1].split("\n}\n", 1)[0]
+    # The sky is asked again with the new tree: the islands float over the
+    # rim of the land that is drawn, not over the land of the default tree.
+    assert "await showSky(null)" in body
+    skypath = app.split("function skyPath(", 1)[1].split("\n}\n", 1)[0]
+    assert "tree=${encodeURIComponent(state.tree)}" in skypath
+    assert "getJson(skyPath())" in app

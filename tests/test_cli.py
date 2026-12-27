@@ -55,6 +55,9 @@ ARGV_BY_COMMAND = {
             "paywall",
         ]
     ],
+    "source": [
+        ["source", "distribution", "w:greshake-2023-not-what-youve-signed"]
+    ],
     "scan": [["scan", "{folder}"]],
     "check": [["check"]],
     "inventory": [["inventory"]],
@@ -109,8 +112,10 @@ def test_output_starts_with_workspace(
     if "store" in args and DIGEST in args:
         before = args[: args.index("store") + 1]
         run(*before, "put", str(source), "--level", level)
-    if "mark-manual" in args:
-        before = args[: args.index("mark-manual")]
+    if "mark-manual" in args or "source" in args:
+        before = args[
+            : args.index("mark-manual" if "mark-manual" in args else "source")
+        ]
         run(*before, "intake", "2302.12173", "--level", level, http=fake_http)
     status, out, err = run(*args, http=fake_http)
     assert status == 0, err
@@ -580,6 +585,7 @@ WRITING = [
     ["intake", "2302.12173", "--level", "public"],
     ["fetch"],
     ["mark-manual", "w:x", "--reason", "paywall"],
+    ["source", "distribution", "w:x", "--version", "a", "--set", "none"],
     ["scan", "drop"],
     ["extract"],
     ["rag-manifest", "--output", "manifest.json"],
@@ -600,6 +606,7 @@ READING = [
     ["workspace"],
     ["search", "x"],
     ["queue"],
+    ["source", "distribution", "w:x"],
     ["check"],
     ["inventory"],
     ["text", "w:x", "1"],
