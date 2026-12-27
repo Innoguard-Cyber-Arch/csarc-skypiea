@@ -9,6 +9,7 @@ mounted, a request without it is refused, and none is guessed.
 Endpoint                Same function as
 ======================  ==========================================
 ``topic-assign``        :func:`csarc_skypiea.topics.assign_card`
+``topic-add``           :func:`csarc_skypiea.topics.add_topic`
 ``island-revise``       ``island revise``
 ``island-claim-add``    ``island claim add``
 ``island-claim-set``    ``island claim set``
@@ -39,7 +40,7 @@ from csarc_skypiea.commands.base import JSON_SCHEMA, Context
 from csarc_skypiea.commands.islands import run_report
 from csarc_skypiea.gui.data import GuiData
 from csarc_skypiea.islands import ISLAND_FILE, ISLANDS_DIR, IslandRepository
-from csarc_skypiea.topics import TOPICS_FILE, assign_card
+from csarc_skypiea.topics import TOPICS_FILE, add_topic, assign_card
 
 Body = Mapping[str, Any]
 
@@ -200,7 +201,8 @@ ISLAND_ENDPOINTS: Mapping[str, Callable[[Body], argparse.Namespace]] = {
     "island-build-on": _build_on,
     "island-cite": _cite,
 }
-ENDPOINTS = ("topic-assign", *ISLAND_ENDPOINTS)
+TOPIC_ENDPOINTS = ("topic-assign", "topic-add")
+ENDPOINTS = (*TOPIC_ENDPOINTS, *ISLAND_ENDPOINTS)
 
 
 def write(
@@ -220,9 +222,9 @@ def write(
     if endpoint not in ENDPOINTS:
         raise WriteError("Not found.", HTTPStatus.NOT_FOUND)
     target = _target(mounted, body)
-    if endpoint == "topic-assign":
+    if endpoint in TOPIC_ENDPOINTS:
         relative = (TOPICS_FILE,)
-        run = _assign_runner(*_assign_args(body))
+        run = _topic_runner(endpoint, body)
     else:
         args = ISLAND_ENDPOINTS[endpoint](body)
         relative = (ISLANDS_DIR, args.code, ISLAND_FILE)
@@ -240,7 +242,6 @@ def write(
 
 
 def _assign_args(body: Body) -> tuple[str, list[str]]:
-    _check_keys(body, ("card", "topics"))
     topics = body.get("topics")
     if not isinstance(topics, list) or not all(
         isinstance(item, str) for item in topics
@@ -273,12 +274,28 @@ def _island_runner(
     return run
 
 
-def _assign_runner(
-    card: str, topics: list[str]
+def _topic_runner(
+    endpoint: str, body: Body
 ) -> Callable[[GuiData], dict[str, Any] | None]:
-    def run(target: GuiData) -> dict[str, Any] | None:
-        card_ids = {c.id for c in CardRepository(target.notes).load_all()}
-        assign_card(target.notes, card, topics, card_ids)
+    if endpoint == "topic-assign":
+        _check_keys(body, ("card", "topics"))
+        card, topics = _assign_args(body)
+
+        def assign(target: GuiData) -> dict[str, Any] | None:
+            assign_card(target.notes, card, topics, _card_ids(target))
+            return None
+
+        return assign
+    _check_keys(body, ("parent", "id", "name"))
+    parent = _text(body, "parent", required=False)
+    ident, name = str(_text(body, "id")), str(_text(body, "name"))
+
+    def add(target: GuiData) -> dict[str, Any] | None:
+        add_topic(target.notes, parent, ident, name, _card_ids(target))
         return None
 
-    return run
+    return add
+
+
+def _card_ids(target: GuiData) -> set[str]:
+    return {c.id for c in CardRepository(target.notes).load_all()}

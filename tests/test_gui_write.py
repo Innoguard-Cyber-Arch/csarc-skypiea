@@ -1501,3 +1501,58 @@ def test_internal_address_rejected_after_a_name_changes_its_answer(
     client = netguard.PublicUrllibClient(timeout=5, lookup=lookup)
     with pytest.raises(NetworkError, match="internal"):
         client.get(f"http://rebind.example.test:{server.port}/api/workspace")
+
+
+# #156: the topic-add endpoint and the topics document of the GUI.
+
+
+def test_topic_add_endpoint_matches_cli_tree(
+    server: GuiServer, notes: Path
+) -> None:
+    (notes / "topics.yaml").write_text("# kept\n" + TOPICS, encoding="utf-8")
+    body = {"workspace": SOLO, "parent": "attacks", "id": "jb", "name": "JB"}
+    status, document = post(server, "/api/write/topic-add", body)
+    assert status == 200, document
+    assert document["files"] == ["topics.yaml"]
+    assert (notes / "topics.yaml").read_text("utf-8").startswith("# kept\n")
+    cookie = login_cookie(server)
+    gui = get_json(server, cookie, "/api/topics")
+    assert gui == cli_json(notes, "topics", "--json")
+    ids = [c["id"] for c in gui["topics"][0]["children"]]
+    assert ids == ["jb"]
+
+
+def test_topic_add_failure_names_the_reason(
+    server: GuiServer, notes: Path
+) -> None:
+    (notes / "topics.yaml").write_text(TOPICS, encoding="utf-8")
+    before = snapshot(notes)
+    body = {"workspace": SOLO, "id": "attacks", "name": "Again"}
+    status, document = post(server, "/api/write/topic-add", body)
+    assert status == 400
+    assert "more than once" in " ".join(document["problems"])
+    assert snapshot(notes) == before
+
+
+def login_cookie(server: GuiServer) -> str:
+    return session(server)
+
+
+def get_json(server: GuiServer, cookie: str, path: str) -> dict[str, Any]:
+    response, body = get_body(server, path, cookie)
+    assert response.status == 200, body
+    return json.loads(body)
+
+
+def test_assign_endpoint_keeps_comments(server: GuiServer, notes: Path) -> None:
+    (notes / "topics.yaml").write_text(
+        "# team notes\n" + TOPICS + "assign:\n  w:beta-2023: [attacks]  # x\n",
+        encoding="utf-8",
+    )
+    body = {"workspace": SOLO, "card": "w:alpha-2024", "topics": ["attacks"]}
+    status, document = post(server, "/api/write/topic-assign", body)
+    assert status == 200, document
+    text = (notes / "topics.yaml").read_text("utf-8")
+    assert "# team notes" in text
+    assert "# x" in text
+    assert "w:alpha-2024: [attacks]" in text
