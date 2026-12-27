@@ -49,6 +49,9 @@ class Context:
     # With several workspaces mounted, ``json`` adds its document here and
     # the caller prints one combined document.
     documents: list[dict[str, Any]] | None = None
+    # Every mounted workspace with its notes folder, for a command that
+    # serves them all (``gui``); empty for any other command.
+    mounted: tuple[tuple[Workspace, Path], ...] = ()
 
     def out(self, line: str) -> None:
         """Write one line to standard output."""
@@ -137,6 +140,8 @@ class Command:
         writes: Tells, for the parsed arguments, whether the action writes
             cards, notes, islands, store files, or a manifest. With several
             workspaces mounted, it needs a ``--target``.
+        serves_mounted: Whether the command takes every mounted workspace
+            itself (``gui``) instead of running once for each.
     """
 
     name: str
@@ -145,6 +150,7 @@ class Command:
     run: Callable[[Context, argparse.Namespace], int]
     reads_mounted: Callable[[argparse.Namespace], bool] = never
     writes: Callable[[argparse.Namespace], bool] = never
+    serves_mounted: bool = False
 
 
 def common_options() -> argparse.ArgumentParser:

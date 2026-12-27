@@ -48,12 +48,13 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, BinaryIO
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from csarc_skypiea.cards import CardError
 from csarc_skypiea.gui.data import PDF, FileRef, GuiData, NotFoundError
 from csarc_skypiea.gui.documents import ENDPOINTS as DOCUMENT_ENDPOINTS
 from csarc_skypiea.gui.documents import DocumentService
+from csarc_skypiea.gui.mounts import Mounts, TreeDeniedError
 from csarc_skypiea.gui.write import WriteError, write
 from csarc_skypiea.islands import CARD_ID, IslandError
 from csarc_skypiea.store import StoreError
@@ -232,6 +233,7 @@ class GuiServer(ThreadingHTTPServer):
         """
         self.data = data
         self.mounted = (data, *others)
+        self.mounts = Mounts(data.config, self.mounted)
         self.session = Session()
         self.documents = DocumentService()
         self.index = (STATIC / "index.html").read_bytes()
@@ -432,6 +434,8 @@ class GuiHandler(BaseHTTPRequestHandler):
     def _serve(self, path: str, query: Mapping[str, list[str]]) -> None:
         try:
             self._route(path, query)
+        except TreeDeniedError as error:
+            self._error(HTTPStatus.FORBIDDEN, str(error))
         except NotFoundError, IslandError:
             self._text(HTTPStatus.NOT_FOUND, NOT_FOUND)
         except (CardError, StoreError, OSError, ValueError) as error:
@@ -440,17 +444,25 @@ class GuiHandler(BaseHTTPRequestHandler):
             self._text(HTTPStatus.INTERNAL_SERVER_ERROR, SERVER_ERROR)
 
     def _route(self, path: str, query: Mapping[str, list[str]]) -> None:
-        data = self.server.data
+        mounts = self.server.mounts
+        data = mounts.data(_one(query, "workspace"))
         documents: dict[str, Callable[[], Mapping[str, Any]]] = {
             "/api/workspace": data.workspace_doc,
             "/api/topics": data.topics,
             "/api/islands": data.islands,
             "/api/layout": lambda: data.layout(_one(query, "as_of")),
-            "/api/land": data.land,
             "/api/sky": lambda: data.sky(_one(query, "as_of")),
             "/api/check": data.check,
             "/api/inventory": lambda: data.inventory(_one(query, "island")),
             "/api/queue": lambda: data.queue(_one(query, "island")),
+            "/api/workspaces": lambda: mounts.document(
+                _one(query, "tree"), _one(query, "write")
+            ),
+            "/api/land": lambda: (
+                data.land()
+                if _one(query, "tree") is None and "workspace" in query
+                else mounts.land(_one(query, "tree"))
+            ),
         }
         if path == "/":
             self._send(HTTPStatus.OK, self.server.index, CONTENT_TYPES[".html"])
@@ -467,22 +479,24 @@ class GuiHandler(BaseHTTPRequestHandler):
         elif path.startswith("/files/"):
             self._file(data.file(path.removeprefix("/files/")))
         elif path == "/cite":
-            self._cite(query)
+            self._cite(query, data)
         elif path.startswith(STATIC_PREFIX):
             self._static(unquote(path.removeprefix(STATIC_PREFIX)))
         else:
             self._text(HTTPStatus.NOT_FOUND, NOT_FOUND)
 
-    def _cite(self, query: Mapping[str, list[str]]) -> None:
+    def _cite(self, query: Mapping[str, list[str]], data: GuiData) -> None:
         """Redirect a citation to its PDF, at the cited page if any."""
         cited = _one(query, "ref")
         page = _one(query, "page")
-        digest = None if cited is None else self.server.data.cited_pdf(cited)
+        digest = None if cited is None else data.cited_pdf(cited)
         if digest is None:
             self._text(HTTPStatus.NOT_FOUND, NOT_FOUND)
             return
         anchor = f"#page={int(page)}" if page and page.isdigit() else ""
-        self._redirect(f"/files/{digest}{anchor}")
+        name = quote(data.workspace.name, safe="")
+        which = "" if data is self.server.data else f"?workspace={name}"
+        self._redirect(f"/files/{digest}{which}{anchor}")
 
     def _file(self, ref: FileRef | None) -> None:
         """Send a stored file, or the byte range that the request asks for."""
