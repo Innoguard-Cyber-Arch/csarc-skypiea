@@ -465,7 +465,8 @@ export function createScene(container, layout, handlers, land = null, sky = null
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
-  new ResizeObserver(resize).observe(container);
+  const observer = new ResizeObserver(resize);
+  observer.observe(container);
   resize();
   overview(true);
 
@@ -516,6 +517,14 @@ export function createScene(container, layout, handlers, land = null, sky = null
     },
     showIsland,
     showHouse,
+    // Stop drawing and remove the canvas; the caller builds a new scene.
+    dispose() {
+      renderer.setAnimationLoop(null);
+      observer.disconnect();
+      controls.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+    },
     showLandHouse,
     showSkyIsland,
     setSky,
