@@ -589,6 +589,12 @@ WRITING = [
     ["island", "conclude", "pi", "note.md"],
     ["island", "archive", "pi"],
     ["island", "reopen", "pi"],
+    ["island", "revise", "pi", "--add", "v:x@y"],
+    ["island", "claim", "add", "pi", "c1", "--text", "A."],
+    ["island", "claim", "set", "pi", "c1", "--text", "B."],
+    ["island", "claim", "retract", "pi", "c1"],
+    ["island", "build-on", "pi", "old"],
+    ["island", "cite", "pi", "notes/x.md"],
 ]
 READING = [
     ["workspace"],
