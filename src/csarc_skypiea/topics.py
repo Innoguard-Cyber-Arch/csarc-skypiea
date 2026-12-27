@@ -23,6 +23,7 @@ card is unclassified.
 This module does not touch the topics of an island (``island.yaml``).
 """
 
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -362,7 +363,8 @@ def dump_topics(tree: TopicTree) -> str:
     """Return the text of ``topics.yaml`` for ``tree``.
 
     The keys come in the order ``uses``, ``topics``, ``assign``. YAML
-    comments of an earlier file are not kept.
+    comments of an earlier file are not kept; :func:`assign_card` and
+    :func:`add_topic` do not call this for a file that has comments.
     """
 
     def node(topic: Topic) -> dict[str, object]:
@@ -390,14 +392,17 @@ def assign_card(
     """Set the topics of ``card`` in ``topics.yaml``; write only if valid.
 
     An empty ``topics`` removes the assignment. Only the ``assign`` of this
-    workspace changes; a tree named in ``uses`` is never written.
+    workspace changes; a tree named in ``uses`` is never written. The
+    comments of the file stay: only the lines of ``card`` change.
 
     Returns:
         The path that was written, or None when nothing changed.
 
     Raises:
         TopicsError: The file is not valid, or the new assignment is not:
-            the card or a topic is unknown. Nothing is written.
+            the card or a topic is unknown. Nothing is written. Also when
+            the file has comments and its ``assign`` is written in a style
+            that cannot be changed in place.
     """
     tree = load_topics(notes) or TopicTree()
     assign = dict(tree.assign)
@@ -416,4 +421,267 @@ def assign_card(
             "not be valid. Fix each listed problem.",
             tuple(problems),
         )
-    return write_atomic(notes / TOPICS_FILE, dump_topics(changed))
+    return _store(
+        notes,
+        changed,
+        lambda lines: _edit_assign(lines, card, wanted),
+    )
+
+
+def add_topic(
+    notes: Path,
+    parent: str | None,
+    ident: str,
+    name: str,
+    card_ids: Collection[str],
+    resolver: UsesResolver | None = None,
+) -> Path | None:
+    """Add topic ``ident`` under ``parent`` (top level if None).
+
+    The comments of the file stay. The tree of ``uses`` is never written,
+    so ``parent`` must be a topic of this workspace's own tree.
+
+    Returns:
+        The path that was written.
+
+    Raises:
+        TopicsError: The new tree would not be valid (an ID in use, no such
+            parent, too deep, an empty name), or the file has comments and
+            cannot be changed in place. Nothing is written.
+    """
+    tree = load_topics(notes) or TopicTree()
+    ident, name = ident.strip(), name.strip()
+    problems: list[str] = []
+    if not ident or not name:
+        problems.append(f"{TOPICS_FILE}: topics: give an ID and a name")
+    if parent is not None and parent not in topic_ids(tree.topics):
+        problems.append(
+            f"{TOPICS_FILE}: topics: '{parent}' is not a topic of this "
+            "workspace's own tree"
+        )
+    if problems:
+        raise TopicsError(
+            f"Topic '{ident}' was not added: fix each listed problem.",
+            tuple(problems),
+        )
+    changed = TopicTree(
+        _with_child(tree.topics, parent, Topic(ident, name)),
+        tree.assign,
+        tree.uses,
+    )
+    try:
+        parse_topics(dump_topics(changed))
+    except TopicsError as error:
+        raise TopicsError(
+            f"Topic '{ident}' was not added: the new '{TOPICS_FILE}' would "
+            "not be valid. Fix each listed problem.",
+            error.problems,
+        ) from None
+    problems = validate_topics(changed, card_ids, resolver)
+    if problems:
+        raise TopicsError(
+            f"Topic '{ident}' was not added: the new '{TOPICS_FILE}' would "
+            "not be valid. Fix each listed problem.",
+            tuple(problems),
+        )
+    return _store(
+        notes,
+        changed,
+        lambda lines: _edit_topics(lines, parent, ident, name),
+    )
+
+
+def _with_child(
+    topics: tuple[Topic, ...], parent: str | None, child: Topic
+) -> tuple[Topic, ...]:
+    if parent is None:
+        return (*topics, child)
+    return tuple(
+        Topic(t.id, t.name, (*t.children, child))
+        if t.id == parent
+        else Topic(t.id, t.name, _with_child(t.children, parent, child))
+        for t in topics
+    )
+
+
+_COMMENT = re.compile(r"(^|\s)#")
+
+
+def _store(
+    notes: Path,
+    changed: TopicTree,
+    edit: Callable[[list[str]], list[str] | None],
+) -> Path:
+    """Write ``changed``; keep the comments of the file as they are.
+
+    ``edit`` changes the lines of the old file in place and returns None if
+    it cannot. The result is used only if it reads back as ``changed``. A
+    file without comments may be dumped anew; one with comments is refused.
+    """
+    path = notes / TOPICS_FILE
+    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    lines = old.splitlines()
+    edited = edit(lines) if old.strip() else None
+    if edited is not None:
+        text = "\n".join(edited) + "\n"
+        try:
+            if parse_topics(text) == changed:
+                return write_atomic(path, text)
+        except TopicsError:
+            pass
+    if any(_COMMENT.search(line) for line in lines):
+        raise TopicsError(
+            f"'{TOPICS_FILE}' was not changed: it has comments, and this "
+            "change cannot be made without losing them. Edit the file by "
+            "hand.",
+        )
+    return write_atomic(path, dump_topics(changed))
+
+
+def _scalar(value: str) -> str:
+    dumped = yaml.safe_dump(
+        value, allow_unicode=True, default_flow_style=True, width=10_000
+    )
+    return dumped.removesuffix("\n...\n").removesuffix("\n")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _block_end(lines: list[str], start: int, indent: int) -> int:
+    """Return the index after the last content line indented past ``indent``."""
+    end = start + 1
+    for index in range(start + 1, len(lines)):
+        stripped = lines[index].strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if _indent(lines[index]) <= indent:
+            break
+        end = index + 1
+    return end
+
+
+def _content_end(lines: list[str], start: int, end: int) -> int:
+    """Return ``end`` moved up past trailing blank and comment lines."""
+    where = end
+    while where > start + 1 and (
+        not lines[where - 1].strip()
+        or lines[where - 1].lstrip().startswith("#")
+    ):
+        where -= 1
+    return where
+
+
+def _top_key(lines: list[str], key: str) -> int | None:
+    for index, line in enumerate(lines):
+        if re.fullmatch(rf"{key}:\s*(#.*)?", line):
+            return index
+    return None
+
+
+def _edit_assign(
+    lines: list[str], card: str, wanted: tuple[str, ...]
+) -> list[str] | None:
+    value = "[" + ", ".join(_scalar(i) for i in wanted) + "]"
+    start = _top_key(lines, "assign")
+    if start is None:
+        if not wanted or _top_key_any(lines, "assign"):
+            return None
+        return [*lines, "assign:", f"  {card}: {value}"]
+    end = _block_end(lines, start, 0)
+    entry = re.compile(
+        rf"(\s+)([\"']?){re.escape(card)}\2:\s*(\[[^\]#]*\])?(\s*)(#.*)?"
+    )
+    for index in range(start + 1, end):
+        found = entry.fullmatch(lines[index])
+        if found is None:
+            continue
+        if found.group(3) is None:
+            return None
+        if not wanted:
+            return [*lines[:index], *lines[index + 1 :]]
+        tail = f"{found.group(4)}{found.group(5)}" if found.group(5) else ""
+        key = f"{found.group(1)}{found.group(2)}{card}{found.group(2)}"
+        return [*lines[:index], f"{key}: {value}{tail}", *lines[index + 1 :]]
+    if not wanted:
+        return None
+    pad = next(
+        (
+            " " * _indent(line)
+            for line in lines[start + 1 : end]
+            if line.strip() and not line.strip().startswith("#")
+        ),
+        "  ",
+    )
+    where = _content_end(lines, start, end)
+    return [*lines[:where], f"{pad}{card}: {value}", *lines[where:]]
+
+
+def _top_key_any(lines: list[str], key: str) -> bool:
+    return any(line.startswith(f"{key}:") for line in lines)
+
+
+def _edit_topics(
+    lines: list[str], parent: str | None, ident: str, name: str
+) -> list[str] | None:
+    if parent is None:
+        start = _top_key(lines, "topics")
+        if start is None:
+            if _top_key_any(lines, "topics"):
+                return None
+            return [*lines, "topics:", *_item(2, ident, name)]
+        end = _block_end(lines, start, 0)
+        dashes = [
+            _indent(line)
+            for line in lines[start + 1 : end]
+            if line.lstrip().startswith("- ")
+        ]
+        pad = min(dashes) if dashes else 2
+        return _insert(lines, start, end, _item(pad, ident, name))
+    start = _topic_line(lines, parent)
+    if start is None:
+        return None
+    dash = _indent(lines[start])
+    end = _block_end(lines, start, dash)
+    key = " " * (dash + 2)
+    for index in range(start + 1, end):
+        if re.fullmatch(rf"{key}children:\s*(#.*)?", lines[index]):
+            kids_end = _block_end(lines, index, dash + 2)
+            if kids_end == index + 1:
+                return None
+            kids = [
+                _indent(line)
+                for line in lines[index + 1 : kids_end]
+                if line.lstrip().startswith("- ")
+            ]
+            pad = min(kids) if kids else dash + 4
+            return _insert(lines, index, kids_end, _item(pad, ident, name))
+        if lines[index].startswith(f"{key}children:"):
+            return None
+    return _insert(
+        lines,
+        start,
+        end,
+        [f"{key}children:", *_item(dash + 4, ident, name)],
+    )
+
+
+def _topic_line(lines: list[str], ident: str) -> int | None:
+    match = re.compile(rf"(\s*)-\s+id:\s*([\"']?){re.escape(ident)}\2\s*(#.*)?")
+    for index, line in enumerate(lines):
+        if match.fullmatch(line):
+            return index
+    return None
+
+
+def _item(pad: int, ident: str, name: str) -> list[str]:
+    space = " " * pad
+    return [f"{space}- id: {_scalar(ident)}", f"{space}  name: {_scalar(name)}"]
+
+
+def _insert(
+    lines: list[str], start: int, end: int, new: list[str]
+) -> list[str]:
+    where = _content_end(lines, start, end)
+    return [*lines[:where], *new, *lines[where:]]

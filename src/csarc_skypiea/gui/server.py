@@ -52,6 +52,8 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from csarc_skypiea.cards import CardError
 from csarc_skypiea.gui.data import PDF, FileRef, GuiData, NotFoundError
+from csarc_skypiea.gui.documents import ENDPOINTS as DOCUMENT_ENDPOINTS
+from csarc_skypiea.gui.documents import DocumentService
 from csarc_skypiea.gui.mounts import Mounts, TreeDeniedError
 from csarc_skypiea.gui.write import WriteError, write
 from csarc_skypiea.islands import CARD_ID, IslandError
@@ -233,6 +235,7 @@ class GuiServer(ThreadingHTTPServer):
         self.mounted = (data, *others)
         self.mounts = Mounts(data.config, self.mounted)
         self.session = Session()
+        self.documents = DocumentService()
         self.index = (STATIC / "index.html").read_bytes()
         self.csp = content_security_policy(self.index)
         super().__init__((LOOPBACK, port), GuiHandler)
@@ -381,7 +384,13 @@ class GuiHandler(BaseHTTPRequestHandler):
 
     def _write(self, endpoint: str, body: dict[str, Any]) -> None:
         try:
-            self._json(write(self.server.mounted, endpoint, body))
+            if endpoint in DOCUMENT_ENDPOINTS:
+                answer = self.server.documents.handle(
+                    self.server.mounted, endpoint, body
+                )
+            else:
+                answer = write(self.server.mounted, endpoint, body)
+            self._json(answer)
         except WriteError as error:
             self._error(error.status, str(error), error.problems)
         except (IslandError, TopicsError, CardError) as error:
@@ -439,6 +448,7 @@ class GuiHandler(BaseHTTPRequestHandler):
         data = mounts.data(_one(query, "workspace"))
         documents: dict[str, Callable[[], Mapping[str, Any]]] = {
             "/api/workspace": data.workspace_doc,
+            "/api/topics": data.topics,
             "/api/islands": data.islands,
             "/api/layout": lambda: data.layout(_one(query, "as_of")),
             "/api/check": data.check,

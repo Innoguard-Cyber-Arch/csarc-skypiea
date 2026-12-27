@@ -3,6 +3,7 @@
 // innerHTML. The panels only show the API documents; they compute nothing
 // that the CLI does not print.
 
+import { buildOnForm, topicForms } from './edit.js';
 import { claimsTab, reportHeader, reportTabs, revisionsTab } from './reports.js';
 
 export const STATE_LABELS = {
@@ -177,6 +178,10 @@ function header(view, ctx) {
     reportHeader(island, STATUS_LABELS[island.status] ?? island.status,
       ctx.knownIslands, ctx.onSelectIsland),
     progressBar(progress));
+  const buildOn = ctx.edit
+    ? buildOnForm(ctx.edit, island.code, ctx.islands ?? [], island.builds_on ?? [])
+    : null;
+  if (buildOn) box.append(buildOn);
   if (progress.review_due) {
     box.append(el('p', { className: 'badge', text: `該檢視了（下次 ${progress.next_review}）` }));
   }
@@ -400,7 +405,7 @@ function progressTab(ctx) {
 }
 
 export function renderTownHall(panel, ctx) {
-  const extra = reportTabs(ctx.view.island);
+  const extra = reportTabs(ctx.view.island, Boolean(ctx.edit));
   // A tab that this island does not have falls back to the first one.
   const tab = [...TABS, ...extra].some(([key]) => key === ctx.tab) ? ctx.tab : TABS[0][0];
   const body = {
@@ -447,7 +452,7 @@ export function renderCheck(doc) {
 
 // The card detail (right column).
 
-export function renderDetail(card, house, missingId) {
+export function renderDetail(card, house, missingId, editing = null) {
   const pane = document.getElementById('detail');
   pane.replaceChildren(el('h2', { text: '詳細資料' }));
   if (!card && !missingId) {
@@ -494,6 +499,7 @@ export function renderDetail(card, house, missingId) {
       version.fetch_status ? el('p', { className: 'badge', text: version.fetch_status }) : null,
       files));
   }
+  if (editing) pane.append(topicForms(editing.edit, editing.topics, card.id));
   pane.append(el('h3', { text: `引用它的筆記（${card.cited_by.length}）` }));
   if (card.cited_by.length === 0) pane.append(emptyText('還沒有筆記引用它。'));
   const rows = el('ul');
