@@ -244,6 +244,12 @@ def configure_fetch(parser: argparse.ArgumentParser) -> None:
         help="cards to fetch; default: every candidate card",
     )
     parser.add_argument(
+        "--accept-new-hash",
+        action="store_true",
+        help="accept a file whose sha256 differs from the card, and note "
+        "the old hash on the card",
+    )
+    parser.add_argument(
         "--missing",
         action="store_true",
         help="restore store files that downloaded cards record but the "
@@ -272,17 +278,23 @@ class FetchItem:
 
     Attributes:
         id: The card ID.
-        outcome: ``downloaded``, ``manual-download``, or ``retry``. A
-            ``retry`` card was not saved; run ``fetch`` again later.
+        outcome: ``downloaded``, ``manual-download``, ``retry``, or
+            ``hash-changed``. A ``retry`` or ``hash-changed`` card was
+            not saved; run ``fetch`` again later, or with
+            ``--accept-new-hash``.
         address: The ``sha256:<hex>`` address of the stored PDF, or
             ``None``.
         notes: What each attempt found.
+        old_addresses: The recorded addresses of a ``hash-changed`` file.
+        new_address: The address of the file that differs, or ``None``.
     """
 
     id: str
     outcome: str
     address: str | None
     notes: list[str]
+    old_addresses: list[str]
+    new_address: str | None
 
 
 @dataclass(frozen=True)
@@ -296,6 +308,8 @@ def fetch(
     ctx: Context,
     wanted: list[str],
     report: Callable[[FetchItem], None] | None = None,
+    *,
+    accept_new_hash: bool = False,
 ) -> FetchReport:
     """Download open PDFs; mark cards without one for manual download.
 
@@ -309,11 +323,24 @@ def fetch(
     stores = ctx.primary_stores()
     items = []
     for card in targets:
-        result = fetch_card(card, ctx.http, stores, now=utc_now())
-        if result.outcome != "retry":
+        result = fetch_card(
+            card,
+            ctx.http,
+            stores,
+            now=utc_now(),
+            accept_new_hash=accept_new_hash,
+        )
+        if result.outcome not in ("retry", "hash-changed"):
             repository.save(card)
         address = None if result.stored is None else result.stored.address
-        item = FetchItem(card.id, result.outcome, address, list(result.notes))
+        item = FetchItem(
+            card.id,
+            result.outcome,
+            address,
+            list(result.notes),
+            list(result.old_addresses),
+            result.new_address,
+        )
         items.append(item)
         if report is not None:
             report(item)
@@ -321,6 +348,15 @@ def fetch(
 
 
 def _say_fetch(ctx: Context, item: FetchItem) -> None:
+    if item.outcome == "hash-changed":
+        ctx.err(
+            f"ERROR: Card '{item.id}' was not changed: the downloaded file "
+            "has another sha256 than the card records."
+        )
+        for note in item.notes:
+            # message-pattern: allow X5 one line of the fetch report
+            ctx.err(f"  {note}")
+        return
     if item.outcome == "retry":
         ctx.err(
             f"WARNING: Card '{item.id}' was not fetched: a request "
@@ -427,14 +463,21 @@ def run_fetch(ctx: Context, args: argparse.Namespace) -> int:
     """Download open PDFs; mark cards without one for manual download."""
     if args.missing:
         return _run_restore(ctx, args)
+    accept = args.accept_new_hash
     if args.json:
-        result = fetch(ctx, args.cards)
+        result = fetch(ctx, args.cards, accept_new_hash=accept)
         ctx.json(result)
     else:
-        result = fetch(ctx, args.cards, partial(_say_fetch, ctx))
+        result = fetch(
+            ctx,
+            args.cards,
+            partial(_say_fetch, ctx),
+            accept_new_hash=accept,
+        )
         if not result.cards:
             ctx.out("NOTICE: No candidate cards to fetch.")
-    return 1 if any(item.outcome == "retry" for item in result.cards) else 0
+    failed = ("retry", "hash-changed")
+    return 1 if any(item.outcome in failed for item in result.cards) else 0
 
 
 # queue and mark-manual.
