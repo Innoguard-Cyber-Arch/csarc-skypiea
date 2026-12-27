@@ -58,7 +58,7 @@ csarc-skypiea --workspace me island list                     # 只掛載一個
 
 - 掛載多個工作區時，第一行是 `workspaces: me, team`，`island list` 與 `check` 的每一行輸出都以 `[<工作區>] ` 開頭，標明來自哪個工作區。加 `--json` 時輸出一份 JSON：`{"schema": 1, "workspaces": [...]}`，每個工作區一份文件，各有自己的 `workspace`。只掛載一個工作區時，輸出與以前位元組相同。
 - 掛載多個工作區時，每個工作區都要有 `path`，也不能用 `--notes`。
-- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`、`revise`、`claim add|set|retract`、`build-on`、`cite`。
+- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`source distribution --set`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`、`revise`、`claim add|set|retract`、`build-on`、`cite`。
 - `--target` 必須是已掛載的工作區之一，之後指令只作用在那一個工作區（第一行是 `workspace: <名稱>`）。其他不支援掛載多個工作區的讀取類指令也一樣要用 `--target`；只掛載一個工作區時，不需要也不改變輸出。
 
 ```bash
@@ -121,6 +121,7 @@ csarc-skypiea fetch
 csarc-skypiea queue --markdown manual-downloads.md
 csarc-skypiea mark-manual w:<短碼> --reason paywall --note "出版社付費"
 csarc-skypiea scan ~/Downloads/papers
+csarc-skypiea source distribution w:<短碼> --version published
 ```
 
 - `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
@@ -132,6 +133,18 @@ csarc-skypiea scan ~/Downloads/papers
 - `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。已經存了其他版本、但有版本記了 `fetch_status` 的作品，另列在 `blocked-version` 一組，建議檔名是 `<短碼>@<版本標記>.pdf`，`scan` 會把檔案存到那個版本。
 - 待人工下載的卡用 `manual_reason` 記原因，`manual_note` 記自由文字說明。原因只有四種：`paywall`（需要付費）、`login-required`（要登入或機構帳號）、`not-found`（找不到任何版本）、`fetch-blocked`（網站擋自動下載，人可以手動拿）。`fetch` 依結果自動填：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；完全沒有開放版本、但有 DOI 是 `paywall`；其他是 `not-found`。已經有原因的卡不會被覆蓋。
 - `mark-manual <作品 ID> --reason paywall --note "..."` 由人設定或修改原因。檔案存進 store 後，原因和說明會清掉。
+- 來源卡的每個版本有選填欄位 `distribution`，記公開層可以看到什麼（[hosted-service-and-public-demo](docs/adr/hosted-service-and-public-demo.md) 決定 2）。值只有四種：`note-only`（只有書目與筆記）、`capture-public`（網頁擷取，擁有者判斷可以展示）、`open-license`（原文有開放授權）、`none`（連書目都不公開）。沒有這個欄位等同 `note-only`，舊卡不用改，`check` 照常通過；其他的值，`check` 會拒絕，並指出卡與版本。這個欄位是擁有者的聲明，工具不查證，也不做任何匯出。
+- `capture-public` 與 `open-license` 要有 `distribution_basis`，否則 `check` 回報錯誤。內容是 `license`（授權名稱，`open-license` 必填）、`url`（依據網址）、`date`（判斷日期，`YYYY-MM-DD`）、`decided_by`（判斷者），例如：
+
+  ```yaml
+  distribution: "open-license"
+  distribution_basis:
+    license: "CC-BY-4.0"
+    url: "https://example.org/terms"
+    date: "2026-12-01"
+    decided_by: "Ada Example"
+  ```
+- `source distribution <作品 ID> [--version <標記>]` 列出版本的值（沒設定的標示 `(default)`），加 `--json` 輸出 JSON。`--version <標記> --set <值>` 設定一個版本；`capture-public` 與 `open-license` 要同時給 `--url`、`--by`（`open-license` 還要 `--license`），`--date` 不給就用今天（UTC），缺少依據就拒絕、不改卡。設成 `note-only` 或 `none` 時，舊的依據一併移除。每設定一次，就在筆記 repo 的 `audit/distribution.jsonl` 加一行紀錄（時間、卡、版本、舊值、新值、依據），先寫紀錄再改卡；變更本身仍走 PR 審查。
 - `scan` 讀資料夾裡的 PDF，先用檔名（`<短碼>.pdf` 或 `<短碼>@<版本標記>.pdf`）對卡，再用 PDF 的標題資訊或第一頁文字對卡。對不上或同時對到好幾張卡時，只列出來，不猜。
 - 卡的狀態有五種：`candidate`（候選）、`manual-download`（待人工下載）、`downloaded`（已下載）、`noted`（已寫筆記）、`rejected`（不採用）。
 - 對外請求只帶通用的 User-Agent，不送 email、帳號或 cookie。

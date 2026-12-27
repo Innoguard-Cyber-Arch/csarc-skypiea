@@ -27,6 +27,7 @@ COMMANDS: tuple[Command, ...] = (
     sources.QUEUE,
     sources.MARK_MANUAL,
     sources.SCAN,
+    sources.SOURCE,
     notes.CHECK,
     notes.INVENTORY,
     notes.EXTRACT,
