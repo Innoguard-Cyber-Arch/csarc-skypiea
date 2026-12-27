@@ -49,6 +49,14 @@ const state = {
 const panel = () => document.getElementById('panel');
 
 // The land of the chosen topic tree; the tree is the owner's choice.
+// The sky floats over the land of the chosen tree, so it is asked with it.
+function skyPath(asOf = null) {
+  const parts = [];
+  if (state.tree) parts.push(`tree=${encodeURIComponent(state.tree)}`);
+  if (asOf !== null) parts.push(`as_of=${encodeURIComponent(asOf)}`);
+  return `/api/sky${parts.length ? `?${parts.join('&')}` : ''}`;
+}
+
 function landPath() {
   return state.tree ? `/api/land?tree=${encodeURIComponent(state.tree)}` : '/api/land';
 }
@@ -105,7 +113,7 @@ async function saved(doc) {
     getJson('/api/layout'),
     getJson('/api/topics'),
     getJson(landPath()),
-    getJson('/api/sky').catch(() => null),
+    getJson(skyPath()).catch(() => null),
   ]);
   Object.assign(state, { islands, layout, topics, land, sky });
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
@@ -232,8 +240,7 @@ async function replay(code, date) {
 // Show the sky at one revision, or the latest sky. The land does not change;
 // only the islands, links, and marked houses are replaced.
 async function showSky(asOf) {
-  const query = asOf === null ? '' : `?as_of=${encodeURIComponent(asOf)}`;
-  const response = await fetch(api(`/api/sky${query}`), { credentials: 'same-origin' });
+  const response = await fetch(api(skyPath(asOf)), { credentials: 'same-origin' });
   if (response.ok) {
     state.sky = await response.json();
     drawSky();
@@ -371,7 +378,26 @@ async function showMounts() {
   await land(doc.active_tree?.id ?? null);
   // A write goes to the one chosen workspace; none chosen, no write.
   state.workspace = doc.write.writable ? doc.write.target : null;
-  renderMounts(doc, { onChange: () => location.reload(), treeError });
+  renderMounts(doc, {
+    onChange: () => location.reload(),
+    onTree: () => changeTree().catch(showError),
+    treeError,
+  });
+}
+
+// A new topic tree: read its land, build the scene again from it and draw the
+// sky over it, so the links end at the new places. Nothing is moved or kept:
+// every place comes from the data of the chosen tree.
+async function changeTree() {
+  await showMounts();
+  cardLabels.clear();
+  if (!state.makeScene) return;
+  state.scene?.dispose();
+  state.scene = state.makeScene(state.layout, state.land);
+  // The islands are placed over the land: ask for the sky of the new tree.
+  state.replay = null;
+  await showSky(null);
+  if (state.island) state.scene.showIsland(state.island);
 }
 
 function choiceQuery() {
@@ -424,7 +450,7 @@ async function main() {
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
-    getJson('/api/sky').catch(() => null),
+    getJson(skyPath()).catch(() => null),
   ]);
   const land = state.land;
   Object.assign(state, { islands, layout, topics, sky });

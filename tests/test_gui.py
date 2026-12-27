@@ -2927,3 +2927,95 @@ def test_show_island_falls_back_to_the_sky_island() -> None:
     )[0]
     # The old island is absent when a land is drawn: fly to the sky island.
     assert "if (!built) {\n      showSkyIsland(code);\n      return;" in body
+
+
+# Issue #168 (relayout on a topic tree change): the links are made from the
+# land that the chosen tree gives, so a new tree gives new link ends.
+
+
+def sky_citing(ids: list[str]) -> dict[str, Any]:
+    """A sky with two islands that cite every id in ``ids``; fake data."""
+    doc = sky_doc(2, links=0)
+    for island in doc["islands"]:
+        island["cards"] = [
+            {"id": card, "weight": 1, "missing": False} for card in ids
+        ]
+    return doc
+
+
+LINK_BODY = (
+    "const i = m.skyInput(data.sky, data.land);"
+    "return { links: Array.from(i.links), count: i.linkCount,"
+    " cited: i.cited, missing: i.missing };"
+)
+
+
+@needs_node
+def test_relayout_updates_island_links(
+    mounted_servers: Callable[[bool], GuiServer],
+) -> None:
+    server = mounted_servers(True)
+    cookie = login(server)
+    lands = {
+        tree: api_json(server, cookie, f"/api/land?tree={tree}")
+        for tree in ("team", "me")
+    }
+    assert lands["team"]["houses"] != lands["me"]["houses"]
+    ids = sorted({h["id"] for land in lands.values() for h in land["houses"]})
+    sky = sky_citing(ids)
+    seen = {}
+    for tree, land in lands.items():
+        out = run_sky(LINK_BODY, {"sky": sky, "land": land})
+        places = {h["id"]: h for h in land["houses"]}
+        # Every link ends at the house of this land, never at the old tree's,
+        # in the order of the data.
+        want = [
+            (places[c]["x"], places[c]["z"])
+            for _island in range(2)
+            for c in ids
+            if c in places
+        ]
+        ends = [
+            (out["links"][n + 3], out["links"][n + 5])
+            for n in range(0, len(out["links"]), 6)
+        ]
+        assert out["count"] == len(want) == 2 * len(places)
+        assert out["cited"] == sorted(places)
+        assert ends == [
+            (pytest.approx(x, rel=1e-6), pytest.approx(z, rel=1e-6))
+            for x, z in want
+        ]
+        # A card that only the other tree has is a missing house here.
+        assert out["missing"] == 2 * (len(ids) - len(places))
+        seen[tree] = out
+    assert seen["team"]["links"] != seen["me"]["links"]
+    again = run_sky(LINK_BODY, {"sky": sky, "land": lands["me"]})
+    assert again == seen["me"]
+
+
+def test_relayout_on_tree_change_without_reload() -> None:
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "async function changeTree" in app
+    assert "onTree:" in app
+    # The tree choice builds the scene again from the new land and redraws
+    # the sky; only the other choices still reload the page.
+    body = app.split("async function changeTree", 1)[1].split("\n}\n", 1)[0]
+    assert "state.makeScene(" in body
+    assert "await showSky(null)" in body  # draws the sky of the new tree
+    assert "location.reload" not in body
+    mounts = (STATIC / "workspaces.js").read_text(encoding="utf-8")
+    assert "onTree" in mounts
+    root = Path(__file__).parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "手動驗證換主題樹後的重排" in readme
+
+
+def test_change_tree_places_the_sky_over_the_new_land() -> None:
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    body = app.split("async function changeTree() {", 1)[1].split("\n}\n", 1)[0]
+    # The sky is asked again with the new tree: the islands float over the
+    # rim of the land that is drawn, not over the land of the default tree.
+    assert "await showSky(null)" in body
+    skypath = app.split("function skyPath(", 1)[1].split("\n}\n", 1)[0]
+    assert "tree=${encodeURIComponent(state.tree)}" in skypath
+    assert "getJson(skyPath())" in app

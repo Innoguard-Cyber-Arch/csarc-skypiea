@@ -371,6 +371,7 @@ def workspace_sky(
     *,
     as_of: str | None = None,
     island: str | None = None,
+    land: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Read the notes repository at ``root`` and return its sky layout.
 
@@ -380,6 +381,8 @@ def workspace_sky(
         stores: The stores to look for files in.
         as_of: ``<island>@<revision>``; see :func:`parse_as_of`.
         island: Draw only this island, and the islands it builds on.
+        land: The land layout to float over, when it is not the one of the
+            default topic tree; None reads it from the notes repository.
 
     Raises:
         TopicsError: ``topics.yaml`` is not valid.
@@ -388,7 +391,8 @@ def workspace_sky(
     islands, _ = IslandRepository(root).load_valid()
     notes, _ = load_notes(root)
     when = None if as_of is None else parse_as_of(as_of, islands)
-    land = workspace_land(root, workspace, stores)
+    if land is None:
+        land = workspace_land(root, workspace, stores)
     places = {h["id"]: (h["x"], h["z"]) for h in land["houses"]}
     document = build_sky(
         islands,
