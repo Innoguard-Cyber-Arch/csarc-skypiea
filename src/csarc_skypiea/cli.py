@@ -5,7 +5,7 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, TextIO, cast
 
 from csarc_skypiea import __version__
 from csarc_skypiea.cards import CardError
@@ -211,8 +211,8 @@ def run_mounted(
         ctx = Context(
             config,
             workspace,
-            LabelledStream(out, workspace.name),
-            LabelledStream(err, workspace.name),
+            cast(TextIO, LabelledStream(out, workspace.name)),
+            cast(TextIO, LabelledStream(err, workspace.name)),
             notes=folder,
             http=client,
             documents=documents if as_json else None,
