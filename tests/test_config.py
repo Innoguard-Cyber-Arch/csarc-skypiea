@@ -187,3 +187,102 @@ def test_cache_defaults_and_errors(tmp_path: Path) -> None:
     assert "absolute path" in issues["cache.path"]
     assert "positive integer" in issues["cache.max_bytes"]
     assert "unknown key" in issues["cache.size"]
+
+
+MOUNT = """
+{defaults}
+[workspaces.me]
+classification = ["public", "private"]
+path = "{me}"
+
+[workspaces.team]
+classification = ["public", "internal"]
+path = "{team}"
+
+[policy.me.allow]
+send_manifest_to = ["team"]
+"""
+
+
+def mount_config(tmp_path: Path, defaults: str) -> Path:
+    text = MOUNT.format(
+        defaults=defaults, me=tmp_path / "me", team=tmp_path / "team"
+    )
+    return write(tmp_path, text)
+
+
+def test_workspace_path_needs_no_repository(tmp_path: Path) -> None:
+    (tmp_path / "me").mkdir()
+    config = load_config(mount_config(tmp_path, 'default_workspace = "me"'))
+    assert config.workspaces["me"].path == tmp_path / "me"
+    assert not (tmp_path / "me" / ".git").exists()
+
+
+def test_workspace_path_must_be_absolute(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        '[workspaces.me]\nclassification = ["public"]\npath = "notes"\n',
+    )
+    with pytest.raises(ConfigError) as caught:
+        load_config(path)
+    (issue,) = caught.value.issues
+    assert issue.location == "workspaces.me.path"
+
+
+def test_default_workspaces_mount_together(tmp_path: Path) -> None:
+    config = load_config(
+        mount_config(tmp_path, 'default_workspaces = ["me", "team"]')
+    )
+    assert config.default_workspaces == ("me", "team")
+    names = [w.name for w in config.select_workspaces()]
+    assert names == ["me", "team"]
+    assert [w.name for w in config.select_workspaces(["team"])] == ["team"]
+
+
+def test_old_single_default_is_unchanged(tmp_path: Path) -> None:
+    config = load_config(mount_config(tmp_path, 'default_workspace = "me"'))
+    assert config.default_workspaces == ()
+    assert [w.name for w in config.select_workspaces()] == ["me"]
+    assert config.select_workspace().name == "me"
+
+
+def test_both_defaults_are_rejected(tmp_path: Path) -> None:
+    path = mount_config(
+        tmp_path,
+        'default_workspace = "me"\ndefault_workspaces = ["me", "team"]',
+    )
+    with pytest.raises(ConfigError) as caught:
+        load_config(path)
+    (issue,) = caught.value.issues
+    assert issue.location == "default_workspaces"
+    assert "default_workspace'" in issue.message
+
+
+def test_default_workspaces_names_are_checked(tmp_path: Path) -> None:
+    path = mount_config(tmp_path, 'default_workspaces = ["me", "nobody", "me"]')
+    with pytest.raises(ConfigError) as caught:
+        load_config(path)
+    locations = [i.location for i in caught.value.issues]
+    assert locations == ["default_workspaces[1]", "default_workspaces[2]"]
+    path = mount_config(tmp_path, "default_workspaces = []")
+    with pytest.raises(ConfigError, match="1 problem"):
+        load_config(path)
+
+
+def test_mounting_a_workspace_twice_is_refused(tmp_path: Path) -> None:
+    config = load_config(mount_config(tmp_path, 'default_workspace = "me"'))
+    with pytest.raises(WorkspaceError, match="named twice"):
+        config.select_workspaces(["me", "me"])
+
+
+def test_mount_does_not_widen_exchange(tmp_path: Path) -> None:
+    config = load_config(
+        mount_config(tmp_path, 'default_workspaces = ["me", "team"]')
+    )
+    before = dict(config.policies)
+    config.select_workspaces()
+    assert config.policies == before
+    # 'me' sends to 'team', but 'team' does not read from 'me': denied.
+    assert not config.allows_manifest_read("team", "me")
+    assert not config.allows_manifest_read("me", "team")
+    assert config.allows_manifest_read("me", "me")

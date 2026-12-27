@@ -406,3 +406,166 @@ def test_text_reads_workspace_only(
     assert status == 1
     assert "not extracted yet" in err
     assert out.splitlines()[0] == "workspace: solo"
+
+
+def mounted_config(tmp_path: Path, defaults: str) -> Path:
+    for name in ("me", "team"):
+        (tmp_path / name).mkdir(exist_ok=True)
+    path = tmp_path / "mount.toml"
+    path.write_text(
+        f"""{defaults}
+[workspaces.me]
+classification = ["public", "private"]
+path = "{tmp_path / "me"}"
+
+[workspaces.team]
+classification = ["public", "internal"]
+path = "{tmp_path / "team"}"
+
+[workspaces.loose]
+classification = ["public"]
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+def mounted(tmp_path: Path, *argv: str) -> tuple[int, str, str]:
+    config = mounted_config(tmp_path, 'default_workspace = "me"')
+    return run("--config", str(config), *argv)
+
+
+def new_island(tmp_path: Path, workspace: str, code: str) -> None:
+    status, _, err = mounted(
+        tmp_path,
+        "--workspace",
+        workspace,
+        "island",
+        "new",
+        code,
+        "--kind",
+        "once",
+        "--question",
+        "Why?",
+    )
+    assert status == 0, err
+
+
+def test_workspace_path_is_the_notes_folder(tmp_path: Path) -> None:
+    new_island(tmp_path, "me", "mine")
+    assert (tmp_path / "me" / "islands" / "mine" / "island.yaml").is_file()
+    status, out, _ = mounted(tmp_path, "island", "list")
+    assert status == 0
+    assert out.splitlines()[0] == "workspace: me"
+    assert "mine" in out
+
+
+def test_single_workspace_output_is_unchanged(tmp_path: Path) -> None:
+    new_island(tmp_path, "me", "mine")
+    config = mounted_config(tmp_path, 'default_workspace = "me"')
+    via_path = run("--config", str(config), "island", "list")
+    via_notes = run(
+        "--config",
+        str(config),
+        "--notes",
+        str(tmp_path / "me"),
+        "island",
+        "list",
+    )
+    assert via_path == via_notes
+    # A single --workspace among default_workspaces is still one workspace.
+    config = mounted_config(tmp_path, 'default_workspaces = ["me", "team"]')
+    single = run("--config", str(config), "--workspace", "me", "island", "list")
+    assert single == via_path
+    as_json = run(
+        "--config", str(config), "--workspace", "me", "island", "list", "--json"
+    )
+    assert json.loads(as_json[1])["workspace"] == "me"
+    assert "workspaces" not in json.loads(as_json[1])
+
+
+def test_two_workspaces_label_every_island(tmp_path: Path) -> None:
+    new_island(tmp_path, "me", "mine")
+    new_island(tmp_path, "team", "ours")
+    status, out, err = mounted(
+        tmp_path, "--workspace", "me", "--workspace", "team", "island", "list"
+    )
+    assert status == 0, err
+    lines = out.splitlines()
+    assert lines[0] == "workspaces: me, team"
+    assert [line.split()[0] for line in lines[1:]] == ["[me]", "[team]"]
+    assert "mine" in lines[1]
+    assert "ours" in lines[2]
+
+
+def test_default_workspaces_mount_without_a_flag(tmp_path: Path) -> None:
+    new_island(tmp_path, "me", "mine")
+    config = mounted_config(tmp_path, 'default_workspaces = ["me", "team"]')
+    status, out, _ = run("--config", str(config), "island", "list")
+    assert status == 0
+    assert out.splitlines()[0] == "workspaces: me, team"
+
+
+def test_two_workspaces_json_names_each_workspace(tmp_path: Path) -> None:
+    new_island(tmp_path, "me", "mine")
+    new_island(tmp_path, "team", "ours")
+    status, out, _ = mounted(
+        tmp_path,
+        "island",
+        "list",
+        "--json",
+        "--workspace",
+        "me",
+        "--workspace",
+        "team",
+    )
+    assert status == 0
+    document = json.loads(out)
+    assert document["schema"] == 1
+    assert [d["workspace"] for d in document["workspaces"]] == ["me", "team"]
+    codes = [d["islands"][0]["code"] for d in document["workspaces"]]
+    assert codes == ["mine", "ours"]
+
+
+def test_check_labels_each_workspace(tmp_path: Path) -> None:
+    status, out, err = mounted(
+        tmp_path, "check", "--workspace", "me", "--workspace", "team"
+    )
+    assert status == 0, err
+    result = out.splitlines()[1:]
+    assert result
+    assert {line.split()[0] for line in result} == {"[me]", "[team]"}
+
+
+def test_mounted_workspace_needs_a_path(tmp_path: Path) -> None:
+    status, out, err = mounted(
+        tmp_path, "--workspace", "me", "--workspace", "loose", "island", "list"
+    )
+    assert status == 1
+    assert out == ""
+    assert "Workspace 'loose' has no 'path'" in err
+
+
+def test_mounting_refuses_notes_option(tmp_path: Path) -> None:
+    status, _, err = mounted(
+        tmp_path,
+        "--notes",
+        str(tmp_path),
+        "--workspace",
+        "me",
+        "--workspace",
+        "team",
+        "island",
+        "list",
+    )
+    assert status == 1
+    assert "'--notes' names one folder" in err
+
+
+def test_command_without_mount_support_is_refused(tmp_path: Path) -> None:
+    status, out, err = mounted(
+        tmp_path, "--workspace", "me", "--workspace", "team", "inventory"
+    )
+    assert status == 1
+    assert out == ""
+    assert "'inventory' acts on one workspace" in err

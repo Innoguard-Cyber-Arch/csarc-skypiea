@@ -339,6 +339,7 @@ CHECK = Command(
     "check notes against sources and stores",
     configure_check,
     run_check,
+    reads_mounted=lambda args: True,
 )
 INVENTORY = Command(
     "inventory",

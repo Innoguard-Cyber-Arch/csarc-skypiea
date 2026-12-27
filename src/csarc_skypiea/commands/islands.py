@@ -322,4 +322,5 @@ COMMAND = Command(
     help="create, change, list, and show research islands",
     configure=configure,
     run=run,
+    reads_mounted=lambda args: args.action == "list",
 )
