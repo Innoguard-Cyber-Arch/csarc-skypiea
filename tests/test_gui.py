@@ -467,12 +467,19 @@ def test_localhost_host_is_allowed(server: GuiServer) -> None:
     assert response.status == 200
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+@pytest.mark.parametrize("method", ["PUT", "PATCH", "DELETE"])
 def test_write_methods_are_rejected(server: GuiServer, method: str) -> None:
     cookie = login(server)
     response = request(server, "/", method=method, headers={"Cookie": cookie})
     assert response.status == 405
-    assert response.headers["Allow"] == "GET"
+    assert response.headers["Allow"] == "GET, POST"
+
+
+def test_post_without_origin_or_json_is_forbidden(server: GuiServer) -> None:
+    """POST is guarded; the full checks are in ``test_gui_write.py``."""
+    cookie = login(server)
+    response = request(server, "/", method="POST", headers={"Cookie": cookie})
+    assert response.status == 403
 
 
 @pytest.mark.parametrize(
