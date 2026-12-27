@@ -29,6 +29,7 @@ const state = {
   land: null, // layout --land of the chosen topic tree
   tree: null, // the id of the chosen topic tree, or null for the default
   sky: null, // layout --sky; null if the server has none
+  smoke: true, // draw smoke plumes instead of link lines
   views: new Map(), // island show --json, by code
   check: null, // check --json
   island: null,
@@ -120,6 +121,7 @@ async function saved(doc) {
   if (state.makeScene) {
     state.scene?.dispose();
     state.scene = state.makeScene(layout, land);
+    state.scene.setSmoke(state.smoke);
   }
   if (state.island) {
     markCurrent('#islands [data-island]', 'data-island', state.island);
@@ -188,6 +190,7 @@ function showArchipelago() {
   renderDetail(null, null, null);
   renderArchipelago(panel(), state.islands, selectIsland);
   state.scene?.showArchipelago();
+  state.scene?.setSmokeFocus(null);
 }
 
 async function drawTownHall() {
@@ -283,6 +286,7 @@ async function selectIsland(code, { fly = true } = {}) {
   markCurrent('#islands [data-island]', 'data-island', code);
   markCurrent('.workspace-views [data-view]', 'data-view', null);
   if (fly) state.scene?.showIsland(code);
+  state.scene?.setSmokeFocus({ island: code });
   await drawTownHall();
 }
 
@@ -495,10 +499,20 @@ async function main() {
     cardLabel: (id) => cardLabel(id),
     onFocusTopic: (name) => focusTopic(name),
     onSelectLandHouse(id) {
+      state.scene?.setSmokeFocus({ house: id });
       selectLandHouse(id, { land: state.land, scene: state.scene, fetchJson: landFetch }).catch(showError);
     },
   }, landDoc, visibleSky(state.sky));
   state.scene = state.makeScene(layout, land);
+  // The smoke switch: off brings back the plain link lines of the sky.
+  const smokeButton = document.getElementById('toggle-smoke');
+  smokeButton.hidden = false;
+  smokeButton.addEventListener('click', () => {
+    state.smoke = !state.smoke;
+    smokeButton.setAttribute('aria-pressed', String(state.smoke));
+    smokeButton.textContent = state.smoke ? '關閉煙霧' : '開啟煙霧';
+    state.scene?.setSmoke(state.smoke);
+  });
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {
     listOnly = !listOnly;
