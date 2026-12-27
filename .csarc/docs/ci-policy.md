@@ -18,14 +18,17 @@
 | 合併 | developers | testers | admins |
 | --- | --- | --- | --- |
 | Milestone work PR 進 `dev/m*`（任何變更級別、任何 release intent） | 自己合併 | 自己合併 | 自己合併 |
-| standalone 文件級變更進 `main`（標題不是 `feat`） | 自己合併 | 第二人 | 自己合併 |
-| standalone 一般級變更進 `main`，只發 patch 或不發版 | 自己合併 | 第二人 | 自己合併 |
+| standalone 文件級或只改測試的變更進 `main`（低風險路徑） | 自己合併 | 第二人 | 自己合併 |
+| standalone 一般級變更進 `main`，只發 patch 或不發版（低風險路徑） | 自己合併 | 第二人 | 自己合併 |
 | Dependabot 依賴 minor、patch 進 `main`（沒有 Issue，不分變更級別） | 自己合併 | 第二人 | 自己合併 |
-| standalone minor 發版進 `main` | 自己合併 | 第二人 | 自己授權 |
+| standalone minor 發版進 `main`（低風險路徑） | 自己合併 | 第二人 | 自己合併 |
+| 高風險或未知路徑進 `main`（workflow、runner、release、安全檔、合併規則本身，以及其他任何路徑） | admins 第二人 | admins 第二人 | 自己授權 |
 | standalone major 發版進 `main` | 第二人 | 第二人 | 自己授權 |
 | Milestone promotion（`dev/m*` 進 `main`） | 第二人；含治理級內容時是 admins | 第二人；含治理級內容時是 admins | 自己授權 |
 | 治理級變更進 `main` | admins 第二人 | admins 第二人 | 自己授權 |
 | Dependabot 依賴 major 進 `main` | 第二人 | 第二人 | 自己授權 |
+
+進 `main` 的「自己合併」只給低風險變更：文件級、只改測試、patch 與 minor，以及人開的 Dependabot minor、patch 更新，而且每個改動路徑都要已知且低風險（文件、測試、`src/`、`site/`；Dependabot 另含相依檔）。major、promotion、release head、治理級、workflow、runner、release 檔、安全檔、合併規則本身與任何未知路徑都走「高風險或未知路徑」那一列；判斷不確定時一律當成高風險。
 
 自己合併不需要核准；第二人是作者與最後 push 者以外的 admins、developers 或 testers，對 exact head 的 `APPROVED`；自己授權限作者與合併者都是 admins，用合併者本人在 lease 內的 exact-head 授權留言。release intent 取標題與每個 commit 中最高者；Dependabot 的 `update-type` 讀不到時當成 major。users 與讀不到角色的帳號不能合併。`review` check 只檢查結構，只供參考；Dependabot 自動合併 workflow 讀不到團隊，會停在 lifecycle 檢查，改由 admins 或 developers 自己合併。
 
@@ -83,6 +86,8 @@ Agent 以 `.csarc/scripts/pr_lifecycle.py create` 從已 push、乾淨的 exact 
 - **第二人的核准**：review 的 `commit_id` 須是目前 head，且晚於 head 的伺服器 push 時間；讀不到 push 時間或最後 push 者時要重新核准。
 - **Lease 續租**：lease 預設也最多兩小時，取得、續租與釋放都不發公開留言；工具以 GitHub 記錄的 push 帳號確認 lease 屬於 actor。要保住既有授權時以 `acquire --renew <舊 lease.json>` 延續同一條 lease 鏈，舊 lease 已過期或釋放也可以，但 head、owner、actor 與 base 必須相同；不帶 `--renew` 的 acquire 會讓舊授權失效。遺失證據檔時，同一個 owner 以 `recover` 先盤點，再加 `--apply` 刪除自己的 lease ref；owner、actor、PR 或 head 不符時拒絕。
 - **Copilot 審核**：依 `review_gate.py status` 列出的意見修正、push、resolve，直到狀態為 `clean`。Copilot 的審查不能當第二人，但留下未解決的意見時不能合併；沒有授權或額度時 Copilot 不會審核。Copilot 沒有意見不代表沒有缺陷。
+
+- **合併 blocker**：文字標記（含 `COMMENTED`、`APPROVED` review 內文）與 `CHANGES_REQUESTED` 狀態都會擋合併；`DISMISSED` 不算。
 
 合併時 lifecycle 依序：確認 lease 的 base 是 head 的祖先（head 落後時先合併最新 base 並重新取得證據）、確認 head tree 等於證據綁定的 tree、把 canonical 證據與交付紀錄（`delivery_record`：head、tree、base、驗證 run、tier、scopes、路線、變更級別、授權、審查者、lease 鏈與需求追溯）寫進 PR 唯一的 summary 留言（`csarc-merge-evidence: v2`；`merge_trace.py` 也讀舊的 v1）、squash 合併並保留完整 `BREAKING CHANGE:` footer，加上 `CSARC-Evidence`、`CSARC-Evidence-SHA256`、`CSARC-Trust` 等 trailer。tree 或 trailer 不符時 summary 標成 mismatch 並以非 0 結束。
 
