@@ -3,7 +3,7 @@
 - **狀態：**Proposed
 - **日期：**2026-12-27
 - **來源 Issue：**[Issue #175](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/175)
-- **實作 PR：**只有文件；實作要另開 Milestone
+- **實作 PR：**[PR #177](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/177)（只有文件；實作要另開 Milestone）
 - **關係：**接續 [research-islands-as-reports](research-islands-as-reports.md) 的決定 13（網頁登入另開 Milestone，並先寫威脅模型）；沿用 [classification-levels](classification-levels.md)、[cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md) 與 [workspaces](workspaces.md)；修訂 [research-islands-and-local-gui](research-islands-and-local-gui.md) 決定 3 與結尾「多人同時使用要另外寫 ADR」的那一段。
 
 ## 問題與限制
