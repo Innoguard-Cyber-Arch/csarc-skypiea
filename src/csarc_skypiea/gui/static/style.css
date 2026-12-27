@@ -230,3 +230,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .edit-form button:disabled { cursor: not-allowed; }
 .edit { margin-top: 8px; }
 .saved p { margin: 2px 0; }
+
+.scene-label-link { pointer-events: auto; cursor: pointer; }
+.filter-box { margin: 8px 0; }
+.filter-option { display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; }
+.filter-box select { font: inherit; max-width: 100%; margin-top: 4px; }
