@@ -112,6 +112,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGER: ${{ github.triggering_actor }}
         run: |
           # Rule 4: the pins come from the target branch, never from the pull request.
           config="$(git show "$BASE_SHA:.csarc/config.yml")"
@@ -143,7 +144,7 @@ jobs:
           roots=("$dir"/csarc-merge-check-v*/)
           root="${roots[0]}"
           PYTHONPATH="$root/checker" python3 -m csarc_merge_check check \
-            --repo "$REPO" --pr "$PR" --base-dir . --base-sha "$BASE_SHA"
+            --repo "$REPO" --pr "$PR" --base-dir . --base-sha "$BASE_SHA" --merger "$MERGER"
 
   audit:
     name: audit
