@@ -1025,3 +1025,348 @@ def test_readme_documents_every_island_action() -> None:
         "island.yaml",
     ):
         assert usage in text
+
+
+# #138: as_of, revisions, claims, and builds-on (research-islands-as-reports
+# decisions 2, 2a, 2b, 3). Every new field is optional.
+
+REPORT = BASE | {
+    "sources": ["w:alpha-2024"],
+    "as_of": "2026-12-20",
+    "builds-on": ["base"],
+    "claims": [
+        {
+            "id": "c1",
+            "text": "Injection works through retrieved text.",
+            "status": "supported",
+            "evidence": [
+                {"id": "v:alpha-2024@published", "page": 2, "stance": "for"},
+                {"id": "v:beta-2024@published", "stance": "against"},
+            ],
+        },
+        {"id": "c2", "text": "Filters are enough.", "status": "open"},
+    ],
+    "revisions": [
+        {
+            "date": "2026-12-10",
+            "added": [{"id": "v:alpha-2024@published", "page": 2}],
+            "claims": {"added": ["c1"]},
+        },
+        {
+            "date": "2026-12-20",
+            "added": [{"id": "v:beta-2024@published"}],
+            "removed": [{"id": "v:old-2020@published"}],
+            "claims": {"added": ["c2"], "changed": ["c1"], "withdrawn": ["c0"]},
+        },
+    ],
+}
+
+
+def report_island(notes: Path, change: dict[str, Any] | None = None) -> None:
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    write_island(notes, "base", BASE)
+    write_island(notes, "pi", REPORT | (change or {}))
+
+
+def test_old_format_still_valid(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(notes, "pi", FULL | {"sources": ["w:alpha-2024"]})
+    write(notes, "islands/pi/answer.md", LABELS + "Answer [@w:alpha-2024].\n")
+    status, _, err = check_lines(cli)
+    assert status == 0, err
+    island = IslandRepository(notes).load("pi")
+    assert island.as_of is None
+    assert island.builds_on == []
+    assert island.claims == []
+    assert island.revisions == []
+    assert not {"as_of", "builds-on", "claims", "revisions"} & set(
+        island_data(notes, "pi")
+    )
+    assert valid(FULL, schema(), schema())
+    view = json.loads(cli("island", "show", "pi", "--json")[1])
+    assert view["island"]["as_of"] is None
+    assert view["island"]["claims"] == []
+
+
+def test_new_fields_are_read_and_match_the_schema(
+    cli: Run, notes: Path
+) -> None:
+    report_island(notes)
+    assert valid(REPORT, schema(), schema())
+    island = IslandRepository(notes).load("pi")
+    assert island.as_of == "2026-12-20"
+    assert island.builds_on == ["base"]
+    assert [c.id for c in island.claims] == ["c1", "c2"]
+    assert island.claims[0].evidence[0].page == 2
+    assert island.claims[0].evidence[1].stance == "against"
+    assert island.revisions[1].removed[0].id == "v:old-2020@published"
+    assert island.revisions[1].claims["withdrawn"] == ["c0"]
+    # Saving keeps every new field.
+    IslandRepository(notes).save(island)
+    assert island_data(notes, "pi")["claims"] == REPORT["claims"]
+    assert island_data(notes, "pi")["builds-on"] == ["base"]
+    status, _, err = check_lines(cli)
+    assert status == 0, err
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"as_of": "yesterday"}, "as_of: must be a date"),
+        ({"builds-on": "base"}, "builds-on: must be a list"),
+        ({"builds-on": ["Bad Code"]}, "builds-on[0]: must be a short code"),
+        ({"builds-on": ["a", "a"]}, "builds-on[1]: 'a' is listed more than"),
+        ({"builds-on": ["pi"]}, "builds-on[0]: an island cannot build on"),
+        ({"claims": {}}, "claims: must be a list"),
+        (
+            {"claims": [{"id": "c1", "text": "T", "status": "maybe"}]},
+            "claims[0].status: 'maybe' is not one of supported, contested, "
+            "open",
+        ),
+        (
+            {"claims": [{"id": "C 1", "text": "T", "status": "open"}]},
+            "claims[0].id: must be a lower-case claim ID",
+        ),
+        (
+            {"claims": [{"id": "c1", "status": "open"}]},
+            "claims[0].text: must be a non-empty string",
+        ),
+        (
+            {"claims": [{"id": "c1", "text": "T", "status": "open", "x": 1}]},
+            "claims[0]: unknown fields x",
+        ),
+        (
+            {"claims": [{"id": "c1", "text": "T", "status": "open"}] * 2},
+            "claims[1].id: 'c1' is used more than once",
+        ),
+        (
+            {
+                "claims": [
+                    {
+                        "id": "c1",
+                        "text": "T",
+                        "status": "open",
+                        "evidence": [{"id": "w:a", "stance": "for"}],
+                    }
+                ]
+            },
+            "claims[0].evidence[0].id: must be a version ID",
+        ),
+        (
+            {
+                "claims": [
+                    {
+                        "id": "c1",
+                        "text": "T",
+                        "status": "open",
+                        "evidence": [{"id": "v:a@b", "stance": "maybe"}],
+                    }
+                ]
+            },
+            "claims[0].evidence[0].stance: 'maybe' is not one of for, against",
+        ),
+        (
+            {
+                "claims": [
+                    {
+                        "id": "c1",
+                        "text": "T",
+                        "status": "open",
+                        "evidence": [
+                            {"id": "v:a@b", "stance": "for", "page": 0}
+                        ],
+                    }
+                ]
+            },
+            "claims[0].evidence[0].page: must be a page number",
+        ),
+        ({"revisions": [{"added": []}]}, "revisions[0].date: must be a date"),
+        (
+            {
+                "revisions": [
+                    {"date": "2026-12-01", "claims": {"added": ["X Y"]}}
+                ]
+            },
+            "revisions[0].claims.added[0]: must be a lower-case claim ID",
+        ),
+        (
+            {"revisions": [{"date": "2026-12-01", "claims": {"gone": []}}]},
+            "revisions[0].claims: unknown fields gone",
+        ),
+        (
+            {"revisions": [{"date": "2026-12-01", "added": [{"id": "w:a"}]}]},
+            "revisions[0].added[0].id: must be a version ID",
+        ),
+    ],
+)
+def test_parser_and_schema_refuse_bad_new_fields(
+    change: dict[str, Any], problem: str
+) -> None:
+    data = BASE | change
+    # The schema cannot say "no duplicates" or "not itself"; the parser does.
+    semantic = ("is listed more than", "cannot build on", "used more than")
+    if not any(word in problem for word in semantic):
+        assert not valid(data, schema(), schema())
+    with pytest.raises(IslandError) as raised:
+        parse_island(yaml.safe_dump(data), "pi")
+    assert any(problem in p for p in raised.value.problems), (
+        raised.value.problems
+    )
+
+
+def test_claim_status_values_are_the_three_in_the_adr() -> None:
+    for value in ("supported", "contested", "open"):
+        claim = {"id": "c1", "text": "T", "status": value}
+        assert valid(BASE | {"claims": [claim]}, schema(), schema())
+        parse_island(yaml.safe_dump(BASE | {"claims": [claim]}), "pi")
+
+
+def test_evidence_with_missing_version_is_refused(
+    cli: Run, notes: Path
+) -> None:
+    report_island(notes)
+    claim = dict(REPORT["claims"][1])
+    claim["evidence"] = [{"id": "v:alpha-2024@preprint", "stance": "for"}]
+    write_island(notes, "pi", REPORT | {"claims": [REPORT["claims"][0], claim]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/island.yaml: claims[1].evidence[0]: "
+        "'v:alpha-2024@preprint' has no source card version; add the "
+        "version or remove the evidence." in err
+    )
+
+
+def test_evidence_with_missing_card_is_refused(cli: Run, notes: Path) -> None:
+    report_island(notes)
+    claim = dict(REPORT["claims"][1])
+    claim["evidence"] = [{"id": "v:ghost-2024@published", "stance": "for"}]
+    write_island(notes, "pi", REPORT | {"claims": [claim]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert any(
+        "claims[0].evidence[0]: 'v:ghost-2024@published'" in e for e in err
+    )
+
+
+def test_evidence_page_past_the_last_page_is_refused(
+    cli: Run, notes: Path, store: ContentStore
+) -> None:
+    digest = store.put_bytes(PDF, level="personal").address
+    save_cards(notes, make_card("alpha-2024", digest=digest))
+    assert cli("extract", "w:alpha-2024")[0] == 0
+
+    def claim(page: int) -> dict[str, Any]:
+        return {
+            "id": "c1",
+            "text": "T",
+            "status": "open",
+            "evidence": [
+                {"id": "v:alpha-2024@published", "page": page, "stance": "for"}
+            ],
+        }
+
+    write_island(notes, "pi", BASE | {"claims": [claim(3)]})
+    assert cli("check")[0] == 0
+    write_island(notes, "pi", BASE | {"claims": [claim(4)]})
+    status, _, err = cli("check")[0], None, cli("check")[2]
+    assert status == 1
+    assert (
+        "islands/pi/island.yaml: claims[0].evidence[0]: page 4 is past the "
+        "last page 3 of 'v:alpha-2024@published'" in err
+    )
+
+
+def test_revision_added_evidence_must_exist(cli: Run, notes: Path) -> None:
+    report_island(notes)
+    revision = {
+        "date": "2026-12-01",
+        "added": [{"id": "v:alpha-2024@nope"}],
+    }
+    write_island(notes, "pi", REPORT | {"revisions": [revision]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert any("revisions[0].added[0]: 'v:alpha-2024@nope'" in e for e in err)
+
+
+def test_builds_on_missing_island_is_refused(cli: Run, notes: Path) -> None:
+    report_island(notes, {"builds-on": ["nowhere"]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/island.yaml: builds-on[0]: island 'nowhere' does not "
+        "exist; build on an existing island or remove it." in err
+    )
+
+
+def test_builds_on_cycle_rejected(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(notes, "a", BASE | {"builds-on": ["b"]})
+    write_island(notes, "b", BASE | {"builds-on": ["c"]})
+    write_island(notes, "c", BASE | {"builds-on": ["a"]})
+    write_island(notes, "d", BASE | {"builds-on": ["a"]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    cycles = [line for line in err if "cycle" in line]
+    assert cycles == [
+        "  islands/a/island.yaml: builds-on: islands build on each other in "
+        "a cycle: a -> b -> c -> a; remove one builds-on entry."
+    ]
+
+
+def test_builds_on_chain_without_a_cycle_passes(cli: Run, notes: Path) -> None:
+    write_island(notes, "a", BASE)
+    write_island(notes, "b", BASE | {"builds-on": ["a"]})
+    write_island(notes, "c", BASE | {"builds-on": ["a", "b"]})
+    status, _, err = check_lines(cli)
+    assert status == 0, err
+
+
+def test_duplicate_claim_ids_are_refused_on_load(notes: Path) -> None:
+    claim = {"id": "c1", "text": "T", "status": "open"}
+    with pytest.raises(IslandError) as raised:
+        parse_island(yaml.safe_dump(BASE | {"claims": [claim, claim]}), "pi")
+    assert any(
+        "'c1' is used more than once" in p for p in raised.value.problems
+    )
+
+
+def test_island_show_json_has_the_new_fields(cli: Run, notes: Path) -> None:
+    report_island(notes)
+    status, out, err = cli("island", "show", "pi", "--json", "--skip-store")
+    assert status == 0, err
+    header = json.loads(out)["island"]
+    assert header["as_of"] == "2026-12-20"
+    assert header["builds_on"] == ["base"]
+    assert header["claims"][0] == {
+        "id": "c1",
+        "text": "Injection works through retrieved text.",
+        "status": "supported",
+        "evidence": [
+            {"id": "v:alpha-2024@published", "page": 2, "stance": "for"},
+            {"id": "v:beta-2024@published", "page": None, "stance": "against"},
+        ],
+    }
+    assert header["revisions"][1]["date"] == "2026-12-20"
+    assert header["revisions"][1]["claims"] == {
+        "added": ["c2"],
+        "changed": ["c1"],
+        "withdrawn": ["c0"],
+    }
+    assert header["revisions"][0]["removed"] == []
+
+
+def test_island_show_text_prints_the_new_fields(cli: Run, notes: Path) -> None:
+    report_island(notes)
+    status, out, _ = cli("island", "show", "pi", "--skip-store")
+    assert status == 0
+    assert "as of: 2026-12-20" in out
+    assert "builds on: base" in out
+    assert "  c1  supported  Injection works through retrieved text." in out
+    assert "revisions: 2" in out
+
+
+def test_readme_documents_the_new_island_fields() -> None:
+    text = README.read_text(encoding="utf-8")
+    for word in ("as_of", "revisions", "claims", "builds-on", "supported"):
+        assert word in text
