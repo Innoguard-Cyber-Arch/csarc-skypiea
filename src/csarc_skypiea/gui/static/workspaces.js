@@ -47,9 +47,10 @@ function picker(label, name, rows, current, onPick) {
   return list;
 }
 
-// Draw the mounts. `onChange` runs after a choice is saved; `treeError`
+// Draw the mounts. `onChange` runs after a choice is saved (`onTree` for the
+// tree choice, when the page need not start again); `treeError`
 // tells why a tree was refused, or '' when it is shown.
-export function renderMounts(doc, { onChange, treeError }) {
+export function renderMounts(doc, { onChange, onTree = onChange, treeError }) {
   const box = document.getElementById('mounts');
   const names = doc.mounted.map((m) => m.name);
   const reading = names.includes(choice('workspace')) ? choice('workspace') : names[0];
@@ -70,7 +71,7 @@ export function renderMounts(doc, { onChange, treeError }) {
   if (doc.trees.length > 0) {
     box.append(picker('主題樹', 'tree',
       doc.trees.map((t) => ({ id: t.id, label: t.name, reason: t.reason })),
-      active?.id ?? null, (id) => { choose('tree', id); onChange(); }));
+      active?.id ?? null, (id) => { choose('tree', id); onTree(); }));
   }
   if (treeError) box.append(el('p', { className: 'notice', role: 'alert', text: treeError }));
 
