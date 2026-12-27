@@ -112,6 +112,12 @@ def clean(notes: Path, store: ContentStore) -> SourceCard:
 
 # Citations.
 
+FORMATS = (
+    "is not valid; allowed: '@<id>', '@<id>, p.<page>' or "
+    "'@<id>, pp.<first>-<last>'; separate several citations with ';' "
+    "inside one bracket, for example [@w:a, p.1; @w:b, pp.2-3]"
+)
+
 
 def test_parse_note_citations() -> None:
     note, problems = parse_note(
@@ -125,10 +131,20 @@ def test_parse_note_citations() -> None:
         Citation("v:a@published", 5, 3, 5),
         Citation("w:b", 5),
     ]
+    assert problems == [f"notes/a.md:6: citation '@w:a, page 2' {FORMATS}"]
+
+
+def test_citation_error_message() -> None:
+    """A rejected page list names the line, the text and the allowed forms."""
+    _, problems = parse_note(
+        "notes/a.md", LABELS + "ok [@w:a, p.1]\nx [@w:a, pp. 10-11, 13]\n"
+    )
     assert problems == [
-        "notes/a.md:6: citation '@w:a, page 2' is not '@<id>' or "
-        "'@<id>, p.<page>'"
+        f"notes/a.md:6: citation '@w:a, pp. 10-11, 13' {FORMATS}"
     ]
+    for text in ("@w:a", "@w:a, p.4", "@w:a, pp. 10-11", "@w:a, p.1; @w:b"):
+        _, problems = parse_note("notes/a.md", LABELS + f"x [{text}]\n")
+        assert problems == []
 
 
 def test_note_without_front_matter_is_unlabeled() -> None:
