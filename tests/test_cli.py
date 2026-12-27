@@ -1,3 +1,4 @@
+# ruff: noqa: F811 (fixtures are imported from test_check)
 import hashlib
 import io
 import json
@@ -8,7 +9,9 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeHttp
+from test_check import Run, clean, cli, make_card, notes, store  # noqa: F401
 
+from csarc_skypiea.cards import CardRepository, SourceCard
 from csarc_skypiea.cli import main
 from csarc_skypiea.commands import COMMANDS
 from csarc_skypiea.config import CONFIG_ENV
@@ -71,7 +74,8 @@ ARGV_BY_COMMAND = {
 
 
 # 'gui' serves until it is stopped; test_gui.py checks its workspace line.
-SERVING_COMMANDS = {"gui"}
+# 'text' needs an extracted card; its workspace line is checked below.
+SERVING_COMMANDS = {"gui", "text"}
 
 
 def test_every_command_has_a_workspace_case() -> None:
@@ -288,3 +292,117 @@ def test_store_put_needs_a_primary_store(
     assert status == 1
     assert out == "workspace: solo\n"
     assert "has no primary store" in err
+
+
+# Issue #121: text prints the extracted text of pages.
+
+
+def test_text_single_page(cli: Run, clean: SourceCard) -> None:
+    del clean
+    assert cli("extract")[0] == 0
+    status, out, err = cli("text", "w:alpha-2024", "2")
+    assert status == 0, err
+    assert out.splitlines() == ["workspace: solo", "second page"]
+
+
+def test_text_page_range(cli: Run, clean: SourceCard) -> None:
+    del clean
+    cli("extract")
+    status, out, _ = cli("text", "v:alpha-2024@published", "2-3")
+    assert status == 0
+    assert out.splitlines() == [
+        "workspace: solo",
+        "--- page 2 ---",
+        "second page",
+        "--- page 3 ---",
+        "third page",
+    ]
+
+
+def test_text_json_lists_pages(cli: Run, clean: SourceCard) -> None:
+    cli("extract")
+    status, out, _ = cli("text", "alpha-2024", "1-2", "--json")
+    assert status == 0
+    document = json.loads(out)
+    assert document["workspace"] == "solo"
+    assert document["id"] == "w:alpha-2024"
+    assert document["version"] == "v:alpha-2024@published"
+    assert document["sha256"] == clean.versions[0].files[0].sha256
+    assert document["pages"] == [
+        {"page": 1, "text": "first page"},
+        {"page": 2, "text": "second page"},
+    ]
+
+
+def test_text_page_past_the_end(cli: Run, clean: SourceCard) -> None:
+    del clean
+    cli("extract")
+    status, out, err = cli("text", "w:alpha-2024", "3-4")
+    assert status == 1
+    assert "first page" not in out
+    assert "Page 4 of 'w:alpha-2024' does not exist" in err
+    assert "the text has 3 pages" in err
+
+
+def test_text_not_extracted_yet(cli: Run, clean: SourceCard) -> None:
+    del clean
+    status, _, err = cli("text", "w:alpha-2024", "1")
+    assert status == 1
+    assert "not extracted yet" in err
+    assert "Run 'csarc-skypiea extract w:alpha-2024' first." in err
+
+
+def test_text_bad_pages_and_unknown_card(cli: Run, clean: SourceCard) -> None:
+    del clean
+    for pages in ("0", "x", "5-3", "../1", "-1"):
+        status, _, err = cli("text", "w:alpha-2024", pages)
+        assert status == 1
+        assert f"Pages '{pages}' are not valid" in err
+    status, _, err = cli("text", "w:none", "1")
+    assert status == 1
+    assert "was not found" in err
+
+
+def test_text_card_without_file(cli: Run, notes: Path) -> None:
+    CardRepository(notes).save(make_card("bare-2024"))
+    status, _, err = cli("text", "w:bare-2024", "1")
+    assert status == 1
+    assert "has no stored file" in err
+
+
+def test_text_path_safe(cli: Run, clean: SourceCard, notes: Path) -> None:
+    cli("extract")
+    # The file is found by the recorded digest, never by the argument.
+    for wanted in (
+        "../../etc/passwd",
+        f"{notes}/x",
+        clean.versions[0].files[0].sha256,
+    ):
+        status, out, err = cli("text", wanted, "1")
+        assert status == 1
+        assert "first page" not in out
+        assert "was not found" in err
+
+
+def test_text_reads_workspace_only(
+    cli: Run, clean: SourceCard, notes: Path, isolated_home: Path
+) -> None:
+    del clean
+    cli("extract")
+
+    def snapshot(root: Path) -> dict[str, bytes]:
+        return {
+            str(p.relative_to(root)): p.read_bytes()
+            for p in root.rglob("*")
+            if p.is_file()
+        }
+
+    before = (snapshot(isolated_home), snapshot(notes))
+    status, out, _ = cli("text", "w:alpha-2024", "1-3")
+    assert status == 0
+    assert (snapshot(isolated_home), snapshot(notes)) == before
+    # A workspace without the file's store cannot read the text.
+    status, _, err = cli("--workspace", "team", "text", "w:alpha-2024", "1")
+    assert status == 1
+    assert "not extracted yet" in err
+    assert out.splitlines()[0] == "workspace: solo"

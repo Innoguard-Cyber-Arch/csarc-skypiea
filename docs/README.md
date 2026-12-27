@@ -31,6 +31,7 @@
 | [upstream-sources-and-dependencies](adr/upstream-sources-and-dependencies.md) | metadata 來源、格式、相依套件 |
 | [rag-interface](adr/rag-interface.md) | 怎麼接 RAG（rag 服務不包進本套件），本機搜尋用 DuckDB |
 | [research-islands-and-local-gui](adr/research-islands-and-local-gui.md) | 每個研究主題是工作區裡的一座島，有生命週期；市政廳、房子、街區對應到哪些資料；GUI 是本機網頁，用 Three.js 畫 3D 的島和群島，呼叫和 CLI 同一個 library 層；文獻城邦只參考概念 |
+| [research-islands-as-reports](adr/research-islands-as-reports.md) | 島是由某個時間點的證據與立場建成的研究報告；大地與天空兩層；個人與團體各自保管、一個介面互相引用；本機搜尋與聯合搜尋的品質（Proposed） |
 
 ## 待決定（各 ADR 的 Unresolved 彙整）
 
@@ -42,6 +43,7 @@
 2. 團隊工作區能開放哪些項目給其他工作區：預設不行。開放哪些、誰批准，由各擁有者決定。
 3. 網頁擷取要不要送外部存證（例如 Wayback Machine）：送出就公開了。
 4. 團隊的 rag 服務搬到獨立 repo 的時程。
+5. 空島報告模型的未決問題（快照或持續長大、文獻資料庫範圍、重新命名模組範圍、提供與撤回）：見 [research-islands-as-reports](adr/research-islands-as-reports.md) 的 Unresolved。
 
 ## 其他入口
 
