@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from csarc_skypiea.cards import CardRepository, SourceCard
 from csarc_skypiea.check import STORE_MODES, check
+from csarc_skypiea.collect import blocked_versions
 from csarc_skypiea.commands.base import Command, Context, add_json_option
 from csarc_skypiea.config import parse_levels
 from csarc_skypiea.extract import extract_file
@@ -39,6 +40,9 @@ class CheckResult:
         islands: The number of valid islands checked.
         errors: Each problem, in the order the text output lists them.
         warnings: Each warning, in the order the text output lists them.
+        blocked: Each version fetch could not get, as
+            ``<version ID>: <fetch status>``, from the local state file.
+            This is information only; it never fails the check.
     """
 
     ok: bool
@@ -47,6 +51,7 @@ class CheckResult:
     islands: int
     errors: list[str]
     warnings: list[str]
+    blocked: list[str]
 
 
 def check_result(
@@ -81,6 +86,11 @@ def check_result(
         islands=len(islands),
         errors=list(report.errors),
         warnings=list(report.warnings),
+        blocked=[
+            f"{v.id}: {v.fetch_status}"
+            for c in cards
+            for v in blocked_versions(c)
+        ],
     )
 
 
@@ -143,6 +153,8 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         return 0 if result.ok else 1
     for warning in result.warnings:
         ctx.err(f"WARNING: {warning}.")
+    for blocked in result.blocked:
+        ctx.out(f"NOTICE: Fetch could not get version {blocked}.")
     if result.ok:
         card_noun = "source card" if result.cards == 1 else "source cards"
         note_noun = "note" if result.notes == 1 else "notes"

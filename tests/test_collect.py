@@ -544,7 +544,7 @@ def test_scan_clears_the_reason(cli: Run, notes: Path, tmp_path: Path) -> None:
 # Issue #39: a refused version stays on the card and in the queue.
 
 
-def test_fetch_records_the_blocked_published_version(
+def test_fetch_keeps_the_blocked_published_version_off_the_card(
     cli: Run, notes: Path
 ) -> None:
     cli("intake", "2302.12173", "--level", "public")
@@ -552,7 +552,8 @@ def test_fetch_records_the_blocked_published_version(
     data = card_data(notes)
     published, preprint = data["versions"]
     assert published["pdf_url"] == ACM_PDF
-    assert published["fetch_status"] == "fetch-blocked"
+    # Issue #119: the refusal is local state, not part of the card.
+    assert "fetch_status" not in published
     assert published["files"] == []
     assert "fetch_status" not in preprint
     assert preprint["files"]

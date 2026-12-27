@@ -94,7 +94,8 @@ csarc-skypiea scan ~/Downloads/papers
 - `intake` 接受 DOI、arXiv ID 或 URL，從 arXiv 和 OpenAlex 補書目。DOI、arXiv ID（不含版本號）、OpenAlex ID 或 URL 相同時，更新同一張卡，不另建；只有標題相同時不合併，在卡上記 `possible_duplicates` 並發出警告。沒給 `--level`、`--tlp` 時，卡標成工作區最高等級和 `TLP:RED`。
 - `fetch` 依正式版、接受稿、預印本的順序找開放取用的 PDF，確認檔頭是 PDF 後寫進 primary store，並把 sha256 記在該版本。都找不到時，狀態改成「待人工下載」（`manual-download`）；連線失敗時狀態不變，之後再跑一次。
 - `fetch --missing` 對狀態是 `downloaded` 的卡，補回本機 store 缺少的檔案：依卡上記的來源網址重新下載，sha256 和卡上記錄相同才寫入；不同就不寫入、回報不一致。沒有來源網址的檔案列出原因，不重試。有任何一個檔案沒補齊時結束碼是 1。
-- 某個版本的 PDF 連結被伺服器拒絕時，`fetch` 在那個版本記 `fetch_status`，即使後來改存了其他版本也一樣：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；其他錯誤是 `not-found`。例如正式版回 403、改存預印本時，卡上看得出正式版被擋。那個版本之後存進檔案，`fetch_status` 就清掉。舊卡沒有這個欄位，照常讀取。
+- 某個版本的 PDF 連結被伺服器拒絕時，`fetch` 把 `fetch_status` 記在本機狀態檔（`~/.local/state/csarc-skypiea/blocked/`），不寫進卡，重試也不會改動受版本控制的內容：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；其他錯誤是 `not-found`。`queue`、GUI 與 `check` 讀這個狀態檔（`check` 只多印一行 NOTICE，JSON 多一個 `blocked` 欄位，不影響結束碼）；`check` 不依賴它，狀態檔遺失時重跑 `fetch` 就會重建。那個版本之後存進檔案，狀態就清掉。舊卡上已有的 `fetch_status` 照常讀取，下次存卡時移到狀態檔。
+- 重抓同一版本得到不同 sha256 時，`fetch` 回報舊值與新值、結束碼 1，不改卡也不寫入 store；確認檔案沒問題後加 `--accept-new-hash`，新檔案取代舊紀錄，並在該檔案紀錄的 `note` 留一行說明（含舊 hash），可在 PR 審查看見。
 - `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。已經存了其他版本、但有版本記了 `fetch_status` 的作品，另列在 `blocked-version` 一組，建議檔名是 `<短碼>@<版本標記>.pdf`，`scan` 會把檔案存到那個版本。
 - 待人工下載的卡用 `manual_reason` 記原因，`manual_note` 記自由文字說明。原因只有四種：`paywall`（需要付費）、`login-required`（要登入或機構帳號）、`not-found`（找不到任何版本）、`fetch-blocked`（網站擋自動下載，人可以手動拿）。`fetch` 依結果自動填：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；完全沒有開放版本、但有 DOI 是 `paywall`；其他是 `not-found`。已經有原因的卡不會被覆蓋。
 - `mark-manual <作品 ID> --reason paywall --note "..."` 由人設定或修改原因。檔案存進 store 後，原因和說明會清掉。
@@ -259,7 +260,7 @@ csarc-skypiea fetch --json
   - `store link`：`address`、`store`、`url`、`expires`（秒）、`recipient`（沒給 `--to` 時是 `null`）、`log`（記錄連結的檔案）。`url` 是短效連結，拿到的人在期限內都能讀這份檔案，和文字輸出一樣只印到 stdout，不寫進紀錄檔。沒給 `--to` 的警告照樣印到 stderr。
   - `store range`：`address`、`store`、`missing`（先查過、沒有這份檔案的 store）、`start`、`length`（讀到的位元組數）、`seconds`、`out`（沒給 `--out` 時是 `null`）。讀到的位元組只寫到 `--out`。
   - `intake`：`cards`；每個輸入一筆，照命令列的順序，有 `input`（`<種類>:<值>`）、`id`、`title`、`created`、`possible_duplicates`、`error`。查詢失敗的輸入 `error` 是原因，`id` 和 `title` 是 `null`，其他輸入照樣處理，結束碼是 1。
-  - `fetch`：`cards`；每張卡有 `id`、`outcome`（`downloaded`、`manual-download` 或 `retry`）、`address`（存進 store 的檔案，沒有時是 `null`）、`notes`（每次嘗試的結果）。有 `retry` 時結束碼是 1，這張卡沒有存檔，之後再跑一次。沒有候選卡時 `cards` 是空的。
+  - `fetch`：`cards`；每張卡有 `id`、`outcome`（`downloaded`、`manual-download`、`retry` 或 `hash-changed`）、`address`（存進 store 的檔案，沒有時是 `null`）、`notes`（每次嘗試的結果）、`old_addresses` 與 `new_address`（`hash-changed` 時的舊值與新值）。有 `retry` 或 `hash-changed` 時結束碼是 1，這張卡沒有存檔，之後再跑一次。沒有候選卡時 `cards` 是空的。
   - `fetch --missing`：`cards`；每張缺檔的卡有 `id`、`outcome`（`restored`、`mismatch`、`no-source` 或 `retry`）、`restored`（寫進 store 的檔案）、`notes`。沒有缺檔時 `cards` 是空的，結束碼 0；有任何一張不是 `restored` 時結束碼是 1。
   - `scan`：`files`；每個 PDF 一筆，依檔名排序，有 `file`（檔名，不含資料夾）、`outcome`（`stored`、`unmatched`、`ambiguous` 或 `not-pdf`）、`card`、`address`、`candidates`（`ambiguous` 時對到的卡）。有檔案沒存進去時結束碼是 1。
 - 設定有錯或命令失敗時，stdout 沒有 JSON，錯誤照樣印到 stderr，結束碼是 1。
