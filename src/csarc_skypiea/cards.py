@@ -6,6 +6,7 @@ A card describes one work, its versions, and the files of each version
 string quoted so that YAML never converts a value implicitly.
 """
 
+import dataclasses
 import os
 import re
 import tempfile
@@ -89,6 +90,8 @@ class FileRecord:
     media_type: str
     source: str
     retrieved: str
+    # One line that explains a change, for example an accepted new hash.
+    note: str | None = None
 
 
 @dataclass
@@ -266,6 +269,7 @@ def card_to_dict(card: SourceCard) -> dict[str, Any]:
                         "media_type": f.media_type,
                         "source": f.source,
                         "retrieved": f.retrieved,
+                        **({"note": f.note} if f.note is not None else {}),
                     }
                     for f in v.files
                 ],
@@ -452,6 +456,7 @@ class _CardReader:
                     self.text(item, "media_type", where),
                     self.text(item, "source", where),
                     self.text(item, "retrieved", where),
+                    self.optional_text(item, "note", where),
                 )
             )
         fetch_status = self.optional_text(data, "fetch_status", at)
@@ -480,6 +485,10 @@ class CardRepository:
     def __init__(self, notes: Path) -> None:
         """Use the notes repository checkout at ``notes``."""
         self.folder = notes / SOURCES_DIR
+        # blocked imports this module, so import it only when it is used.
+        from csarc_skypiea.blocked import BlockedState
+
+        self.blocked = BlockedState.for_notes(notes)
 
     def path(self, card: SourceCard) -> Path:
         """Return the file path of ``card``."""
@@ -511,11 +520,23 @@ class CardRepository:
                 problems.append(f"{where}: id: must match the file name")
                 continue
             cards.append(card)
+        self.blocked.apply(cards)
         return sorted(cards, key=lambda c: c.id), problems
 
     def save(self, card: SourceCard) -> Path:
-        """Write ``card`` atomically and return its path."""
-        return write_atomic(self.path(card), dump_card(card))
+        """Write ``card`` atomically and return its path.
+
+        The ``fetch_status`` of each version goes to the local state file
+        and not to the card, so a refused download never changes the card.
+        """
+        self.blocked.record(card)
+        plain = dataclasses.replace(
+            card,
+            versions=[
+                dataclasses.replace(v, fetch_status=None) for v in card.versions
+            ],
+        )
+        return write_atomic(self.path(card), dump_card(plain))
 
 
 def write_atomic(target: Path, text: str) -> Path:
