@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { landInput, labelNodes } from './scene_input.js';
+import { skyInput, islandLabelNodes } from './sky_input.js';
 
 const SKY = 0xb9d4ee;
 const STATE_STYLE = {
@@ -199,7 +200,63 @@ function landGroup(input) {
   return { group, pickable };
 }
 
-export function createScene(container, layout, handlers, land = null) {
+// The islands that float over the land: one InstancedMesh for the rock and one
+// for the top, all links as one line-segment buffer, all bridges as one
+// triangle buffer. Every position is the number in the data. The houses cited
+// at this state get a ring (one InstancedMesh); the land itself is not touched.
+function skyGroup(input, houseSize, places) {
+  const group = new THREE.Group();
+  const pickable = [];
+  const matrix = new THREE.Matrix4();
+  const count = input.islands.length;
+  if (count) {
+    const rockGeometry = new THREE.CylinderGeometry(1, 0.3, 0.8, 24);
+    const topGeometry = new THREE.CylinderGeometry(1, 1, 0.4, 24);
+    const rocks = new THREE.InstancedMesh(
+      rockGeometry, material({ color: 0x7b6a58, flat: true }, false), count);
+    const tops = new THREE.InstancedMesh(
+      topGeometry, material({ color: 0x78b35a }, false), count);
+    input.islands.forEach((island, i) => {
+      const r = island.radius;
+      matrix.makeScale(r, r, r).setPosition(island.x, island.y - r * 0.4 - 0.2, island.z);
+      rocks.setMatrixAt(i, matrix);
+      matrix.makeScale(r, 1, r).setPosition(island.x, island.y - 0.2, island.z);
+      tops.setMatrixAt(i, matrix);
+    });
+    tops.userData = { sky: true, codes: input.islands.map((island) => island.code) };
+    rocks.userData = tops.userData;
+    group.add(rocks, tops);
+    pickable.push(tops, rocks);
+  }
+  if (input.linkCount) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(input.links, 3));
+    group.add(new THREE.LineSegments(
+      geometry, new THREE.LineBasicMaterial({ color: 0x2f6fb3 })));
+  }
+  if (input.bridges.length) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(input.bridges, 3));
+    geometry.computeVertexNormals();
+    group.add(new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({ color: 0x8b5a2b, side: THREE.DoubleSide })));
+  }
+  const rings = input.cited.map((id) => places.get(id)).filter(Boolean);
+  if (rings.length) {
+    const ring = new THREE.InstancedMesh(
+      new THREE.TorusGeometry(houseSize * 0.8, 0.06, 6, 16),
+      new THREE.MeshBasicMaterial({ color: 0xf2c94c }), rings.length);
+    rings.forEach((house, i) => {
+      matrix.makeRotationX(-Math.PI / 2).setPosition(house.x, house.h + 0.15, house.z);
+      ring.setMatrixAt(i, matrix);
+    });
+    group.add(ring);
+  }
+  return { group, pickable };
+}
+
+export function createScene(container, layout, handlers, land = null, sky = null) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   container.append(renderer.domElement);
@@ -241,6 +298,43 @@ export function createScene(container, layout, handlers, land = null) {
     });
     container.append(labelLayer);
   }
+  // The sky floats over the land at its own place; it does not move with the
+  // old islands that stand beside the land.
+  let skyBuilt = null;
+  let skyLabels = [];
+  const skyHouse = input ? input.sizes.house : layout.sizes.house;
+  function setSky(doc) {
+    if (skyBuilt) {
+      scene.remove(skyBuilt.group);
+      for (const item of skyBuilt.group.children) {
+        item.geometry?.dispose();
+        item.material?.dispose();
+      }
+      for (const entry of skyBuilt.pickable) {
+        const at = pickable.indexOf(entry);
+        if (at >= 0) pickable.splice(at, 1);
+      }
+      for (const { node } of skyLabels) node.remove();
+      for (const entry of labels) if (skyLabels.includes(entry)) labels.splice(labels.indexOf(entry), 1);
+    }
+    skyBuilt = null;
+    skyLabels = [];
+    const skyData = skyInput(doc, land);
+    if (!skyData) return;
+    skyBuilt = skyGroup(skyData, skyHouse, landHouses);
+    skyBuilt.input = skyData;
+    scene.add(skyBuilt.group);
+    pickable.push(...skyBuilt.pickable);
+    const nodes = islandLabelNodes(skyData.islands, (tag) => document.createElement(tag));
+    nodes.forEach((node, i) => {
+      labelLayer.append(node);
+      const at = skyData.islands[i];
+      const entry = { node, at: new THREE.Vector3(at.x, at.y + at.radius * 0.5 + 1, at.z) };
+      skyLabels.push(entry);
+      labels.push(entry);
+    });
+  }
+  if (!input) container.append(labelLayer);
   layout.islands.forEach((island, index) => {
     const built = islandGroup(island, layout.sizes);
     built.phase = index;
@@ -254,6 +348,8 @@ export function createScene(container, layout, handlers, land = null) {
     span.position.x += dx;
     scene.add(span);
   }
+
+  setSky(sky);
 
   const marker = new THREE.Mesh(
     new THREE.TorusGeometry(layout.sizes.house * 0.8, 0.06, 8, 24),
@@ -277,6 +373,7 @@ export function createScene(container, layout, handlers, land = null) {
     const box = new THREE.Box3();
     for (const { group } of byCode.values()) box.expandByObject(group);
     if (landBuilt) box.expandByObject(landBuilt.group);
+    if (skyBuilt) box.expandByObject(skyBuilt.group);
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(20, 1, 20));
     const center = box.getCenter(new THREE.Vector3()).setY(0);
     const size = Math.max(box.getSize(new THREE.Vector3()).length(), 20);
@@ -294,6 +391,13 @@ export function createScene(container, layout, handlers, land = null) {
     marker.visible = false;
     const r = built.island.radius;
     flyTo(built.group.position.clone().setY(0), new THREE.Vector3(0, r * 1.3, r * 1.7));
+  }
+  function showSkyIsland(code) {
+    const at = skyBuilt?.input.islands.find((island) => island.code === code);
+    if (!at) return;
+    marker.visible = false;
+    flyTo(new THREE.Vector3(at.x, at.y, at.z),
+      new THREE.Vector3(0, at.radius * 1.3 + 3, at.radius * 1.7 + 4));
   }
   function showLandHouse(id) {
     const house = landHouses.get(id);
@@ -326,6 +430,7 @@ export function createScene(container, layout, handlers, land = null) {
     const hit = ray.intersectObjects(pickable, false)[0];
     if (!hit) return { rect };
     const data = hit.object.userData;
+    if (data.sky) return { rect, skyCode: data.codes[hit.instanceId] };
     if (data.land) return { rect, landId: data.ids[hit.instanceId] };
     if (hit.instanceId !== undefined && data.houses) {
       return { rect, code: data.code, house: data.houses[hit.instanceId] };
@@ -337,16 +442,18 @@ export function createScene(container, layout, handlers, land = null) {
     down = { x: event.clientX, y: event.clientY };
   });
   renderer.domElement.addEventListener('pointermove', (event) => {
-    const { rect, code, house, landId } = pick(event);
-    renderer.domElement.style.cursor = code || landId ? 'pointer' : '';
-    if (landId) handlers.onHoverLand(landId, event.clientX - rect.left, event.clientY - rect.top);
+    const { rect, code, house, landId, skyCode } = pick(event);
+    renderer.domElement.style.cursor = code || landId || skyCode ? 'pointer' : '';
+    if (skyCode) handlers.onHover(skyCode, undefined, event.clientX - rect.left, event.clientY - rect.top);
+    else if (landId) handlers.onHoverLand(landId, event.clientX - rect.left, event.clientY - rect.top);
     else handlers.onHover(code, house, event.clientX - rect.left, event.clientY - rect.top);
   });
   renderer.domElement.addEventListener('pointerleave', () => handlers.onHover());
   renderer.domElement.addEventListener('click', (event) => {
     if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_PX) return;
-    const { code, house, landId } = pick(event);
-    if (landId) handlers.onSelectLandHouse(landId);
+    const { code, house, landId, skyCode } = pick(event);
+    if (skyCode) handlers.onSelectSkyIsland(skyCode);
+    else if (landId) handlers.onSelectLandHouse(landId);
     else if (house) handlers.onSelectHouse(code, house.id);
     else if (code) handlers.onSelectIsland(code);
   });
@@ -419,5 +526,7 @@ export function createScene(container, layout, handlers, land = null) {
       renderer.domElement.remove();
     },
     showLandHouse,
+    showSkyIsland,
+    setSky,
   };
 }
