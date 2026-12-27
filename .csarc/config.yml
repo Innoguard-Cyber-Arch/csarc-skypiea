@@ -12,7 +12,8 @@ documentation_mode: content-only
 enable_codeql: false
 github_project_url: ''
 governance_mode: managed
-languages: []
+languages:
+- python
 lifecycle: []
 merge_check:
   path: .csarc/vendor/csarc-merge-check-v0.1.0.tar.gz
