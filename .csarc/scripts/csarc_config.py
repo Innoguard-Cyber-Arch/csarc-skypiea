@@ -140,12 +140,19 @@ INTENT_SETTINGS: dict[str, tuple[str, tuple[str, ...]]] = {
     "adoption_scope": (KIND_CHOICE, ("full", "docs-only")),
     # Issue #2063: the minimal SDLC keeps four requirements and renders no
     # Milestone, promotion, or template-document files.
-    "sdlc_profile": (KIND_CHOICE, ("full", "minimal")),
+    "sdlc_profile": (KIND_CHOICE, ("full", "minimal", "base")),
     # Issue #1939: the command that adds files to each release.
     "project_release_command": (KIND_TEXT, ()),
     # Issue #2039: the one GitHub App that may run a local release, by its
     # numeric App id and bot account id. The fields stay inline (#1904).
     "release_app": (KIND_MAP, ("app_id", "bot_user_id")),
+    # Issue #2188: the base profile's pinned merge checker, pinned roster
+    # snapshot, runner labels, job time limit, and required check names.
+    "merge_check": (KIND_MAP, ("tag", "sha256")),
+    "roster_snapshot": (KIND_MAP, ("path", "sha256")),
+    "ci_runner": (KIND_MULTI, ()),
+    "ci_timeout_minutes": (KIND_INT, ()),
+    "required_checks": (KIND_MULTI, ()),
 }
 OPTIONAL_DEFAULTS: dict[str, object] = {
     "agent_branch_prefix": "agent/",
@@ -179,6 +186,11 @@ OPTIONAL_DEFAULTS: dict[str, object] = {
     "adoption_scope": "full",
     "sdlc_profile": "full",
     "release_app": {},
+    "merge_check": {},
+    "roster_snapshot": {},
+    "ci_runner": [],
+    "ci_timeout_minutes": 30,
+    "required_checks": [],
 }
 # Issue #1905: the CI/CD, language, and verification settings a docs-only
 # scope fixes off; any other value contradicts it.
@@ -263,6 +275,7 @@ PRODUCT_LANE = re.compile(r"^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
 # Issue #1904 (#1903): a published stable template release.
 RELEASE_TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
 HOOK_PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
+PIN_SHA256 = re.compile(r"[0-9a-f]{64}")
 # Issue #1847: one repository-relative Dependabot directory or glob, such as
 # runners/*, or "." for the root. No leading "/", "." or ".." segment.
 DOCKER_DIRECTORY = re.compile(
@@ -483,6 +496,44 @@ def validate_product(value: object, path: Path) -> None:
         )
 
 
+def validate_pin(key: str, value: object, path: Path) -> None:
+    """Accept {} or the fields of a base profile pin (#2188).
+
+    `merge_check` is a release tag and the sha256 of its tarball, with an
+    optional repository path to a vendored copy of the tarball (#2179);
+    `roster_snapshot` is a repository path and the sha256 of its file.
+    """
+    if value == {}:
+        return
+    fields = INTENT_SETTINGS[key][1]
+    optional = ("path",) if key == "merge_check" else ()
+    if not isinstance(value, dict) or not set(fields) <= set(value) <= {
+        *fields,
+        *optional,
+    }:
+        raise settings_error(
+            path, f"{key} must be {{}} or map {' and '.join(fields)}"
+        )
+    digest = value["sha256"]
+    if not isinstance(digest, str) or PIN_SHA256.fullmatch(digest) is None:
+        raise settings_error(path, f"{key} sha256 needs 64 hex digits")
+    if key == "merge_check":
+        tag = value["tag"]
+        if not isinstance(tag, str) or RELEASE_TAG.fullmatch(tag) is None:
+            raise settings_error(path, f"{key} tag must be vX.Y.Z")
+    if key != "merge_check" or "path" in value:
+        pin_path = value["path"]
+        if (
+            not isinstance(pin_path, str)
+            or HOOK_PATH.fullmatch(pin_path) is None
+            or pin_path.startswith("/")
+            or ".." in pin_path.split("/")
+        ):
+            raise settings_error(
+                path, f"{key} path must be a repository-relative path"
+            )
+
+
 def validate_release_app(value: object, path: Path) -> None:
     """Accept {} or exactly the two positive numeric IDs (#2039).
 
@@ -674,6 +725,8 @@ def _validate_value(  # noqa: C901
             validate_product(value, path)
         elif key == "release_app":
             validate_release_app(value, path)
+        elif key in ("merge_check", "roster_snapshot"):
+            validate_pin(key, value, path)
     elif not isinstance(value, str):
         raise settings_error(path, f"{key} must be a string")
     elif key == "agent_branch_prefix" and not HOOK_PATH.fullmatch(value):
