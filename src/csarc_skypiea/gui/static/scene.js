@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { landInput, labelNodes } from './scene_input.js';
-import { skyInput, islandLabelNodes } from './sky_input.js';
+import { skyInput, islandLabelNodes, overviewDirection } from './sky_input.js';
 import { smokeInput, smokeStrength } from './smoke.js';
 import { houseLabelText, planHouseLabels, topicFocus, MAX_HOUSE_LABELS, CHAR_WIDTH } from './labels.js';
 
@@ -432,7 +432,9 @@ export function createScene(container, layout, handlers, land = null, sky = null
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(20, 1, 20));
     const center = box.getCenter(new THREE.Vector3()).setY(0);
     const size = Math.max(box.getSize(new THREE.Vector3()).length(), 20);
-    const offset = new THREE.Vector3(0, size * 0.55, size * 0.75);
+    // The camera stands away from the islands, so they show above the land.
+    const [toX, toZ] = overviewDirection(skyBuilt?.input.islands);
+    const offset = new THREE.Vector3(toX * size * 0.75, size * 0.55, toZ * size * 0.75);
     if (instant) {
       controls.target.copy(center);
       camera.position.copy(center).add(offset);
