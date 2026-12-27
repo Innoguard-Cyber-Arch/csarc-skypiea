@@ -1,10 +1,12 @@
 # 空島是研究報告：大地上的文獻與筆記、天空中的島，以及個人與團體混合
 
-- **狀態：**Proposed（決定 1 至 4 的資料模型與決定 14、15 的本機部分已由 Milestone 9 出貨，其餘仍是建議；維護者尚未把整份 ADR 改為 Accepted）
+- **狀態：**Proposed
 - **日期：**2026-12-26
 - **來源 Issue：**[Issue #112](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/112)
 - **實作 PR：**[PR #113](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/113)（只有文件）；實作：Milestone 9（[#137](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/137)）在 v0.7.0 出貨，PR [#143](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/143)、[#144](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/144)、[#145](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/145)、[#146](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/146)、[#147](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/147)
 - **關係：**修訂 [research-islands-and-local-gui](research-islands-and-local-gui.md) 的決定 1 與 4；補充 [workspaces](workspaces.md) 的決定 3、4 與 [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md)。不改變工作區的隔離規則、分級，也不改變本機 GUI 與 Three.js 的決定。
+
+狀態說明：決定 1 至 4 的資料模型與決定 14、15 的本機部分已由 Milestone 9 出貨，其餘仍是建議；維護者尚未把整份 ADR 改為 Accepted。
 
 ## 問題與限制
 
