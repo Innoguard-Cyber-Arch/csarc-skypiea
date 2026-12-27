@@ -13,9 +13,22 @@ one way that another web page could read the workspace through the browser:
   ``localhost:<port>`` is rejected, which stops DNS rebinding.
 - Every response carries a Content-Security-Policy that allows only
   same-origin resources, plus the hash of the inline import map.
-- The GUI is read-only: methods other than ``GET`` are rejected. The data
-  comes from :class:`~csarc_skypiea.gui.data.GuiData`, which writes no file
-  and runs no git.
+- Reads come from :class:`~csarc_skypiea.gui.data.GuiData`, which writes
+  no file and runs no git.
+- A write is a ``POST`` to ``/api/write/<endpoint>``; see
+  :mod:`csarc_skypiea.gui.write`. It passes every check below, in this
+  order, before any file is touched: the ``Host`` header (403), the session
+  cookie (403; the one-time token is not a session), exactly one ``Origin``
+  that is this server (403; a missing one is refused too, so a cross-site
+  page cannot write), ``Content-Type: application/json`` (415), and a JSON
+  object body of at most 64 KiB (400, 411, 413). The target workspace comes
+  from the request, and with several workspaces it must be named. A path
+  that leaves the notes folder by ``..`` or a symbolic link is refused
+  (403). A write is validated before it is saved, so an invalid request
+  changes no file (400). The server never runs ``git``, never commits or
+  pushes, and never opens a pull request: the answer lists the changed
+  files and the user commits them. ``PUT``, ``PATCH`` and ``DELETE`` are
+  rejected.
 - A stored file is served only if a source card of the workspace lists it.
   Only a PDF opens in the browser; any other file is a download, so a
   stored HTML page cannot run in the origin of the GUI.
@@ -29,7 +42,7 @@ import re
 import secrets
 import sys
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,8 +52,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from csarc_skypiea.cards import CardError
 from csarc_skypiea.gui.data import PDF, FileRef, GuiData, NotFoundError
+from csarc_skypiea.gui.write import WriteError, write
 from csarc_skypiea.islands import CARD_ID, IslandError
 from csarc_skypiea.store import StoreError
+from csarc_skypiea.topics import TopicsError
 
 LOOPBACK = "127.0.0.1"
 STATIC = Path(__file__).with_name("static")
@@ -61,7 +76,15 @@ BAD_HOST = (
     "Forbidden: the Host header is not this server. "
     "Open the URL that 'csarc-skypiea gui' printed.\n"
 )
-READ_ONLY = "Method not allowed: the GUI is read-only. Use GET.\n"
+BAD_ORIGIN = (
+    "Forbidden: the request has no Origin header, or it is not this "
+    "server. Send writes from the GUI page.\n"
+)
+NOT_JSON = "Unsupported media type: send 'Content-Type: application/json'.\n"
+METHODS = "Method not allowed: the GUI accepts GET and POST only.\n"
+WRITE_PREFIX = "/api/write/"
+# The largest request body of a write; every write is a few short fields.
+MAX_BODY = 64 * 1024
 NOT_FOUND = "Not found.\n"
 # A 500 body never holds the error text: it can name local paths. The
 # terminal that runs the server gets the details.
@@ -193,9 +216,20 @@ class GuiServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, data: GuiData, port: int = 0) -> None:
-        """Bind ``127.0.0.1:port``; port 0 lets the system choose one."""
+    def __init__(
+        self,
+        data: GuiData,
+        port: int = 0,
+        *,
+        others: Sequence[GuiData] = (),
+    ) -> None:
+        """Bind ``127.0.0.1:port``; port 0 lets the system choose one.
+
+        ``others`` are more mounted workspaces; a write then names its
+        target. Reads use ``data``.
+        """
         self.data = data
+        self.mounted = (data, *others)
         self.session = Session()
         self.index = (STATIC / "index.html").read_bytes()
         self.csp = content_security_policy(self.index)
@@ -219,6 +253,13 @@ class GuiServer(ThreadingHTTPServer):
     def allows_host(self, host: str) -> bool:
         """Return whether ``host`` names this server."""
         return host in (f"{LOOPBACK}:{self.port}", f"localhost:{self.port}")
+
+    def allows_origin(self, origin: str) -> bool:
+        """Return whether ``origin`` is a page of this server."""
+        return origin in (
+            f"http://{LOOPBACK}:{self.port}",
+            f"http://localhost:{self.port}",
+        )
 
 
 def _log(line: str) -> None:
@@ -282,12 +323,77 @@ class GuiHandler(BaseHTTPRequestHandler):
             return
         self._text(HTTPStatus.FORBIDDEN, DENIED)
 
-    def _reject_write(self) -> None:
-        """Reject a method that could change something."""
-        self._text(HTTPStatus.METHOD_NOT_ALLOWED, READ_ONLY, allow="GET")
+    def _reject_method(self) -> None:
+        """Reject a method that is neither GET nor POST."""
+        self._text(HTTPStatus.METHOD_NOT_ALLOWED, METHODS, allow="GET, POST")
 
     # http.server finds a handler by the name 'do_<METHOD>'.
-    do_POST = do_PUT = do_PATCH = do_DELETE = _reject_write  # noqa: N815
+    do_PUT = do_PATCH = do_DELETE = _reject_method  # noqa: N815
+
+    def do_POST(self) -> None:
+        """Run one write request after every check; see the module doc."""
+        # A refused request leaves its body unread, so the connection ends.
+        self.close_connection = True
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or not self.server.allows_host(hosts[0]):
+            self._text(HTTPStatus.FORBIDDEN, BAD_HOST)
+            return
+        if not self._has_session():
+            self._text(HTTPStatus.FORBIDDEN, DENIED)
+            return
+        origins = self.headers.get_all("Origin") or []
+        if len(origins) != 1 or not self.server.allows_origin(origins[0]):
+            self._text(HTTPStatus.FORBIDDEN, BAD_ORIGIN)
+            return
+        kind = (self.headers.get("Content-Type") or "").partition(";")[0]
+        if kind.strip().lower() != "application/json":
+            self._text(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, NOT_JSON)
+            return
+        path = urlsplit(self.path)
+        if not path.path.startswith(WRITE_PREFIX) or path.query:
+            self._text(HTTPStatus.NOT_FOUND, NOT_FOUND)
+            return
+        body = self._body()
+        if body is not None:
+            self._write(path.path.removeprefix(WRITE_PREFIX), body)
+
+    def _body(self) -> dict[str, Any] | None:
+        """Read the JSON object of a write; answer and return None if not."""
+        length = self.headers.get("Content-Length", "")
+        if self.headers.get("Transfer-Encoding") is not None or (
+            not length.isascii() or not length.isdigit()
+        ):
+            self._error(HTTPStatus.LENGTH_REQUIRED, "Send a Content-Length.")
+            return None
+        if int(length) > MAX_BODY:
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Body too big.")
+            return None
+        try:
+            body = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            self._error(HTTPStatus.BAD_REQUEST, "Send one JSON object.")
+            return None
+        return body
+
+    def _write(self, endpoint: str, body: dict[str, Any]) -> None:
+        try:
+            self._json(write(self.server.mounted, endpoint, body))
+        except WriteError as error:
+            self._error(error.status, str(error), error.problems)
+        except (IslandError, TopicsError, CardError) as error:
+            self._error(HTTPStatus.BAD_REQUEST, str(error), error.problems)
+        except (StoreError, OSError, ValueError) as error:
+            _log(f"WARNING: GUI write '{endpoint}' failed: {error}")
+            self._text(HTTPStatus.INTERNAL_SERVER_ERROR, SERVER_ERROR)
+
+    def _error(
+        self, status: HTTPStatus, message: str, problems: Sequence[str] = ()
+    ) -> None:
+        document = {"error": message, "problems": list(problems)}
+        body = json.dumps(document, ensure_ascii=False, sort_keys=True)
+        self._send(status, body.encode("utf-8"), "application/json")
 
     def end_headers(self) -> None:
         """Add the security headers to every response, errors included."""
