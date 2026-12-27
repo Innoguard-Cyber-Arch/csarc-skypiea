@@ -200,3 +200,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .empty { color: var(--muted); }
 
 [hidden] { display: none !important; }
+
+.report-line { margin: 2px 0 6px; }
+.claim { margin: 2px 0 4px; overflow-wrap: anywhere; }
+.claim-contested { border-left: 3px solid var(--warning); padding-left: 6px; }
+.claim-supported { border-left: 3px solid var(--stored); padding-left: 6px; }
+.claim-open { border-left: 3px solid var(--empty); padding-left: 6px; }

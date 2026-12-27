@@ -29,6 +29,8 @@ const state = {
   stateFilter: '',
   queue: null,
   inventory: null,
+  replay: null, // the revision date being looked at, or null
+  replayLayout: undefined, // layout --as-of document; null if not available
   scene: null,
 };
 const panel = () => document.getElementById('panel');
@@ -106,6 +108,11 @@ async function drawTownHall() {
     check: checkDoc,
     tab: state.tab,
     house: state.house,
+    replay: state.replay,
+    replayLayout: state.replayLayout,
+    knownIslands: new Set(state.islands.islands.map((i) => i.code)),
+    onSelectIsland: (target) => selectIsland(target).catch(showError),
+    onReplay: (date) => replay(code, date).catch(showError),
     set filter(value) { state.filter = value; },
     get filter() { return state.filter; },
     set stateFilter(value) { state.stateFilter = value; },
@@ -118,8 +125,25 @@ async function drawTownHall() {
   });
 }
 
+// Look back at one revision. The layout of that revision comes from
+// /api/layout?as_of=; until the server has it, the panel says so.
+async function replay(code, date) {
+  state.replay = date;
+  state.replayLayout = undefined;
+  if (date !== null) {
+    const response = await fetch(`/api/layout?as_of=${encodeURIComponent(`${code}@${date}`)}`, {
+      credentials: 'same-origin',
+    });
+    if (state.island !== code || state.replay !== date) return;
+    state.replayLayout = response.ok ? await response.json() : null;
+  }
+  await drawTownHall();
+}
+
 async function selectIsland(code, { fly = true } = {}) {
   if (state.island !== code) {
+    state.replay = null;
+    state.replayLayout = undefined;
     state.island = code;
     state.house = null;
     state.queue = null;
