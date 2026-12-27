@@ -30,6 +30,7 @@ from csarc_skypiea.commands.base import (
     Command,
     Context,
     add_json_option,
+    always,
 )
 from csarc_skypiea.config import TLP_LABELS
 from csarc_skypiea.identifiers import (
@@ -867,15 +868,21 @@ INTAKE = Command(
     "add cards from DOIs, arXiv IDs, or URLs",
     configure_intake,
     run_intake,
+    writes=always,
 )
 FETCH = Command(
-    "fetch", "download open PDFs into the store", configure_fetch, run_fetch
+    "fetch",
+    "download open PDFs into the store",
+    configure_fetch,
+    run_fetch,
+    writes=always,
 )
 MARK_MANUAL = Command(
     "mark-manual",
     "put a card on the manual-download list with a reason",
     configure_mark_manual,
     run_mark_manual,
+    writes=always,
 )
 QUEUE = Command(
     "queue",
@@ -884,5 +891,9 @@ QUEUE = Command(
     run_queue,
 )
 SCAN = Command(
-    "scan", "store dropped PDFs on their cards", configure_scan, run_scan
+    "scan",
+    "store dropped PDFs on their cards",
+    configure_scan,
+    run_scan,
+    writes=always,
 )

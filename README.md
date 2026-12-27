@@ -34,6 +34,39 @@ csarc-skypiea store verify sha256:<hex>
 - 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
 - `store put` 只寫到 `primary = true` 的 store。
 
+### 掛載多個工作區
+
+工作區可以用 `path` 指向本機資料夾（不要求是 git repo，個人資料夾也可以）；指令讀筆記時用這個資料夾，除非另外給 `--notes`。`default_workspaces` 列出一組預設一起掛載的工作區；它和 `default_workspace` 不能同時設定，同時設定是設定錯誤，不猜。只用 `default_workspace` 的舊設定行為不變。
+
+```toml
+default_workspaces = ["me", "team"]
+
+[workspaces.me]
+classification = ["public", "private"]
+path = "~/research"
+
+[workspaces.team]
+classification = ["public", "internal"]
+path = "~/work/team-notes"
+```
+
+```bash
+csarc-skypiea island list                                    # 掛載 default_workspaces
+csarc-skypiea --workspace me --workspace team island list    # 重複的 --workspace
+csarc-skypiea --workspace me island list                     # 只掛載一個
+```
+
+- 掛載多個工作區時，第一行是 `workspaces: me, team`，`island list` 與 `check` 的每一行輸出都以 `[<工作區>] ` 開頭，標明來自哪個工作區。加 `--json` 時輸出一份 JSON：`{"schema": 1, "workspaces": [...]}`，每個工作區一份文件，各有自己的 `workspace`。只掛載一個工作區時，輸出與以前位元組相同。
+- 掛載多個工作區時，每個工作區都要有 `path`，也不能用 `--notes`。
+- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`。
+- `--target` 必須是已掛載的工作區之一，之後指令只作用在那一個工作區（第一行是 `workspace: <名稱>`）。其他不支援掛載多個工作區的讀取類指令也一樣要用 `--target`；只掛載一個工作區時，不需要也不改變輸出。
+
+```bash
+csarc-skypiea island new pi --kind once --question "..." --target me
+```
+- 掛載只代表一起看。不同工作區之間的交換仍然受各自的政策限制，預設拒絕；掛載不放寬任何政策，也沒有新的政策欄位。
+- 工作區之間的引用不在範圍內；每個工作區各自被檢查。
+
 ### S3 相容的 store
 
 `kind = "s3"` 的 store 放在 S3 相容的服務，例如 Cloudflare R2、MinIO。物件的鍵和本機 store 一樣（`blobs/sha256/...`、`derived/...`），用 path-style 網址和 AWS Signature Version 4 簽章，不需要 AWS SDK。

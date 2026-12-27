@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from csarc_skypiea.cards import CardRepository, SourceCard
 from csarc_skypiea.check import STORE_MODES, check
 from csarc_skypiea.collect import blocked_versions
-from csarc_skypiea.commands.base import Command, Context, add_json_option
+from csarc_skypiea.commands.base import (
+    Command,
+    Context,
+    add_json_option,
+    always,
+)
 from csarc_skypiea.config import parse_levels
 from csarc_skypiea.extract import extract_file
 from csarc_skypiea.islands import Island, IslandRepository, island_cards
@@ -354,6 +359,7 @@ CHECK = Command(
     "check notes against sources and stores",
     configure_check,
     run_check,
+    reads_mounted=lambda args: True,
 )
 INVENTORY = Command(
     "inventory",
@@ -366,4 +372,5 @@ EXTRACT = Command(
     "extract the full text of stored PDFs",
     configure_extract,
     run_extract,
+    writes=always,
 )
