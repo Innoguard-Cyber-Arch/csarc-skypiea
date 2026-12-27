@@ -1,9 +1,11 @@
 import io
+import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import FakeHttp, make_pages_pdf
 
 from csarc_skypiea.cards import CardRepository, FileRecord, SourceCard, Version
@@ -619,3 +621,267 @@ def test_warn_uncited_is_quiet_on_a_cited_note(cli: Run, notes: Path) -> None:
     )
     status, _, err = cli("check", "--warn-uncited")
     assert (status, warnings_of(err)) == (0, [])
+
+
+# Distribution of a source version (Issue #179). A missing value means
+# 'note-only': what is not declared never leaves.
+
+ALPHA = "w:alpha-2024"
+BASIS = (
+    "--license",
+    "CC-BY-4.0",
+    "--url",
+    "https://example.org/terms",
+    "--date",
+    "2026-12-01",
+    "--by",
+    "Ada Example",
+)
+
+
+def card_yaml(notes: Path) -> dict:
+    return yaml.safe_load(
+        (notes / "sources" / "alpha-2024.yaml").read_text(encoding="utf-8")
+    )
+
+
+def audit_lines(notes: Path) -> list[dict]:
+    path = notes / "audit" / "distribution.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def declare(notes: Path, fields: dict) -> None:
+    path = notes / "sources" / "alpha-2024.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["versions"][0].update(fields)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+@pytest.mark.usefixtures("clean")
+def test_distribution_default(cli: Run, notes: Path) -> None:
+    # An old card has neither field: check passes and it reads as note-only.
+    data = card_yaml(notes)
+    assert "distribution" not in data["versions"][0]
+    assert "distribution_basis" not in data["versions"][0]
+    status, _, err = cli("check")
+    assert status == 0, err
+    status, out, err = cli("source", "distribution", ALPHA, "--json")
+    assert status == 0, err
+    (item,) = json.loads(out)["versions"]
+    assert item["distribution"] == "note-only"
+    assert item["declared"] is False
+    status, out, _ = cli("source", "distribution", ALPHA)
+    assert "alpha-2024@published: note-only (default)" in out
+
+
+@pytest.mark.usefixtures("clean")
+def test_distribution_old_card_without_the_field_still_passes(
+    cli: Run, notes: Path
+) -> None:
+    text = (notes / "sources" / "alpha-2024.yaml").read_text(encoding="utf-8")
+    assert "distribution" not in text
+    assert cli("check")[0] == 0
+    # Reading and saving a card with no field does not add one.
+    CardRepository(notes).save(CardRepository(notes).load_all()[0])
+    assert "distribution" not in (
+        notes / "sources" / "alpha-2024.yaml"
+    ).read_text(encoding="utf-8")
+
+
+@pytest.mark.usefixtures("clean")
+@pytest.mark.parametrize("value", ["note-only", "none"])
+def test_distribution_value_without_basis_passes(
+    cli: Run, notes: Path, value: str
+) -> None:
+    declare(notes, {"distribution": value})
+    status, _, err = cli("check")
+    assert status == 0, err
+
+
+@pytest.mark.usefixtures("clean")
+@pytest.mark.parametrize("value", ["capture-public", "open-license"])
+def test_distribution_value_with_basis_passes(
+    cli: Run, notes: Path, value: str
+) -> None:
+    declare(
+        notes,
+        {
+            "distribution": value,
+            "distribution_basis": {
+                "license": "CC-BY-4.0",
+                "url": "https://example.org/terms",
+                "date": "2026-12-01",
+                "decided_by": "Ada Example",
+            },
+        },
+    )
+    status, _, err = cli("check")
+    assert status == 0, err
+
+
+@pytest.mark.usefixtures("clean")
+@pytest.mark.parametrize("value", ["capture-public", "open-license"])
+def test_distribution_missing_basis(cli: Run, notes: Path, value: str) -> None:
+    declare(notes, {"distribution": value})
+    status, out, err = cli("check")
+    assert status == 1
+    assert (
+        f"sources/alpha-2024.yaml: version 'published': distribution "
+        f"'{value}' needs distribution_basis with" in out + err
+    )
+
+
+@pytest.mark.usefixtures("clean")
+def test_distribution_open_license_needs_a_license_name(
+    cli: Run, notes: Path
+) -> None:
+    basis = {
+        "url": "https://example.org/terms",
+        "date": "2026-12-01",
+        "decided_by": "Ada Example",
+    }
+    declare(
+        notes, {"distribution": "open-license", "distribution_basis": basis}
+    )
+    status, out, err = cli("check")
+    assert status == 1
+    assert "needs distribution_basis with license" in out + err
+    # capture-public does not need a license name.
+    declare(
+        notes, {"distribution": "capture-public", "distribution_basis": basis}
+    )
+    assert cli("check")[0] == 0
+
+
+@pytest.mark.usefixtures("clean")
+@pytest.mark.parametrize("value", ["public", "Note-Only", "", "open"])
+def test_distribution_unknown_value(cli: Run, notes: Path, value: str) -> None:
+    declare(notes, {"distribution": value})
+    status, out, err = cli("check")
+    assert status == 1
+    text = out + err
+    assert "sources/alpha-2024.yaml" in text
+    assert "versions[0].distribution" in text
+    assert "version 'published'" in text or value == ""
+
+
+@pytest.mark.usefixtures("clean")
+def test_distribution_bad_basis_is_rejected(cli: Run, notes: Path) -> None:
+    declare(
+        notes,
+        {
+            "distribution": "open-license",
+            "distribution_basis": {"date": "yesterday", "extra": "x"},
+        },
+    )
+    status, out, err = cli("check")
+    assert status == 1
+    assert "distribution_basis.date: must be YYYY-MM-DD" in out + err
+    assert "distribution_basis.extra: unknown key" in out + err
+
+
+@pytest.mark.usefixtures("clean")
+def test_distribution_set_writes_the_card_and_one_audit_line(
+    cli: Run, notes: Path
+) -> None:
+    status, out, err = cli(
+        "source",
+        "distribution",
+        ALPHA,
+        "--version",
+        "published",
+        "--set",
+        "open-license",
+        *BASIS,
+    )
+    assert status == 0, err
+    assert "alpha-2024@published: open-license" in out
+    version = card_yaml(notes)["versions"][0]
+    assert version["distribution"] == "open-license"
+    assert version["distribution_basis"] == {
+        "license": "CC-BY-4.0",
+        "url": "https://example.org/terms",
+        "date": "2026-12-01",
+        "decided_by": "Ada Example",
+    }
+    (entry,) = audit_lines(notes)
+    assert entry["card"] == ALPHA
+    assert (entry["version"], entry["from"], entry["to"]) == (
+        "published",
+        "note-only",
+        "open-license",
+    )
+    assert entry["basis"]["decided_by"] == "Ada Example"
+    assert cli("check")[0] == 0
+    # Each set writes one more audit line.
+    cli(
+        "source",
+        "distribution",
+        ALPHA,
+        "--version",
+        "published",
+        "--set",
+        "none",
+    )
+    lines = audit_lines(notes)
+    assert [(e["from"], e["to"]) for e in lines] == [
+        ("note-only", "open-license"),
+        ("open-license", "none"),
+    ]
+    # A value that shows less drops the old ground.
+    assert "distribution_basis" not in card_yaml(notes)["versions"][0]
+
+
+@pytest.mark.usefixtures("clean")
+@pytest.mark.parametrize("value", ["capture-public", "open-license"])
+def test_distribution_set_requires_a_basis(
+    cli: Run, notes: Path, value: str
+) -> None:
+    before = (notes / "sources" / "alpha-2024.yaml").read_text()
+    status, _, err = cli(
+        "source",
+        "distribution",
+        ALPHA,
+        "--version",
+        "published",
+        "--set",
+        value,
+    )
+    assert status == 1
+    assert "needs its ground" in err
+    assert "--url" in err
+    assert "--by" in err
+    assert (notes / "sources" / "alpha-2024.yaml").read_text() == before
+    assert audit_lines(notes) == []
+
+
+@pytest.mark.usefixtures("clean")
+def test_distribution_set_needs_a_known_version_and_value(
+    cli: Run, notes: Path
+) -> None:
+    status, _, err = cli("source", "distribution", ALPHA, "--set", "none")
+    assert status == 1
+    assert "'--version'" in err
+    status, _, err = cli(
+        "source", "distribution", ALPHA, "--version", "nope", "--set", "none"
+    )
+    assert status == 1
+    assert "no version 'nope'" in err
+    with pytest.raises(SystemExit):
+        cli(
+            "source",
+            "distribution",
+            ALPHA,
+            "--version",
+            "published",
+            "--set",
+            "x",
+        )
+    status, _, err = cli(
+        "source", "distribution", ALPHA, "--url", "https://e.org"
+    )
+    assert status == 1
+    assert "need '--set'" in err
+    assert audit_lines(notes) == []

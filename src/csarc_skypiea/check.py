@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from csarc_skypiea.cards import (
+    NEEDS_BASIS,
+    DistributionBasis,
     SourceCard,
     Version,
     normalize_title,
@@ -143,6 +145,7 @@ def _check_cards(
             report.errors.append(
                 f"{where}: status: '{card.status}' needs at least one file"
             )
+        _check_distribution(card, where, report)
         for pair in sorted(card.identity()):
             other = owners.setdefault(pair, card.id)
             if other != card.id:
@@ -151,6 +154,20 @@ def _check_cards(
                     f"{where}: identifiers: {kind} '{value}' is also on "
                     f"'{other}'; merge the cards by hand"
                 )
+
+
+def _check_distribution(card: SourceCard, where: str, report: Report) -> None:
+    for version in card.versions:
+        value = version.effective_distribution
+        if value not in NEEDS_BASIS:
+            continue
+        basis = version.distribution_basis or DistributionBasis()
+        if missing := basis.missing(value):
+            report.errors.append(
+                f"{where}: version '{version.label}': distribution "
+                f"'{value}' needs distribution_basis with "
+                f"{', '.join(missing)}"
+            )
 
 
 def _check_duplicates(cards: Sequence[SourceCard], report: Report) -> None:

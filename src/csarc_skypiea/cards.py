@@ -56,11 +56,19 @@ FETCH_STATUSES = {
     "fetch-blocked": "the site blocked the download (HTTP 403, 429, or no PDF)",
     "not-found": "the PDF link returned another HTTP error",
 }
+# What the public layer may show of one version. A person declares it and the
+# tool never checks it; a missing value means the first one (default deny).
+DISTRIBUTIONS = ("note-only", "capture-public", "open-license", "none")
+DEFAULT_DISTRIBUTION = DISTRIBUTIONS[0]
+# These values need a basis: who decided, when, and on what ground.
+NEEDS_BASIS = ("capture-public", "open-license")
+BASIS_KEYS = ("license", "url", "date", "decided_by")
 IDENTIFIER_KEYS = ("doi", "arxiv", "openalex", "isbn", "url")
 # These keys identify a work: equal values mean the same work.
 IDENTITY_KEYS = ("doi", "arxiv", "openalex", "url")
 _SHORT = re.compile(r"[a-z0-9][a-z0-9._-]{0,119}")
 _LABEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 _VERSION_SUFFIX = re.compile(r"v\d+$")
 # Short codes drop the ASCII and the typographic apostrophe.
@@ -95,6 +103,23 @@ class FileRecord:
 
 
 @dataclass
+class DistributionBasis:
+    """The ground for a ``distribution`` value, as its owner declares it."""
+
+    license: str | None = None
+    url: str | None = None
+    date: str | None = None
+    decided_by: str | None = None
+
+    def missing(self, distribution: str) -> list[str]:
+        """Return the keys that ``distribution`` needs and this lacks."""
+        needed = ["url", "date", "decided_by"]
+        if distribution == "open-license":
+            needed.insert(0, "license")
+        return [key for key in needed if not getattr(self, key)]
+
+
+@dataclass
 class Version:
     """One version of a work."""
 
@@ -106,6 +131,14 @@ class Version:
     files: list[FileRecord] = field(default_factory=list)
     # Old cards have no fetch_status; None means fetch was not refused.
     fetch_status: str | None = None
+    # Old cards have no distribution; None means ``note-only``.
+    distribution: str | None = None
+    distribution_basis: DistributionBasis | None = None
+
+    @property
+    def effective_distribution(self) -> str:
+        """Return ``distribution``, or the default when the card has none."""
+        return self.distribution or DEFAULT_DISTRIBUTION
 
 
 @dataclass
@@ -276,6 +309,22 @@ def card_to_dict(card: SourceCard) -> dict[str, Any]:
                 **(
                     {"fetch_status": v.fetch_status}
                     if v.fetch_status is not None
+                    else {}
+                ),
+                **(
+                    {"distribution": v.distribution}
+                    if v.distribution is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "distribution_basis": {
+                            key: getattr(v.distribution_basis, key)
+                            for key in BASIS_KEYS
+                            if getattr(v.distribution_basis, key) is not None
+                        }
+                    }
+                    if v.distribution_basis is not None
                     else {}
                 ),
             }
@@ -465,6 +514,14 @@ class _CardReader:
                 f"{at}fetch_status",
                 f"'{fetch_status}' is not one of {', '.join(FETCH_STATUSES)}",
             )
+        distribution = self.optional_text(data, "distribution", at)
+        if distribution and distribution not in DISTRIBUTIONS:
+            self.add(
+                f"{at}distribution",
+                f"'{distribution}' of version '{label}' is not one of "
+                f"{', '.join(DISTRIBUTIONS)}",
+            )
+            distribution = None
         return Version(
             id=version_id,
             type=self.choice(data, "type", at, VERSION_TYPES),
@@ -473,7 +530,31 @@ class _CardReader:
             pdf_url=self.optional_text(data, "pdf_url", at),
             files=files,
             fetch_status=fetch_status,
+            distribution=distribution,
+            distribution_basis=self.basis(data, at),
         )
+
+    def basis(
+        self, data: Mapping[str, Any], at: str
+    ) -> DistributionBasis | None:
+        value = data.get("distribution_basis")
+        if value is None:
+            return None
+        where = f"{at}distribution_basis"
+        if not isinstance(value, dict):
+            self.add(where, "must be a mapping")
+            return None
+        found: dict[str, str] = {}
+        for key, item in value.items():
+            if key not in BASIS_KEYS:
+                self.add(f"{where}.{key}", "unknown key")
+            elif not isinstance(item, str) or not item:
+                self.add(f"{where}.{key}", "must be a non-empty string")
+            elif key == "date" and not _DATE.fullmatch(item):
+                self.add(f"{where}.date", "must be YYYY-MM-DD")
+            else:
+                found[key] = item
+        return DistributionBasis(**found)
 
 
 # The cards of one notes repository.
