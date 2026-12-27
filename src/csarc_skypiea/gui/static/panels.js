@@ -4,7 +4,8 @@
 // that the CLI does not print.
 
 import { buildOnForm, topicForms } from './edit.js';
-import { claimsTab, reportHeader, reportTabs, revisionsTab } from './reports.js';
+import { staleCount, staleOf } from './stale.js';
+import { claimsTab, reportHeader, staleBox, reportTabs, revisionsTab } from './reports.js';
 
 export const STATE_LABELS = {
   stored: '有檔案',
@@ -93,7 +94,7 @@ export function renderWorkspace(doc) {
   document.getElementById('levels').textContent = levels.join(' < ');
 }
 
-export function renderIslandNav(listDoc, onSelect) {
+export function renderIslandNav(listDoc, onSelect, staleDoc = null) {
   const nav = document.getElementById('islands');
   nav.replaceChildren(el('h2', { text: '群島' }));
   if (listDoc.islands.length === 0) {
@@ -113,6 +114,9 @@ export function renderIslandNav(listDoc, onSelect) {
       },
       el('span', { className: 'grow', text: island.title }),
       island.review_due ? el('span', { className: 'badge', text: '該檢視了' }) : null,
+      staleCount(staleOf(staleDoc, island.code)) > 0
+        ? el('span', { className: 'badge', text: `● ${staleCount(staleOf(staleDoc, island.code))} 張新文獻` })
+        : null,
       el('span', {
         className: 'meta',
         text: `${KIND_LABELS[island.kind] ?? island.kind} · ${island.cards}`,
@@ -177,7 +181,8 @@ function header(view, ctx) {
     }),
     reportHeader(island, STATUS_LABELS[island.status] ?? island.status,
       ctx.knownIslands, ctx.onSelectIsland),
-    progressBar(progress));
+    progressBar(progress),
+    island.status === 'active' ? staleBox(staleOf(ctx.stale, island.code), ctx) : null);
   const buildOn = ctx.edit
     ? buildOnForm(ctx.edit, island.code, ctx.islands ?? [], island.builds_on ?? [])
     : null;

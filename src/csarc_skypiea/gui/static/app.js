@@ -21,6 +21,7 @@ import { renderDocuments } from './documents.js';
 import { selectLandHouse } from './land_click.js';
 import { filterSky, filterTopics, houseLabelText, topicFocus } from './labels.js';
 import { mountIslandFilter } from './island_filter.js';
+import { markSky } from './stale.js';
 import { readQuery, renderMounts, workspacesQuery } from './workspaces.js';
 
 const state = {
@@ -44,6 +45,8 @@ const state = {
   skyFilter: null, // the island filter of labels.js
   workspace: null, // the one write target, from /api/workspace
   topics: null, // topics --json
+  stale: null, // island stale --json; null if the server has none
+  draft: [], // evidence lines to start a new revision with
   makeScene: null,
 };
 const panel = () => document.getElementById('panel');
@@ -100,15 +103,16 @@ async function saved(doc) {
   notice.hidden = false;
   state.views.clear();
   state.check = null;
-  const [islands, layout, topics, land, sky] = await Promise.all([
+  const [islands, layout, topics, land, sky, stale] = await Promise.all([
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
     getJson(landPath()),
     getJson('/api/sky').catch(() => null),
+    getJson('/api/stale').catch(() => null),
   ]);
-  Object.assign(state, { islands, layout, topics, land, sky });
-  renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
+  Object.assign(state, { islands, layout, topics, land, sky, stale, draft: [] });
+  renderIslandNav(islands, (code) => selectIsland(code).catch(showError), stale);
   if (state.makeScene) {
     state.scene?.dispose();
     state.scene = state.makeScene(layout, land);
@@ -198,6 +202,8 @@ async function drawTownHall() {
     house: state.house,
     replay: state.replay,
     replayLayout: state.replayLayout,
+    stale: state.stale,
+    draft: state.draft,
     knownIslands: new Set(state.islands.islands.map((i) => i.code)),
     onSelectIsland: (target) => selectIsland(target).catch(showError),
     onReplay: (date) => replay(code, date).catch(showError),
@@ -207,6 +213,11 @@ async function drawTownHall() {
     get stateFilter() { return state.stateFilter; },
     onTab(tab) {
       state.tab = tab;
+      drawTownHall().catch(showError);
+    },
+    onNewRevision(lines) {
+      state.draft = lines;
+      state.tab = 'revisions';
       drawTownHall().catch(showError);
     },
     onSelectHouse: (id) => selectHouse(code, id),
@@ -243,7 +254,8 @@ async function showSky(asOf) {
 // The sky as the filter lets it be seen. A hidden island leaves the scene
 // whole (its links, rings and bridges too); the land does not change.
 function visibleSky(doc) {
-  return state.skyFilter ? filterSky(doc, state.skyFilter.filter, state.land) : doc;
+  const shown = state.skyFilter ? filterSky(doc, state.skyFilter.filter, state.land) : doc;
+  return markSky(shown, state.stale);
 }
 function drawSky() {
   state.skyFilter?.setTopics(filterTopics(state.sky, state.land));
@@ -256,6 +268,7 @@ async function selectIsland(code, { fly = true } = {}) {
     state.replay = null;
     state.replayLayout = undefined;
     state.island = code;
+    state.draft = [];
     state.house = null;
     state.queue = null;
     state.inventory = null;
@@ -419,19 +432,20 @@ function focusTopic(name) {
 
 async function main() {
   await showMounts();
-  const [workspaceDoc, islands, layout, topics, sky] = await Promise.all([
+  const [workspaceDoc, islands, layout, topics, sky, stale] = await Promise.all([
     getJson('/api/workspace'),
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
     getJson('/api/sky').catch(() => null),
+    getJson('/api/stale').catch(() => null),
   ]);
   const land = state.land;
-  Object.assign(state, { islands, layout, topics, sky });
+  Object.assign(state, { islands, layout, topics, sky, stale });
   renderWorkspace(workspaceDoc);
   state.skyFilter = mountIslandFilter(document.getElementById('island-filter'), drawSky);
   state.skyFilter.setTopics(filterTopics(state.sky, state.land));
-  renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
+  renderIslandNav(islands, (code) => selectIsland(code).catch(showError), stale);
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
     button.addEventListener('click', () => showWorkspaceView(button.dataset.view).catch(showError));
   }

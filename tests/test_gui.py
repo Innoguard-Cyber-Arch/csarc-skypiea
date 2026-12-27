@@ -592,6 +592,7 @@ def assert_same_fields(gui: Any, cli: Any, where: str = "$") -> None:  # noqa: A
 PARITY = [
     ("/api/workspace", ["workspace", "--json"]),
     ("/api/islands", ["island", "list", "--all", "--json"]),
+    ("/api/stale", ["island", "stale", "--json"]),
     ("/api/island/pi", ["island", "show", "pi", "--json"]),
     ("/api/island/old", ["island", "show", "old", "--json"]),
     ("/api/inventory", ["inventory", "--json"]),

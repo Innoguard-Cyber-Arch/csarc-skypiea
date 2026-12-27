@@ -450,6 +450,7 @@ class GuiHandler(BaseHTTPRequestHandler):
             "/api/workspace": data.workspace_doc,
             "/api/topics": data.topics,
             "/api/islands": data.islands,
+            "/api/stale": data.stale,
             "/api/layout": lambda: data.layout(_one(query, "as_of")),
             "/api/sky": lambda: data.sky(_one(query, "as_of")),
             "/api/check": data.check,

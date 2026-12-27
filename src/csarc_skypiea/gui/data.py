@@ -9,6 +9,7 @@ Method                 Same document as
 ``workspace()``        ``workspace --json``
 ``topics()``           ``topics --json``
 ``islands()``          ``island list --all --json``
+``stale()``            ``island stale --json``
 ``island(code)``       ``island show CODE --json``
 ``inventory(code)``    ``inventory [--island CODE] --json``
 ``queue(code)``        ``queue [--island CODE] --json``
@@ -33,6 +34,7 @@ from typing import Any
 from csarc_skypiea.cards import CardRepository, FileRecord
 from csarc_skypiea.collect import utc_now
 from csarc_skypiea.commands.base import DataclassInstance, json_document
+from csarc_skypiea.commands.islands import stale_document
 from csarc_skypiea.commands.notes import check_result, inventory
 from csarc_skypiea.commands.sources import manual_queue
 from csarc_skypiea.commands.workspace import workspace_info
@@ -196,6 +198,11 @@ class GuiData:
         """Return the document of ``island list --all --json``."""
         islands, _ = IslandRepository(self.notes).load_valid()
         result = list_islands(islands, utc_now().date(), include_archived=True)
+        return self._document(result)
+
+    def stale(self) -> dict[str, Any]:
+        """Return the document of ``island stale --json``."""
+        result = stale_document(IslandRepository(self.notes), self.notes, None)
         return self._document(result)
 
     def island(self, code: str) -> dict[str, Any]:

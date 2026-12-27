@@ -235,3 +235,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .filter-box { margin: 8px 0; }
 .filter-option { display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; }
 .filter-box select { font: inherit; max-width: 100%; margin-top: 4px; }
+
+.stale { margin: 6px 0; }
+.stale .stale-badge { cursor: pointer; border: 0; background: #fff1a8; color: #5c4a00; }
+.stale .stale-list { margin: 4px 0 0; padding-left: 16px; }
