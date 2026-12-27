@@ -721,11 +721,13 @@ def new_island(
     question: str,
     today: date,
     review_every: int | None = None,
+    builds_on: Sequence[str] = (),
 ) -> Island:
     """Create island ``code`` with ``status: active`` and save it.
 
     Raises:
-        IslandError: The code is not valid or the island already exists.
+        IslandError: The code is not valid, the island already exists, or
+            ``builds_on`` is not valid.
     """
     _require_code(code)
     if repository.path(code).exists():
@@ -744,7 +746,11 @@ def new_island(
     if kind == "long":
         island.review_every = review_every or DEFAULT_REVIEW_DAYS
         island.last_reviewed = island.created
-    repository.save(island)
+    for older in builds_on:
+        _require_code(older)
+        if older not in island.builds_on:
+            island.builds_on.append(older)
+    save_valid(repository, island, ())
     return island
 
 
@@ -875,6 +881,316 @@ def _require_status(
             f"'{island.status}', not {names}. Run 'csarc-skypiea island "
             f"show {island.code}' to see it."
         )
+
+
+# Report commands: revisions, claims, builds-on, and cited notes. Each one
+# changes an island in memory; ``save_valid`` checks it before it writes.
+
+
+@dataclass
+class IslandUpdate:
+    """What one report command did; the ``--json`` result of the command."""
+
+    code: str
+    action: str
+    changed: bool
+    subject: str | None
+    as_of: str | None
+    revisions: int
+
+
+def parse_evidence(text: str, stance: str | None = None) -> Evidence:
+    """Return the evidence of ``text``: ``v:<code>@<label>[#<page>]``.
+
+    Raises:
+        IslandError: The text is not a version ID with an optional page.
+    """
+    version, _, page_text = text.partition("#")
+    page: int | None = None
+    if page_text:
+        page = int(page_text) if page_text.isdigit() else 0
+    if not VERSION_ID.fullmatch(version) or (page is not None and page < 1):
+        raise IslandError(
+            f"Evidence '{text}' is not valid: write a version ID such as "
+            "'v:alpha-2024@published', and '#2' after it for page 2."
+        )
+    return Evidence(version, page, stance)
+
+
+def _require_open(island: Island, action: str) -> None:
+    if island.status == "archived":
+        raise IslandError(
+            f"Island '{island.code}' was not {action}: it is archived. Run "
+            f"'csarc-skypiea island reopen {island.code}' first."
+        )
+
+
+def _log(island: Island, today: date) -> Revision:
+    """Return today's revision of ``island``, new if there is none."""
+    stamp = today.isoformat()
+    if island.revisions and island.revisions[-1].date == stamp:
+        revision = island.revisions[-1]
+    else:
+        revision = Revision(stamp)
+        island.revisions.append(revision)
+    if island.as_of is None or island.as_of < stamp:
+        island.as_of = stamp
+    return revision
+
+
+def _log_claim(island: Island, today: date, change: str, claim_id: str) -> None:
+    ids = _log(island, today).claims.setdefault(change, [])
+    if claim_id not in ids:
+        ids.append(claim_id)
+
+
+def _update(
+    island: Island, action: str, subject: str | None, changed: bool = True
+) -> IslandUpdate:
+    return IslandUpdate(
+        island.code,
+        action,
+        changed,
+        subject,
+        island.as_of,
+        len(island.revisions),
+    )
+
+
+def revise(
+    island: Island,
+    today: date,
+    added: Sequence[Evidence],
+    removed: Sequence[Evidence],
+) -> IslandUpdate:
+    """Record evidence added and removed in today's revision.
+
+    Raises:
+        IslandError: The island is archived or no evidence is given.
+    """
+    _require_open(island, "revised")
+    if not added and not removed:
+        raise IslandError(
+            f"Island '{island.code}' was not revised: no evidence was "
+            "given. Give '--add' or '--remove' with a version ID."
+        )
+    revision = _log(island, today)
+    revision.added.extend(added)
+    revision.removed.extend(removed)
+    return _update(island, "revise", revision.date)
+
+
+def add_claim(
+    island: Island,
+    today: date,
+    claim_id: str,
+    text: str,
+    status: str,
+    evidence: Sequence[Evidence],
+) -> IslandUpdate:
+    """Add claim ``claim_id`` and log it as ``added``.
+
+    Raises:
+        IslandError: The island is archived, or the ID is in use or was
+            withdrawn.
+    """
+    _require_open(island, "changed")
+    if any(c.id == claim_id for c in island.claims):
+        raise IslandError(
+            f"Claim '{claim_id}' was not added: island '{island.code}' "
+            "already has it. Use 'island claim set' or choose another ID."
+        )
+    if any(claim_id in r.claims.get("withdrawn", []) for r in island.revisions):
+        raise IslandError(
+            f"Claim '{claim_id}' was not added: island '{island.code}' "
+            "withdrew it earlier, and its revision log keeps that ID. "
+            "Choose another ID."
+        )
+    island.claims.append(Claim(claim_id, text, status, list(evidence)))
+    _log_claim(island, today, "added", claim_id)
+    return _update(island, "claim-add", claim_id)
+
+
+def set_claim(
+    island: Island,
+    today: date,
+    claim_id: str,
+    *,
+    text: str | None,
+    status: str | None,
+    evidence: Sequence[Evidence],
+) -> IslandUpdate:
+    """Change a claim and log it as ``changed``.
+
+    ``evidence`` is added to the claim; a version already on the claim gets
+    the new page and stance.
+
+    Raises:
+        IslandError: The island is archived, the claim does not exist, or
+            nothing changes.
+    """
+    _require_open(island, "changed")
+    claim = _find_claim(island, claim_id)
+    if text is None and status is None and not evidence:
+        raise IslandError(
+            f"Claim '{claim_id}' was not changed: nothing to set. Give "
+            "'--text', '--status', '--for' or '--against'."
+        )
+    if text is not None:
+        claim.text = text
+    if status is not None:
+        claim.status = status
+    for item in evidence:
+        claim.evidence = [e for e in claim.evidence if e.id != item.id]
+        claim.evidence.append(item)
+    _log_claim(island, today, "changed", claim_id)
+    return _update(island, "claim-set", claim_id)
+
+
+def retract_claim(island: Island, today: date, claim_id: str) -> IslandUpdate:
+    """Remove a claim from ``claims`` and log it as ``withdrawn``.
+
+    Raises:
+        IslandError: The island is archived or the claim does not exist.
+    """
+    _require_open(island, "changed")
+    claim = _find_claim(island, claim_id)
+    island.claims.remove(claim)
+    _log_claim(island, today, "withdrawn", claim_id)
+    return _update(island, "claim-retract", claim_id)
+
+
+def _find_claim(island: Island, claim_id: str) -> Claim:
+    for claim in island.claims:
+        if claim.id == claim_id:
+            return claim
+    raise IslandError(
+        f"Claim '{claim_id}' was not found on island '{island.code}'. Run "
+        f"'csarc-skypiea island show {island.code}' to see its claims."
+    )
+
+
+def build_on(island: Island, older: str) -> IslandUpdate:
+    """Make ``island`` build on island ``older``.
+
+    Raises:
+        IslandError: The island is archived or ``older`` is not a code.
+    """
+    _require_open(island, "changed")
+    _require_code(older)
+    if older in island.builds_on:
+        return _update(island, "build-on", older, changed=False)
+    island.builds_on.append(older)
+    return _update(island, "build-on", older)
+
+
+def cite_note(island: Island, note: str) -> IslandUpdate:
+    """List note ``note`` in the ``notes:`` of ``island``.
+
+    Raises:
+        IslandError: The island is archived.
+    """
+    _require_open(island, "changed")
+    if note in island.notes:
+        return _update(island, "cite", note, changed=False)
+    island.notes.append(note)
+    return _update(island, "cite", note)
+
+
+def validate_island(
+    island: Island,
+    others: Sequence[Island],
+    cards: Sequence[SourceCard],
+    root: Path,
+) -> None:
+    """Check one island and its own rules, in memory.
+
+    This is the island file and the rules of this island only, not the
+    whole-repository ``check``: the file parses, its evidence names card
+    versions, its listed notes exist, and ``builds-on`` names islands that
+    exist and does not come back to this island.
+
+    Raises:
+        IslandError: The island would not pass; ``problems`` lists each.
+    """
+    # Parse the text the file would hold: the file format rules.
+    parse_island(dump_island(island), island.code)
+    where = f"{island.folder}/{ISLAND_FILE}"
+    problems: list[str] = []
+    versions = {v.id for c in cards for v in c.versions}
+    cited = [
+        (f"claims[{i}].evidence[{n}]", e)
+        for i, claim in enumerate(island.claims)
+        for n, e in enumerate(claim.evidence)
+    ] + [
+        (f"revisions[{i}].added[{n}]", e)
+        for i, revision in enumerate(island.revisions)
+        for n, e in enumerate(revision.added)
+    ]
+    problems += [
+        f"{where}: {at}: '{e.id}' has no source card version; add the "
+        "version or remove the evidence."
+        for at, e in cited
+        if e.id not in versions
+    ]
+    problems += [
+        f"{where}: notes[{i}]: note '{note}' does not exist"
+        for i, note in enumerate(island.notes)
+        if not (root / note).is_file()
+    ]
+    by_code = {o.code: o for o in others if o.code != island.code}
+    by_code[island.code] = island
+    problems += [
+        f"{where}: builds-on[{i}]: island '{target}' does not exist; build "
+        "on an existing island or remove it."
+        for i, target in enumerate(island.builds_on)
+        if target not in by_code
+    ]
+    loop = _builds_on_cycle(island.code, by_code)
+    if loop:
+        problems.append(
+            f"{where}: builds-on: islands build on each other in a cycle: "
+            f"{' -> '.join(loop)}; remove one builds-on entry."
+        )
+    if problems:
+        raise IslandError(
+            f"Island '{island.code}' was not written: the change would make "
+            f"its '{ISLAND_FILE}' not valid. Fix each listed problem.",
+            problems,
+        )
+
+
+def _builds_on_cycle(code: str, by_code: Mapping[str, Island]) -> list[str]:
+    """Return a ``builds-on`` path from ``code`` back to itself, or []."""
+    seen: set[str] = set()
+
+    def walk(current: str, path: list[str]) -> list[str]:
+        for target in by_code[current].builds_on if current in by_code else []:
+            if target == code:
+                return [*path, target]
+            if target not in seen:
+                seen.add(target)
+                found = walk(target, [*path, target])
+                if found:
+                    return found
+        return []
+
+    return walk(code, [code])
+
+
+def save_valid(
+    repository: IslandRepository,
+    island: Island,
+    cards: Sequence[SourceCard],
+) -> None:
+    """Validate ``island`` in memory, then write it; write nothing on error.
+
+    Raises:
+        IslandError: The island would not be valid.
+    """
+    others, _ = repository.load_valid()
+    validate_island(island, others, cards, repository.root)
+    repository.save(island)
 
 
 # Computed views.

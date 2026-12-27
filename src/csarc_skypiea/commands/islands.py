@@ -18,20 +18,36 @@ from csarc_skypiea.commands.base import (
     common_options,
 )
 from csarc_skypiea.islands import (
+    CITED_NOTE_PREFIXES,
+    CLAIM_ID,
+    CLAIM_STATUSES,
     DEFAULT_REVIEW_DAYS,
     ISLAND_FILE,
     KINDS,
+    NOTE_PATH,
+    Evidence,
+    Island,
+    IslandError,
     IslandHeader,
     IslandRepository,
+    IslandUpdate,
     IslandView,
+    add_claim,
     add_sources,
     archive,
+    build_on,
+    cite_note,
     conclude,
     list_islands,
     new_island,
+    parse_evidence,
     reopen,
     resolve_cards,
+    retract_claim,
     review,
+    revise,
+    save_valid,
+    set_claim,
     show_island,
 )
 from csarc_skypiea.notes import load_notes
@@ -60,6 +76,13 @@ def configure(parser: argparse.ArgumentParser) -> None:
         metavar="DAYS",
         help=f"review cycle of a long island; default {DEFAULT_REVIEW_DAYS}",
     )
+    new.add_argument(
+        "--builds-on",
+        action="append",
+        default=[],
+        metavar="ISLAND",
+        help="an island this one builds on; repeat for more",
+    )
     add = action("add", "put source cards on an island")
     add.add_argument(
         "cards", nargs="+", metavar="WORK_ID", help="work IDs or short codes"
@@ -71,6 +94,36 @@ def configure(parser: argparse.ArgumentParser) -> None:
     conclude_parser = action("conclude", "mark an island concluded")
     conclude_parser.add_argument(
         "note", help="conclusion note, relative to the notes repository"
+    )
+    revise_parser = action("revise", "record a revision of the report")
+    revise_parser.add_argument(
+        "--add",
+        action="append",
+        default=[],
+        type=_evidence,
+        metavar="VERSION[#PAGE]",
+        help="evidence the revision adds, for example 'v:a-2024@published#2'",
+    )
+    revise_parser.add_argument(
+        "--remove",
+        action="append",
+        default=[],
+        type=_evidence,
+        metavar="VERSION[#PAGE]",
+        help="evidence the revision removes",
+    )
+    _configure_claim(
+        actions.add_parser(
+            "claim",
+            parents=[common_options()],
+            help="add, change, or retract a claim of an island",
+        )
+    )
+    build = action("build-on", "make an island build on an older island")
+    build.add_argument("older", metavar="OLDER_ISLAND", help="island code")
+    cite = action("cite", "list a note in the notes of an island")
+    cite.add_argument(
+        "note", help="note path, relative to the notes repository"
     )
     action("archive", "hide an island from the default lists")
     action("reopen", "return a concluded or archived island to active")
@@ -86,6 +139,58 @@ def configure(parser: argparse.ArgumentParser) -> None:
         help="do not look for files in the stores",
     )
     add_json_option(show)
+    for write_parser in (
+        new,
+        revise_parser,
+        build,
+        cite,
+    ):
+        add_json_option(write_parser)
+
+
+def _configure_claim(claim: argparse.ArgumentParser) -> None:
+    claim_actions = claim.add_subparsers(dest="claim_action", required=True)
+
+    def claim_action(name: str, help_text: str) -> argparse.ArgumentParser:
+        sub = claim_actions.add_parser(
+            name, parents=[common_options()], help=help_text
+        )
+        sub.add_argument("code", help="island code (a short code)")
+        sub.add_argument("claim_id", metavar="CLAIM_ID", help="claim ID")
+        add_json_option(sub)
+        return sub
+
+    def stances(sub: argparse.ArgumentParser) -> None:
+        for stance in ("for", "against"):
+            sub.add_argument(
+                f"--{stance}",
+                action="append",
+                default=[],
+                dest=f"stance_{stance}",
+                type=_evidence,
+                metavar="VERSION[#PAGE]",
+                help=f"evidence {stance} the claim",
+            )
+
+    add_parser = claim_action("add", "add a claim")
+    add_parser.add_argument("--text", required=True, help="the claim")
+    add_parser.add_argument(
+        "--status", choices=CLAIM_STATUSES, default="open", help="status"
+    )
+    stances(add_parser)
+    set_parser = claim_action("set", "change the text, status, or evidence")
+    set_parser.add_argument("--text", help="the new text of the claim")
+    set_parser.add_argument("--status", choices=CLAIM_STATUSES, help="status")
+    stances(set_parser)
+    claim_action("retract", "remove a claim and log it as withdrawn")
+
+
+def _evidence(text: str) -> str:
+    try:
+        parse_evidence(text)
+    except IslandError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+    return text
 
 
 def _days(text: str) -> int:
@@ -110,25 +215,14 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
     if args.action == "list":
         return run_list(ctx, repository, args.all, json=args.json)
     if args.action == "new":
-        island = new_island(
-            repository,
-            args.code,
-            kind=args.kind,
-            title=args.title or args.code,
-            question=args.question,
-            today=_today(),
-            review_every=args.review_every,
-        )
-        ctx.out(
-            f"OK: Created {island.kind} island '{island.code}' in "
-            f"'{island.folder}/{ISLAND_FILE}'."
-        )
-        return 0
+        return run_new(ctx, repository, args)
     if args.action == "show":
         return run_show(
             ctx, repository, args.code, args.skip_store, json=args.json
         )
     island = repository.load(args.code)
+    if args.action in REPORT_ACTIONS:
+        return run_report(ctx, repository, island, args)
     if args.action == "add":
         cards = CardRepository(ctx.notes).load_all()
         changes = add_sources(
@@ -153,7 +247,14 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
             f"OK: Concluded island '{island.code}' with '{island.conclusion}'."
         )
         return 0
-    if args.action == "archive":
+    return run_state(ctx, repository, island, args.action)
+
+
+def run_state(
+    ctx: Context, repository: IslandRepository, island: Island, action: str
+) -> int:
+    """Archive an island, or return it to active."""
+    if action == "archive":
         if not archive(island):
             ctx.out(f"NOTICE: Island '{island.code}' is already archived.")
             return 0
@@ -167,6 +268,137 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
     repository.save(island)
     ctx.out(f"OK: Reopened island '{island.code}'.")
     return 0
+
+
+def run_new(
+    ctx: Context, repository: IslandRepository, args: argparse.Namespace
+) -> int:
+    """Create an island."""
+    island = new_island(
+        repository,
+        args.code,
+        kind=args.kind,
+        title=args.title or args.code,
+        question=args.question,
+        today=_today(),
+        review_every=args.review_every,
+        builds_on=args.builds_on,
+    )
+    if args.json:
+        ctx.json(_update(island, "new", None))
+        return 0
+    ctx.out(
+        f"OK: Created {island.kind} island '{island.code}' in "
+        f"'{island.folder}/{ISLAND_FILE}'."
+    )
+    return 0
+
+
+REPORT_ACTIONS = ("revise", "claim", "build-on", "cite")
+
+
+def _update(island: Island, action: str, subject: str | None) -> IslandUpdate:
+    return IslandUpdate(
+        island.code,
+        action,
+        True,
+        subject,
+        island.as_of,
+        len(island.revisions),
+    )
+
+
+def _stance_evidence(args: argparse.Namespace) -> list[Evidence]:
+    items = [parse_evidence(t, "for") for t in args.stance_for]
+    return items + [parse_evidence(t, "against") for t in args.stance_against]
+
+
+def _apply(island: Island, args: argparse.Namespace) -> IslandUpdate:
+    today = _today()
+    if args.action == "revise":
+        return revise(
+            island,
+            today,
+            [parse_evidence(t) for t in args.add],
+            [parse_evidence(t) for t in args.remove],
+        )
+    if args.action == "build-on":
+        return build_on(island, args.older)
+    if args.action == "cite":
+        if not (
+            NOTE_PATH.fullmatch(args.note)
+            and args.note.startswith(CITED_NOTE_PREFIXES)
+        ):
+            raise IslandError(
+                f"Note '{args.note}' was not listed: give the path of a "
+                "'.md' note under 'notes/' or 'projects/', relative to the "
+                "notes repository."
+            )
+        return cite_note(island, args.note)
+    if not CLAIM_ID.fullmatch(args.claim_id):
+        raise IslandError(
+            f"Claim ID '{args.claim_id}' is not valid: use lower-case "
+            "letters, digits, '.', '_', and '-', for example 'c1'."
+        )
+    if args.claim_action == "add":
+        return add_claim(
+            island,
+            today,
+            args.claim_id,
+            args.text,
+            args.status,
+            _stance_evidence(args),
+        )
+    if args.claim_action == "set":
+        return set_claim(
+            island,
+            today,
+            args.claim_id,
+            text=args.text,
+            status=args.status,
+            evidence=_stance_evidence(args),
+        )
+    return retract_claim(island, today, args.claim_id)
+
+
+def run_report(
+    ctx: Context,
+    repository: IslandRepository,
+    island: Island,
+    args: argparse.Namespace,
+) -> int:
+    """Change the report of one island; write it only if it is valid."""
+    update = _apply(island, args)
+    if update.changed:
+        cards = CardRepository(ctx.notes).load_all()
+        save_valid(repository, island, cards)
+    if args.json:
+        ctx.json(update)
+        return 0
+    ctx.out(_reported(update))
+    return 0
+
+
+def _reported(update: IslandUpdate) -> str:
+    code, subject = update.code, update.subject
+    if not update.changed:
+        return f"NOTICE: Island '{code}' already has '{subject}'."
+    if update.action == "revise":
+        return (
+            f"OK: Recorded a revision of island '{code}' dated {subject}; "
+            f"it is now as of {update.as_of}."
+        )
+    verbs = {
+        "claim-add": f"Added claim '{subject}' to island '{code}'.",
+        "claim-set": f"Changed claim '{subject}' of island '{code}'.",
+        "claim-retract": (
+            f"Retracted claim '{subject}' of island '{code}' and logged it "
+            "as withdrawn."
+        ),
+        "build-on": f"Island '{code}' now builds on '{subject}'.",
+        "cite": f"Listed note '{subject}' on island '{code}'.",
+    }
+    return f"OK: {verbs[update.action]}"
 
 
 def _added(card_id: str, change: str, code: str, topic: str | None) -> str:

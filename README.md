@@ -58,7 +58,7 @@ csarc-skypiea --workspace me island list                     # 只掛載一個
 
 - 掛載多個工作區時，第一行是 `workspaces: me, team`，`island list` 與 `check` 的每一行輸出都以 `[<工作區>] ` 開頭，標明來自哪個工作區。加 `--json` 時輸出一份 JSON：`{"schema": 1, "workspaces": [...]}`，每個工作區一份文件，各有自己的 `workspace`。只掛載一個工作區時，輸出與以前位元組相同。
 - 掛載多個工作區時，每個工作區都要有 `path`，也不能用 `--notes`。
-- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`。
+- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`、`revise`、`claim add|set|retract`、`build-on`、`cite`。
 - `--target` 必須是已掛載的工作區之一，之後指令只作用在那一個工作區（第一行是 `workspace: <名稱>`）。其他不支援掛載多個工作區的讀取類指令也一樣要用 `--target`；只掛載一個工作區時，不需要也不改變輸出。
 
 ```bash
@@ -218,6 +218,22 @@ csarc-skypiea queue --island prompt-injection
 - `island review` 只用在長期島，把 `last_reviewed` 改成今天。超過 `review_every` 天沒有檢視的島，`island list` 和 `island show` 會標 `review due`。
 - `island conclude <島代號> <結論筆記>` 把島標成 `concluded`，結論筆記的路徑相對於筆記 repo 的根目錄（例如 `notes/answer.md`），必須是已經存在的 `.md`；舊的寫法（相對於島的資料夾）過渡期仍收，寫入時換成新寫法。結案的島還在，仍然列得出來。
 - `island archive` 把島標成 `archived`。封存的島不出現在 `island list` 和 `queue` 的預設輸出；只在封存島上的卡，`queue` 也不列，加 `--all` 才列出。資料夾不搬、不刪，筆記的連結不會斷。`island reopen` 把結案或封存的島改回 `active`。沒有刪島的指令：要刪就用 git 刪資料夾，在 PR 裡審。
+- 報告類指令用指令改 `island.yaml`，不用手改 YAML。每一個都在寫入前先在記憶體裡驗證：島檔能解析、`evidence` 引用的卡版本存在、`notes:` 列出的筆記存在、`builds-on` 指向存在的島且不成環（不是整個 repo 的 `check`，也不查頁數）。驗證失敗就什麼都不寫，錯誤列出每個問題。封存的島不收這些指令。加 `--json` 時印成一份 JSON：`code`、`action`、`changed`、`subject`、`as_of`、`revisions`。
+- `island revise <島代號> --add <版本>[#頁] --remove <版本>[#頁]` 在今天的修訂紀錄記增加與移除的證據，並把 `as_of` 改成今天。同一天的修訂合成一筆。版本寫成 `v:<短碼>@<版本標記>`，`#2` 表示第 2 頁；至少要給一個 `--add` 或 `--remove`。立場的變化記在主張的 id 上（見下），不另寫摘要。
+- `island claim add <島代號> <主張id> --text <一句話> [--status supported|contested|open] [--for <版本>[#頁]] [--against <版本>[#頁]]` 新增主張，`--status` 預設 `open`，修訂紀錄自動記 `added`。`island claim set` 改 `--text`、`--status`，或用 `--for`、`--against` 加證據（同一個版本會換成新的頁碼與立場），自動記 `changed`。`island claim retract` 把主張從 `claims:` 拿掉，並在修訂紀錄記 `withdrawn`；沒有第四種狀態，紀錄保留主張 id，所以撤回的 id 不能再用。
+- `island build-on <島代號> <舊島代號>` 把舊島加進 `builds-on`；舊島不存在，或疊建成環時拒絕，並列出環上的島。`island new --builds-on <舊島>`（可重複）建島時就設定。
+- `island cite <島代號> <筆記路徑>` 把筆記加進 `notes:`，路徑相對於筆記 repo，在 `notes/` 或 `projects/` 底下，檔案必須存在。已經列了就只提示。
+
+```bash
+csarc-skypiea island revise pi --add "v:alpha-2024@published#2"
+csarc-skypiea island claim add pi c1 --text "注入經由檢索到的文字進入模型。" --status supported --for "v:alpha-2024@published#2"
+csarc-skypiea island claim set pi c1 --status contested --against "v:beta-2024@published"
+csarc-skypiea island claim retract pi c1
+csarc-skypiea island build-on pi prompt-injection-basics
+csarc-skypiea island new pi2 --kind once --question "..." --builds-on pi
+csarc-skypiea island cite pi notes/injection-overview.md
+```
+
 - `island show` 算出這座島的來源卡、主題、待人工下載的佇列、島上筆記的引用和進度：卡數、已存檔、已抽全文、被島上筆記引用的卡、沒有引用的段落數，長期島另外列檢視週期。這些都是算出來的，不寫回 `island.yaml`。`--skip-store` 不讀 store，已存檔和已抽全文顯示 `not checked`。
 - `inventory --island` 和 `queue --island` 只列這座島的卡。`island list`、`island show` 加 `--json` 時印成一份 JSON，鍵見下面的「JSON 輸出」。
 
