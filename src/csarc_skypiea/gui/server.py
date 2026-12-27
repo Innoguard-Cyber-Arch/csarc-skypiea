@@ -447,7 +447,11 @@ class GuiHandler(BaseHTTPRequestHandler):
             "/api/workspaces": lambda: mounts.document(
                 _one(query, "tree"), _one(query, "write")
             ),
-            "/api/land": lambda: mounts.land(_one(query, "tree")),
+            "/api/land": lambda: (
+                data.land()
+                if _one(query, "tree") is None and "workspace" in query
+                else mounts.land(_one(query, "tree"))
+            ),
         }
         if path == "/":
             self._send(HTTPStatus.OK, self.server.index, CONTENT_TYPES[".html"])

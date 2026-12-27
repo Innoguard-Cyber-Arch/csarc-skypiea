@@ -16,6 +16,7 @@ import {
   showTooltip,
   STATE_LABELS,
 } from './panels.js';
+import { selectLandHouse } from './land_click.js';
 import { readQuery, renderMounts, workspacesQuery } from './workspaces.js';
 
 const state = {
@@ -267,6 +268,20 @@ function choiceQuery() {
   return query ? `?${query}` : '';
 }
 
+// The cards of the land belong to the workspace that owns the chosen tree.
+const landFetch = (path, options) => fetch(
+  `${path}?workspace=${encodeURIComponent(state.land.workspace)}`, options,
+);
+
+const landHouseState = (id) => state.land.houses.find((h) => h.id === id)?.state;
+
+async function landText(id) {
+  const response = await landFetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const title = response.ok ? (await response.json()).title ?? id : id;
+  const label = STATE_LABELS[landHouseState(id)] ?? landHouseState(id) ?? '';
+  return label ? `${title}（${label}）` : title;
+}
+
 async function main() {
   await showMounts();
   const [workspaceDoc, islands, layout] = await Promise.all([
@@ -274,6 +289,7 @@ async function main() {
     getJson('/api/islands'),
     getJson('/api/layout'),
   ]);
+  const land = state.land;
   Object.assign(state, { islands, layout });
   renderWorkspace(workspaceDoc);
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
@@ -300,7 +316,16 @@ async function main() {
     },
     onSelectIsland: (code) => selectIsland(code).catch(showError),
     onSelectHouse: (code, id) => selectHouse(code, id).catch(showError),
-  });
+    onHoverLand(id, x, y) {
+      const ticket = ++hovered;
+      landText(id).then((text) => {
+        if (ticket === hovered) showTooltip(text, x, y);
+      }).catch(() => showTooltip('', 0, 0));
+    },
+    onSelectLandHouse(id) {
+      selectLandHouse(id, { land: state.land, scene: state.scene, fetchJson: landFetch }).catch(showError);
+    },
+  }, land);
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {
     listOnly = !listOnly;
