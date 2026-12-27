@@ -11,9 +11,14 @@ position of an island is derived, at each revision, from
 - the islands it builds on, each pulling the center towards it with a weight
   of half the weight of the cards, at least one.
 
-The island is as big as the spread of the cards it cites. It floats higher
-than every island it builds on, so a new island sits above the old one, and
-a bridge joins them.
+The island is as big as the number of cards it cites, and always clearly
+smaller than the land. The pull of its cards gives only the direction: the
+island floats high over the rim of the land, on the side where its cards are,
+so that the land stays in view below and no house is covered. Islands that
+would touch are moved apart along the rim, then to an outer ring; the order
+is fixed (direction, then code), so the result is the same every time. It
+floats higher than every island it builds on, so a new island sits above the
+old one, and a bridge joins them.
 
 Evidence is replayed in the order of ``revisions`` of ``island.yaml``. State
 0 is the island before any revision: the cards of ``sources``. State ``n``
@@ -59,8 +64,8 @@ from csarc_skypiea.islands import (
     cited_work,
     island_notes,
 )
-from csarc_skypiea.land import workspace_land
-from csarc_skypiea.layout import CELL, HOUSE, _round
+from csarc_skypiea.land import COAST, workspace_land
+from csarc_skypiea.layout import CELL, _round
 from csarc_skypiea.notes import Note, load_notes
 from csarc_skypiea.store import ContentStore
 
@@ -71,8 +76,16 @@ SCHEMA_FILE = "sky.schema.json"
 MIN_RADIUS = 2.0
 MIN_MOVE = CELL
 # The height of an island with no older island, and the step between layers.
-BASE_HEIGHT = 4.0
-LAYER = 3.0
+BASE_HEIGHT = 10.0
+LAYER = 5.0
+# An island is RADIUS_BASE + RADIUS_STEP * sqrt(cards) wide, at most
+# MAX_SHARE of the radius of the land. ISLAND_GAP is the free space between
+# two islands; ANGLE_STEP is the turn (in degrees) when one must move.
+RADIUS_BASE = 1.5
+RADIUS_STEP = 1.0
+MAX_SHARE = 0.35
+ISLAND_GAP = 2.0
+ANGLE_STEP = 3.0
 
 type Point = tuple[float, float]
 _AS_OF = re.compile(r"(?P<island>[^@\s]+)@(?P<when>[^@\s]+)")
@@ -170,6 +183,7 @@ class _Sky:
         islands: Sequence[Island],
         notes: Sequence[Note],
         land: Mapping[str, Point],
+        radius: float | None = None,
     ) -> None:
         self.islands = {island.code: island for island in islands}
         self.land = land
@@ -182,6 +196,12 @@ class _Sky:
             code: len(island_notes(island, notes))
             for code, island in self.islands.items()
         }
+        # The radius of the land: the one of the land layout, or else from
+        # the farthest house; 0 without a land.
+        if radius is None:
+            far = max((math.hypot(x, z) for x, z in land.values()), default=0)
+            radius = far + COAST if land else 0.0
+        self.rim = radius
         self.memo: dict[tuple[str, int], dict[str, Any]] = {}
 
     def cards(self, code: str, state: int) -> list[str]:
@@ -211,7 +231,6 @@ class _Sky:
         weights = self.citing[code]
         cards = []
         pulls: list[tuple[float, Point]] = []
-        placed: list[Point] = []
         for card in sorted(self.cards(code, state)):
             weight = 1 + weights[card]
             found = self.land.get(card)
@@ -220,7 +239,6 @@ class _Sky:
             )
             if found is not None:
                 pulls.append((float(weight), found))
-                placed.append(found)
         base = sum(w for w, _ in pulls)
         older: list[dict[str, Any]] = []
         for parent in island.builds_on:
@@ -239,7 +257,7 @@ class _Sky:
                 and math.dist(center, tuple(before["center"])) < MIN_MOVE
             ):
                 center = tuple(before["center"])
-        spread = _spread(center, placed)
+        size = _island_radius(len(pulls), self.rim)
         height = BASE_HEIGHT + LAYER * max(
             (o["layer"] + 1 for o in older), default=0
         )
@@ -252,7 +270,7 @@ class _Sky:
             "date": when,
             "anchored": center is not None,
             "center": [_round(c) for c in center or (0.0, 0.0)],
-            "radius": _round(max(MIN_RADIUS, spread + HOUSE)),
+            "radius": _round(size),
             "height": _round(height),
             "layer": max((o["layer"] + 1 for o in older), default=0),
             "builds_on": [o["code"] for o in older],
@@ -284,11 +302,66 @@ def _mean(pulls: Sequence[tuple[float, Point]]) -> Point | None:
     )
 
 
-def _spread(center: Point | None, points: Sequence[Point]) -> float:
-    """Return the distance from ``center`` to the farthest of ``points``."""
-    if center is None or not points:
-        return 0.0
-    return max(math.dist(center, p) for p in points)
+def _island_radius(count: int, rim: float) -> float:
+    """Return the radius of an island that cites ``count`` cards."""
+    size = RADIUS_BASE + RADIUS_STEP * math.sqrt(count)
+    cap = MAX_SHARE * rim if rim else size
+    return max(MIN_RADIUS, min(size, cap))
+
+
+def _spread_out(
+    drawn: Sequence[dict[str, Any]], rim: float
+) -> dict[str, Point]:
+    """Return the place of each island: over the rim of the land, apart.
+
+    The pull of the cards gives the direction (an island with no card to pull
+    takes the next free direction by its place in the order of the codes).
+    The island floats outside the edge of the land by its own radius, so it
+    covers no house. An island that would touch another is turned along the
+    rim, and if the whole rim is taken it moves to an outer ring.
+    """
+    order = sorted(
+        range(len(drawn)),
+        key=lambda n: (
+            _direction(drawn[n], n, len(drawn)),
+            drawn[n]["code"],
+        ),
+    )
+    placed: list[tuple[Point, float]] = []
+    spots: dict[str, Point] = {}
+    for n in order:
+        island = drawn[n]
+        radius = island["radius"]
+        angle = _direction(island, n, len(drawn))
+        distance = rim + radius
+        spot = (0.0, 0.0)
+        for _ in range(100000):
+            for _turn in range(round(360 / ANGLE_STEP)):
+                spot = (
+                    distance * math.cos(angle),
+                    distance * math.sin(angle),
+                )
+                if all(
+                    math.dist(spot, p) >= radius + r + ISLAND_GAP
+                    for p, r in placed
+                ):
+                    break
+                angle += math.radians(ANGLE_STEP)
+            else:
+                distance += radius + ISLAND_GAP
+                continue
+            break
+        placed.append((spot, radius))
+        spots[island["code"]] = spot
+    return spots
+
+
+def _direction(island: Mapping[str, Any], rank: int, count: int) -> float:
+    """Return the angle of the pull of ``island``, in radians, 0 to 2 pi."""
+    x, z = island["center"]
+    if island["anchored"] and math.hypot(x, z) > 1e-9:
+        return math.atan2(z, x) % math.tau
+    return math.tau * rank / max(count, 1)
 
 
 def workspace_sky(
@@ -298,6 +371,7 @@ def workspace_sky(
     *,
     as_of: str | None = None,
     island: str | None = None,
+    land: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Read the notes repository at ``root`` and return its sky layout.
 
@@ -307,6 +381,8 @@ def workspace_sky(
         stores: The stores to look for files in.
         as_of: ``<island>@<revision>``; see :func:`parse_as_of`.
         island: Draw only this island, and the islands it builds on.
+        land: The land layout to float over, when it is not the one of the
+            default topic tree; None reads it from the notes repository.
 
     Raises:
         TopicsError: ``topics.yaml`` is not valid.
@@ -315,10 +391,16 @@ def workspace_sky(
     islands, _ = IslandRepository(root).load_valid()
     notes, _ = load_notes(root)
     when = None if as_of is None else parse_as_of(as_of, islands)
-    land = workspace_land(root, workspace, stores)
+    if land is None:
+        land = workspace_land(root, workspace, stores)
     places = {h["id"]: (h["x"], h["z"]) for h in land["houses"]}
     document = build_sky(
-        islands, notes, places, workspace=workspace.name, as_of=when
+        islands,
+        notes,
+        places,
+        workspace=workspace.name,
+        as_of=when,
+        radius=land["radius"],
     )
     if island is not None:
         document = _only(document, island)
@@ -358,6 +440,7 @@ def build_sky(
     *,
     workspace: str,
     as_of: AsOf | None = None,
+    radius: float | None = None,
 ) -> dict[str, Any]:
     """Return the sky document of ``islands`` over the land.
 
@@ -369,8 +452,10 @@ def build_sky(
         workspace: The workspace name.
         as_of: Look back at this revision of one island. Every island is
             drawn at the state it had on that date; None draws the latest.
+        radius: The radius of the land layout; None takes it from the
+            farthest house.
     """
-    sky = _Sky(islands, notes, land)
+    sky = _Sky(islands, notes, land, radius)
     drawn: list[dict[str, Any]] = []
     for code in sorted(sky.islands):
         if as_of is None:
@@ -379,6 +464,10 @@ def build_sky(
             state = sky.state_at(code, as_of.date)
         if state is not None:
             drawn.append(sky.draw(code, state))
+    spots = _spread_out(drawn, sky.rim)
+    drawn = [
+        {**d, "center": [_round(c) for c in spots[d["code"]]]} for d in drawn
+    ]
     by_code = {d["code"]: d for d in drawn}
     return {
         "schema": SCHEMA,

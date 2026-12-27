@@ -24,7 +24,7 @@ from csarc_skypiea.islands import (
     IslandSource,
     Revision,
 )
-from csarc_skypiea.land import build_land
+from csarc_skypiea.land import COAST, build_land
 from csarc_skypiea.layout import (
     CELL,
     HOUSE,
@@ -37,7 +37,7 @@ from csarc_skypiea.layout import (
     schema_text,
 )
 from csarc_skypiea.notes import Citation, Note
-from csarc_skypiea.sky import MIN_MOVE, AsOf, build_sky, parse_as_of
+from csarc_skypiea.sky import AsOf, build_sky, parse_as_of
 from csarc_skypiea.store import Classification, ContentStore, LocalBackend
 from csarc_skypiea.topics import Topic, TopicTree
 
@@ -1203,17 +1203,23 @@ def sky_island_of(document: dict[str, Any], code: str) -> dict[str, Any]:
     return next(i for i in document["islands"] if i["code"] == code)
 
 
-def test_island_floats_at_the_center_of_its_cards() -> None:
+def test_island_floats_on_the_side_of_its_cards() -> None:
     land = sky_land()
     document = lay_sky(sky_island("a", [0, 1, 2, 3]))
     drawn = sky_island_of(document, "a")
     ids = [SKY_CARDS[n].id for n in range(4)]
     cx = sum(land[i][0] for i in ids) / 4
     cz = sum(land[i][1] for i in ids) / 4
-    assert drawn["center"] == [round(cx, 3) + 0.0, round(cz, 3) + 0.0]
+    # The pull of the cards is the direction; the island floats outside the
+    # edge of the land, so it covers no house.
+    turn = math.atan2(drawn["center"][1], drawn["center"][0]) - math.atan2(
+        cz, cx
+    )
+    assert abs(math.remainder(turn, math.tau)) < 0.01
     assert drawn["anchored"] is True
-    assert drawn["radius"] >= max(
-        math.dist(drawn["center"], land[i]) for i in ids
+    rim = max(math.hypot(x, z) for x, z in land.values()) + COAST
+    assert math.hypot(*drawn["center"]) == pytest.approx(
+        rim + drawn["radius"], abs=0.01
     )
 
 
@@ -1232,21 +1238,20 @@ def test_island_moves_smoothly() -> None:
     step = math.dist(
         sky_island_of(base, "a")["center"], sky_island_of(plus, "a")["center"]
     )
-    spread = sky_island_of(plus, "a")["radius"]
-    # One more card of thirteen can move the center by about a thirteenth
-    # of the spread, not across the land.
-    assert step <= spread / 6
+    size = sky_island_of(plus, "a")["radius"]
+    # One more card of thirteen can move the island by less than its own
+    # width, not across the land.
+    assert step <= size
     # Replay: a revision that moves the center by less than MIN_MOVE leaves
     # the island where it was.
     held = lay_sky(
         sky_island("a", cards, revisions=(revision("2026-11-10", [13]),))
     )
     again = lay_sky(sky_island("a", cards))
-    assert (
-        sky_island_of(held, "a")["center"]
-        == sky_island_of(again, "a")["center"]
-    )
-    assert step < MIN_MOVE
+    turn = math.atan2(
+        *reversed(sky_island_of(held, "a")["center"])
+    ) - math.atan2(*reversed(sky_island_of(again, "a")["center"]))
+    assert abs(math.remainder(turn, math.tau)) < 0.01
 
 
 def test_missing_card_is_marked() -> None:
@@ -1265,7 +1270,7 @@ def test_missing_card_is_marked() -> None:
     assert drawn["center"] == whole["center"]
     empty = lay_sky(sky_island("b", [1]), land=land)
     assert sky_island_of(empty, "b")["anchored"] is False
-    assert sky_island_of(empty, "b")["center"] == [0.0, 0.0]
+    assert math.hypot(*sky_island_of(empty, "b")["center"]) > 0
 
 
 def test_notes_add_weight_to_the_cards_they_cite() -> None:
