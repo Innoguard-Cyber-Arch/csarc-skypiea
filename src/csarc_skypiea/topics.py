@@ -23,12 +23,13 @@ card is unclassified.
 This module does not touch the topics of an island (``island.yaml``).
 """
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
+from csarc_skypiea.cards import write_atomic
 from csarc_skypiea.islands import CARD_ID
 
 TOPICS_FILE = "topics.yaml"
@@ -355,3 +356,64 @@ def topics_view(
         if not any(i in known for i in tree.assign.get(card, ()))
     ]
     return TopicsView(tree.uses, [node(t) for t in tree.topics], unclassified)
+
+
+def dump_topics(tree: TopicTree) -> str:
+    """Return the text of ``topics.yaml`` for ``tree``.
+
+    The keys come in the order ``uses``, ``topics``, ``assign``. YAML
+    comments of an earlier file are not kept.
+    """
+
+    def node(topic: Topic) -> dict[str, object]:
+        data: dict[str, object] = {"id": topic.id, "name": topic.name}
+        if topic.children:
+            data["children"] = [node(child) for child in topic.children]
+        return data
+
+    data: dict[str, object] = {}
+    if tree.uses is not None:
+        data["uses"] = tree.uses
+    data["topics"] = [node(topic) for topic in tree.topics]
+    if tree.assign:
+        data["assign"] = {card: list(ids) for card, ids in tree.assign.items()}
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+
+def assign_card(
+    notes: Path,
+    card: str,
+    topics: Sequence[str],
+    card_ids: Collection[str],
+    resolver: UsesResolver | None = None,
+) -> Path | None:
+    """Set the topics of ``card`` in ``topics.yaml``; write only if valid.
+
+    An empty ``topics`` removes the assignment. Only the ``assign`` of this
+    workspace changes; a tree named in ``uses`` is never written.
+
+    Returns:
+        The path that was written, or None when nothing changed.
+
+    Raises:
+        TopicsError: The file is not valid, or the new assignment is not:
+            the card or a topic is unknown. Nothing is written.
+    """
+    tree = load_topics(notes) or TopicTree()
+    assign = dict(tree.assign)
+    wanted = tuple(dict.fromkeys(topics))
+    if wanted:
+        assign[card] = wanted
+    else:
+        assign.pop(card, None)
+    if assign == dict(tree.assign):
+        return None
+    changed = TopicTree(tree.topics, assign, tree.uses)
+    problems = validate_topics(changed, card_ids, resolver)
+    if problems:
+        raise TopicsError(
+            f"Card '{card}' was not assigned: the new '{TOPICS_FILE}' would "
+            "not be valid. Fix each listed problem.",
+            tuple(problems),
+        )
+    return write_atomic(notes / TOPICS_FILE, dump_topics(changed))
