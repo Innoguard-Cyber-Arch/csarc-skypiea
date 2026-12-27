@@ -51,6 +51,7 @@ export function skyInput(sky, land) {
 
   const islands = drawn.map((island) => ({
     code: island.code,
+    label: island.label,
     status: island.status,
     anchored: island.anchored,
     x: island.center[0],

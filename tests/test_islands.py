@@ -39,7 +39,9 @@ from csarc_skypiea.islands import (
     visible_cards,
 )
 from csarc_skypiea.notes import load_notes
+from csarc_skypiea.stale import IslandStaleness, island_staleness
 from csarc_skypiea.store import Classification, ContentStore, LocalBackend
+from csarc_skypiea.topics import load_topics
 
 Run = Callable[..., tuple[int, str, str]]
 LEVELS = ("public", "personal", "private", "secret")
@@ -2049,3 +2051,179 @@ def test_readme_documents_the_island_report_commands() -> None:
         "withdrawn",
     ):
         assert usage in text
+
+
+# Issue 174: stale islands, new cards under the topics an island cites.
+
+TOPICS = """\
+topics:
+  - id: prompt-isolation
+    name: Prompt isolation
+    children:
+      - id: sandboxing
+        name: Sandboxing
+  - id: other
+    name: Other
+assign:
+  w:old-card: [prompt-isolation]
+  w:fresh-card: [prompt-isolation]
+  w:child-card: [sandboxing]
+  w:other-card: [other]
+  w:early-card: [prompt-isolation]
+"""
+
+
+def stale_card(short: str, added: str) -> SourceCard:
+    card = make_card(short)
+    card.added = added
+    return card
+
+
+STALE_CARDS = (
+    ("old-card", "2026-12-01"),
+    ("early-card", "2026-12-04"),
+    ("fresh-card", "2026-12-08"),
+    ("child-card", "2026-12-07"),
+    ("other-card", "2026-12-08"),
+)
+STALE_ISLAND = BASE | {
+    "title": "Prompt isolation defense",
+    "sources": ["w:old-card"],
+    "as_of": "2026-12-05",
+    "revisions": [
+        {"date": "2026-12-03", "added": [{"id": "v:old-card@published"}]},
+        {"date": "2026-12-05"},
+    ],
+}
+
+
+@pytest.fixture
+def stale_notes(notes: Path) -> Path:
+    """An island revised on 2026-12-05 that cites prompt-isolation."""
+    save_cards(notes, *(stale_card(*card) for card in STALE_CARDS))
+    write(notes, "topics.yaml", TOPICS)
+    write_island(notes, "pi-defense", STALE_ISLAND)
+    return notes
+
+
+def load_stale(notes: Path, code: str = "pi-defense") -> IslandStaleness:
+    island = IslandRepository(notes).load(code)
+    cards = CardRepository(notes).load_valid()[0]
+    return island_staleness(island, cards, load_topics(notes))
+
+
+def test_staleness_cases(stale_notes: Path) -> None:
+    """New, old, same-day, other-topic, and already-listed cards."""
+    result = load_stale(stale_notes)
+    assert [c.id for c in result.cards] == ["w:child-card", "w:fresh-card"]
+    assert result.as_of == "2026-12-05"
+    assert result.revision == 2
+    assert result.topics == ["prompt-isolation", "sandboxing"]
+    fresh = result.cards[1]
+    assert (fresh.title, fresh.added) == ("Title of fresh-card", "2026-12-08")
+    assert fresh.evidence == "v:fresh-card@published"
+
+
+def test_island_staleness_no_new_cards(stale_notes: Path) -> None:
+    write_island(
+        stale_notes,
+        "quiet",
+        BASE | {"sources": ["w:old-card"], "as_of": "2026-12-09"},
+    )
+    assert load_stale(stale_notes, "quiet").cards == []
+
+
+def test_island_staleness_new_card_in_subtopic(stale_notes: Path) -> None:
+    write(
+        stale_notes,
+        "topics.yaml",
+        TOPICS.replace(
+            "w:old-card: [prompt-isolation]", "w:old-card: [sandboxing]"
+        ).replace("w:fresh-card: [prompt-isolation]", "w:fresh-card: [other]"),
+    )
+    # The island cites 'sandboxing' only; a card in the parent is not new.
+    result = load_stale(stale_notes)
+    assert [c.id for c in result.cards] == ["w:child-card"]
+    write(
+        stale_notes,
+        "topics.yaml",
+        TOPICS.replace(
+            "w:child-card: [sandboxing]", "w:child-card: [sandboxing]"
+        ),
+    )
+    # Citing the parent covers the subtopic.
+    assert "w:child-card" in [c.id for c in load_stale(stale_notes).cards]
+
+
+def test_island_staleness_without_topics_file(stale_notes: Path) -> None:
+    (stale_notes / "topics.yaml").unlink()
+    assert load_stale(stale_notes).cards == []
+
+
+def test_island_staleness_uses_created_without_revisions(
+    stale_notes: Path,
+) -> None:
+    write_island(stale_notes, "fresh", BASE | {"sources": ["w:old-card"]})
+    result = load_stale(stale_notes, "fresh")
+    assert result.as_of == "2026-12-01"
+    assert result.revision == 0
+    assert result.cards[0].id == "w:early-card"
+
+
+def test_stale_list_leaves_out_archived_islands(
+    cli: Run, stale_notes: Path
+) -> None:
+    write_island(
+        stale_notes,
+        "gone",
+        BASE | {"status": "archived", "sources": ["w:old-card"]},
+    )
+    status, out, _ = cli("island", "stale", "--json")
+    assert status == 0
+    codes = [i["code"] for i in json.loads(out)["islands"]]
+    assert codes == ["pi-defense"]
+    status, out, _ = cli("island", "stale", "gone")
+    assert (status, "No active islands" in out) == (0, True)
+
+
+def test_island_stale_command_text(cli: Run, stale_notes: Path) -> None:
+    write_island(
+        stale_notes,
+        "quiet",
+        BASE | {"sources": ["w:old-card"], "as_of": "2026-12-09"},
+    )
+    status, out, err = cli("island", "stale")
+    assert (status, err) == (0, "")
+    assert out.splitlines()[1:] == [
+        "pi-defense  r2  as of 2026-12-05  2 new cards",
+        "  w:child-card  2026-12-07  Title of child-card",
+        "  w:fresh-card  2026-12-08  Title of fresh-card",
+        "quiet  r0  as of 2026-12-09  no new cards",
+    ]
+    assert str(stale_notes) not in out
+    status, one, _ = cli("island", "stale", "quiet")
+    assert one.splitlines()[1:] == ["quiet  r0  as of 2026-12-09  no new cards"]
+    status, _, err = cli("island", "stale", "nowhere")
+    assert status != 0
+
+
+def test_island_stale_json_matches_text(cli: Run, stale_notes: Path) -> None:
+    _, out, _ = cli("island", "stale", "--json")
+    document = json.loads(out)
+    row = document["islands"][0]
+    _, text, _ = cli("island", "stale")
+    lines = text.splitlines()[1:]
+    assert lines[0] == (
+        f"{row['code']}  r{row['revision']}  as of {row['as_of']}  "
+        f"{len(row['cards'])} new cards"
+    )
+    assert lines[1:] == [
+        f"  {c['id']}  {c['added']}  {c['title']}" for c in row["cards"]
+    ]
+    assert str(stale_notes) not in out
+
+
+def test_island_stale_is_documented() -> None:
+    text = README.read_text(encoding="utf-8")
+    assert "island stale" in text
+    assert "/api/stale" in text
