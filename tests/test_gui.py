@@ -1053,7 +1053,8 @@ def run_node(body: str, payload: Any) -> Any:  # noqa: ANN401
     """Run ``body`` as a module that imports scene_input.js; return its JSON."""
     script = (
         f"import * as m from {json.dumps(SCENE_INPUT.as_uri())};\n"
-        "const data = JSON.parse(process.argv[1]);\n"
+        "import { readFileSync } from 'node:fs';\n"
+        "const data = JSON.parse(readFileSync(0, 'utf8'));\n"
         f"const out = await (async () => {{ {body} }})();\n"
         "process.stdout.write(JSON.stringify(out));\n"
     )
@@ -1063,8 +1064,8 @@ def run_node(body: str, payload: Any) -> Any:  # noqa: ANN401
             "--input-type=module",
             "-e",
             script,
-            json.dumps(payload),
         ],
+        input=json.dumps(payload),
         capture_output=True,
         text=True,
         timeout=60,
