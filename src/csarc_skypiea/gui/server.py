@@ -451,7 +451,12 @@ class GuiHandler(BaseHTTPRequestHandler):
             "/api/topics": data.topics,
             "/api/islands": data.islands,
             "/api/layout": lambda: data.layout(_one(query, "as_of")),
-            "/api/sky": lambda: data.sky(_one(query, "as_of")),
+            "/api/sky": lambda: data.sky(
+                _one(query, "as_of"),
+                mounts.land(_one(query, "tree"))
+                if _one(query, "tree") is not None and "workspace" not in query
+                else None,
+            ),
             "/api/check": data.check,
             "/api/inventory": lambda: data.inventory(_one(query, "island")),
             "/api/queue": lambda: data.queue(_one(query, "island")),
