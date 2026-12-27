@@ -16,6 +16,7 @@ import {
   showTooltip,
   STATE_LABELS,
 } from './panels.js';
+import { renderDocuments } from './documents.js';
 
 const state = {
   islands: null, // island list --all --json
@@ -166,10 +167,14 @@ async function showWorkspaceView(kind) {
   markCurrent('#islands [data-island]', 'data-island', null);
   markCurrent('.workspace-views [data-view]', 'data-view', kind);
   renderDetail(null, null, null);
-  const titles = { inventory: '全部來源', queue: '佇列', check: '檢查' };
+  const titles = { inventory: '全部來源', queue: '佇列', check: '檢查', documents: '文獻' };
   setTitle(titles[kind], true);
   panel().replaceChildren(el('p', { className: 'empty', text: '讀取中' }));
   const selectCard = (id) => showCard(id);
+  if (kind === 'documents') {
+    panel().replaceChildren(renderDocuments(() => { state.queue = null; state.inventory = null; }));
+    return;
+  }
   let body;
   if (kind === 'inventory') body = renderInventory(await getJson('/api/inventory'), selectCard);
   else if (kind === 'queue') body = renderQueue(await getJson('/api/queue'), selectCard);
