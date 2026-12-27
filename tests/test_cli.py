@@ -1,4 +1,5 @@
 # ruff: noqa: F811 (fixtures are imported from test_check)
+import argparse
 import hashlib
 import io
 import json
@@ -12,7 +13,7 @@ from conftest import FakeHttp
 from test_check import Run, clean, cli, make_card, notes, store  # noqa: F401
 
 from csarc_skypiea.cards import CardRepository, SourceCard
-from csarc_skypiea.cli import main
+from csarc_skypiea.cli import build_parser, main
 from csarc_skypiea.commands import COMMANDS
 from csarc_skypiea.config import CONFIG_ENV
 
@@ -569,3 +570,127 @@ def test_command_without_mount_support_is_refused(tmp_path: Path) -> None:
     assert status == 1
     assert out == ""
     assert "'inventory' acts on one workspace" in err
+
+
+# Every action that writes, with arguments that parse.
+WRITING = [
+    ["store", "put", "paper.pdf", "--level", "public"],
+    ["store", "mirror", "--manifest", "m.json", "out"],
+    ["intake", "2302.12173", "--level", "public"],
+    ["fetch"],
+    ["mark-manual", "w:x", "--reason", "paywall"],
+    ["scan", "drop"],
+    ["extract"],
+    ["rag-manifest", "--output", "manifest.json"],
+    ["island", "new", "pi", "--kind", "once", "--question", "Why?"],
+    ["island", "add", "pi", "w:x"],
+    ["island", "review", "pi"],
+    ["island", "conclude", "pi", "note.md"],
+    ["island", "archive", "pi"],
+    ["island", "reopen", "pi"],
+]
+READING = [
+    ["workspace"],
+    ["search", "x"],
+    ["queue"],
+    ["check"],
+    ["inventory"],
+    ["text", "w:x", "1"],
+    ["layout"],
+    ["gui"],
+    ["island", "list"],
+    ["island", "show", "pi"],
+    ["store", "verify", DIGEST],
+    ["store", "get", DIGEST],
+    ["store", "link", DIGEST],
+    ["store", "range", DIGEST],
+]
+
+
+def parsed(argv: list[str]) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
+
+
+def test_every_command_is_classified_as_writing_or_reading() -> None:
+    assert all(parsed(argv).writes(parsed(argv)) for argv in WRITING)
+    assert not any(parsed(argv).writes(parsed(argv)) for argv in READING)
+    classified = {argv[0] for argv in WRITING + READING}
+    assert classified == {c.name for c in COMMANDS}
+
+
+def snapshot(*folders: Path) -> list[Path]:
+    return sorted(p for f in folders for p in f.rglob("*"))
+
+
+@pytest.mark.parametrize("argv", WRITING, ids=lambda argv: " ".join(argv[:2]))
+def test_write_requires_target(tmp_path: Path, argv: list[str]) -> None:
+    config = mounted_config(tmp_path, 'default_workspaces = ["me", "team"]')
+    before = snapshot(tmp_path / "me", tmp_path / "team")
+    status, out, err = run("--config", str(config), *argv)
+    assert status == 1
+    assert out == ""
+    assert "writes: it needs a target, and none is guessed" in err
+    assert "'--target NAME'" in err
+    assert snapshot(tmp_path / "me", tmp_path / "team") == before
+
+
+def test_write_goes_only_to_the_target(tmp_path: Path) -> None:
+    config = mounted_config(tmp_path, 'default_workspaces = ["me", "team"]')
+    status, out, err = run(
+        "--config",
+        str(config),
+        "--target",
+        "team",
+        "island",
+        "new",
+        "ours",
+        "--kind",
+        "once",
+        "--question",
+        "Why?",
+    )
+    assert status == 0, err
+    assert out.splitlines()[0] == "workspace: team"
+    assert (tmp_path / "team" / "islands" / "ours" / "island.yaml").is_file()
+    assert snapshot(tmp_path / "me") == []
+
+
+def test_target_option_works_after_the_subcommand(tmp_path: Path) -> None:
+    config = mounted_config(tmp_path, 'default_workspaces = ["me", "team"]')
+    status, out, _ = run(
+        "--config", str(config), "island", "list", "--target", "me"
+    )
+    assert status == 0
+    assert out.splitlines()[0] == "workspace: me"
+
+
+def test_target_must_be_mounted(tmp_path: Path) -> None:
+    config = mounted_config(tmp_path, 'default_workspaces = ["me", "team"]')
+    status, out, err = run(
+        "--config", str(config), "--target", "loose", "island", "list"
+    )
+    assert status == 1
+    assert out == ""
+    assert "Target 'loose' is not mounted" in err
+    assert "'me', 'team'" in err
+
+
+def test_target_of_a_single_workspace_changes_nothing(tmp_path: Path) -> None:
+    config = mounted_config(tmp_path, 'default_workspace = "me"')
+    plain = run("--config", str(config), "island", "list")
+    with_target = run(
+        "--config", str(config), "--target", "me", "island", "list"
+    )
+    assert plain == with_target
+    status, _, err = run(
+        "--config", str(config), "--target", "team", "island", "list"
+    )
+    assert status == 1
+    assert "Target 'team' is not mounted" in err
+
+
+def test_single_workspace_still_writes_without_a_target(
+    tmp_path: Path,
+) -> None:
+    new_island(tmp_path, "me", "mine")
+    assert (tmp_path / "me" / "islands" / "mine").is_dir()

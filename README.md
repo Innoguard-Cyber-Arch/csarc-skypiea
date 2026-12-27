@@ -57,7 +57,13 @@ csarc-skypiea --workspace me island list                     # 只掛載一個
 ```
 
 - 掛載多個工作區時，第一行是 `workspaces: me, team`，`island list` 與 `check` 的每一行輸出都以 `[<工作區>] ` 開頭，標明來自哪個工作區。加 `--json` 時輸出一份 JSON：`{"schema": 1, "workspaces": [...]}`，每個工作區一份文件，各有自己的 `workspace`。只掛載一個工作區時，輸出與以前位元組相同。
-- 掛載多個工作區時，每個工作區都要有 `path`，也不能用 `--notes`；其他指令只作用在一個工作區，掛載多個時會被拒絕。
+- 掛載多個工作區時，每個工作區都要有 `path`，也不能用 `--notes`。
+- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`。
+- `--target` 必須是已掛載的工作區之一，之後指令只作用在那一個工作區（第一行是 `workspace: <名稱>`）。其他不支援掛載多個工作區的讀取類指令也一樣要用 `--target`；只掛載一個工作區時，不需要也不改變輸出。
+
+```bash
+csarc-skypiea island new pi --kind once --question "..." --target me
+```
 - 掛載只代表一起看。不同工作區之間的交換仍然受各自的政策限制，預設拒絕；掛載不放寬任何政策，也沒有新的政策欄位。
 - 工作區之間的引用不在範圍內；每個工作區各自被檢查。
 

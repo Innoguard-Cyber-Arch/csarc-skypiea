@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from csarc_skypiea.cards import CardRepository
-from csarc_skypiea.commands.base import Command, Context, add_json_option
+from csarc_skypiea.commands.base import (
+    Command,
+    Context,
+    add_json_option,
+    always,
+)
 from csarc_skypiea.notes import load_notes
 from csarc_skypiea.rag import (
     ManifestError,
@@ -156,4 +161,5 @@ COMMAND = Command(
     "write the RAG sync manifest of the workspace",
     configure,
     run,
+    writes=always,
 )

@@ -12,6 +12,10 @@ from csarc_skypiea.config import Config, StoreConfig, Workspace
 from csarc_skypiea.net import HttpClient, UrllibClient
 from csarc_skypiea.store import ContentStore, StoreError, open_store
 
+TARGET_HELP = (
+    "with several workspaces mounted: the one workspace the command acts "
+    "on; a command that writes needs it"
+)
 WORKSPACE_HELP = (
     "workspace to use instead of 'default_workspace'; repeat it to mount "
     "several workspaces"
@@ -86,8 +90,14 @@ class Context:
         return [open_store(config, self.workspace) for config in targets]
 
 
-def _never(args: argparse.Namespace) -> bool:
+def never(args: argparse.Namespace) -> bool:
+    """Return ``False``: the action does not do what is asked."""
     return False
+
+
+def always(args: argparse.Namespace) -> bool:
+    """Return ``True``: the action always does what is asked."""
+    return True
 
 
 class LabelledStream:
@@ -124,13 +134,17 @@ class Command:
         reads_mounted: Tells, for the parsed arguments, whether the action
             only reads and labels each result with its workspace, so that it
             may run on several mounted workspaces.
+        writes: Tells, for the parsed arguments, whether the action writes
+            cards, notes, islands, store files, or a manifest. With several
+            workspaces mounted, it needs a ``--target``.
     """
 
     name: str
     help: str
     configure: Callable[[argparse.ArgumentParser], None]
     run: Callable[[Context, argparse.Namespace], int]
-    reads_mounted: Callable[[argparse.Namespace], bool] = _never
+    reads_mounted: Callable[[argparse.Namespace], bool] = never
+    writes: Callable[[argparse.Namespace], bool] = never
 
 
 def common_options() -> argparse.ArgumentParser:
@@ -146,6 +160,7 @@ def common_options() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
         help=WORKSPACE_HELP,
     )
+    parser.add_argument("--target", default=argparse.SUPPRESS, help=TARGET_HELP)
     return parser
 
 

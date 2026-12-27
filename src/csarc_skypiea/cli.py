@@ -12,6 +12,7 @@ from csarc_skypiea.cards import CardError
 from csarc_skypiea.commands import COMMANDS, Command, Context
 from csarc_skypiea.commands.base import (
     JSON_SCHEMA,
+    TARGET_HELP,
     WORKSPACE_HELP,
     LabelledStream,
     common_options,
@@ -58,6 +59,7 @@ def build_parser(
     parser.add_argument(
         "--workspace", action="append", default=None, help=WORKSPACE_HELP
     )
+    parser.add_argument("--target", default=None, help=TARGET_HELP)
     parser.add_argument(
         "--notes",
         type=Path,
@@ -71,7 +73,9 @@ def build_parser(
             command.name, parents=[common_options()], help=command.help
         )
         sub.set_defaults(
-            handler=command.run, reads_mounted=command.reads_mounted
+            handler=command.run,
+            reads_mounted=command.reads_mounted,
+            writes=command.writes,
         )
         command.configure(sub)
     return parser
@@ -111,6 +115,7 @@ def main(
             notes_folder(workspace, args.notes, len(workspaces) > 1)
             for workspace in workspaces
         ]
+        workspaces, folders = choose_target(args, workspaces, folders)
     except ConfigError as error:
         err.write(f"ERROR: {error}\n")
         for issue in error.issues:
@@ -135,6 +140,29 @@ def main(
         # message-pattern: allow X1 scripts read the workspace line
         ctx.out(f"workspace: {ctx.workspace.name}")
     return run_handler(ctx, args)
+
+
+def choose_target(
+    args: argparse.Namespace,
+    workspaces: Sequence[Workspace],
+    folders: Sequence[Path],
+) -> tuple[Sequence[Workspace], Sequence[Path]]:
+    """Narrow the mounted workspaces to ``--target``, if it is given.
+
+    Raises:
+        WorkspaceError: The target is not one of the mounted workspaces.
+    """
+    target = getattr(args, "target", None)
+    if target is None:
+        return workspaces, folders
+    for workspace, folder in zip(workspaces, folders, strict=True):
+        if workspace.name == target:
+            return [workspace], [folder]
+    mounted = ", ".join(f"'{w.name}'" for w in workspaces)
+    raise WorkspaceError(
+        f"Target '{target}' is not mounted: a target is one of the mounted "
+        f"workspaces. Use one of these: {mounted}."
+    )
 
 
 def notes_folder(
@@ -194,11 +222,18 @@ def run_mounted(
     one document has a ``workspaces`` list with one document per workspace.
     """
     names = ", ".join(workspace.name for workspace in workspaces)
+    if args.writes(args):
+        err.write(
+            f"ERROR: Several workspaces are mounted ({names}), and "
+            f"'{command_label(args)}' writes: it needs a target, and none "
+            "is guessed. Pass '--target NAME' with one of them.\n"
+        )
+        return EXIT_ERROR
     if not args.reads_mounted(args):
         err.write(
             f"ERROR: Several workspaces are mounted ({names}), but "
-            f"'{command_label(args)}' acts on one workspace. Pass one "
-            "'--workspace NAME' to use it.\n"
+            f"'{command_label(args)}' acts on one workspace. Pass "
+            "'--target NAME' with one of them.\n"
         )
         return EXIT_ERROR
     as_json = getattr(args, "json", False)
