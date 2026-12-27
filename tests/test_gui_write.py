@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from http.client import HTTPMessage
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import test_gui
@@ -887,7 +888,9 @@ def test_document_add_network_failure_names_the_reason(
     server: GuiServer, notes: Path, fake_http: FakeHttp
 ) -> None:
     routes = arxiv_routes(fake_http)
-    routes[next(u for u in routes if "export.arxiv.org" in u)] = NetworkError(
+    routes[
+        next(u for u in routes if urlsplit(u).hostname == "export.arxiv.org")
+    ] = NetworkError(
         "Request to 'https://export.arxiv.org/' failed: timed out."
     )
     route_source(server, routes)
