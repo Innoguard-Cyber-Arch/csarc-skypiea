@@ -19,6 +19,8 @@ from csarc_skypiea.collect import (
     fetch_card,
     intake_record,
     lookup,
+    missing_files,
+    restore_card,
     scan_file,
     suggested_name,
     utc_now,
@@ -241,6 +243,12 @@ def configure_fetch(parser: argparse.ArgumentParser) -> None:
         metavar="WORK_ID",
         help="cards to fetch; default: every candidate card",
     )
+    parser.add_argument(
+        "--missing",
+        action="store_true",
+        help="restore store files that downloaded cards record but the "
+        "local store lacks",
+    )
     add_json_option(parser)
 
 
@@ -334,8 +342,91 @@ def _say_fetch(ctx: Context, item: FetchItem) -> None:
         ctx.out(f"  {note}")
 
 
+@dataclass(frozen=True)
+class RestoreItem:
+    """The outcome of restoring the missing files of one card.
+
+    Attributes:
+        id: The card ID.
+        outcome: ``restored``, ``mismatch``, ``no-source``, or ``retry``.
+        restored: The ``sha256:<hex>`` addresses written to the store.
+        notes: Why a file was not restored.
+    """
+
+    id: str
+    outcome: str
+    restored: list[str]
+    notes: list[str]
+
+
+@dataclass(frozen=True)
+class RestoreReport:
+    """The outcome of ``fetch --missing``, one item per card with a gap."""
+
+    cards: list[RestoreItem]
+
+
+def restore(
+    ctx: Context,
+    wanted: list[str],
+    report: Callable[[RestoreItem], None] | None = None,
+) -> RestoreReport:
+    """Restore store files that downloaded cards record but a store lacks.
+
+    Without ``wanted``, every downloaded card is checked. Cards with no
+    missing file are left out of the report. ``report`` gets each item as
+    soon as it is done.
+    """
+    cards = CardRepository(ctx.notes).load_all()
+    if wanted:
+        targets = _select(cards, wanted)
+    else:
+        targets = [c for c in cards if c.status == "downloaded"]
+    stores = ctx.primary_stores()
+    items = []
+    for card in targets:
+        pending = missing_files(card, stores)
+        if not pending:
+            continue
+        result = restore_card(card, pending, ctx.http)
+        item = RestoreItem(
+            card.id, result.outcome, result.restored, result.notes
+        )
+        items.append(item)
+        if report is not None:
+            report(item)
+    return RestoreReport(items)
+
+
+def _say_restore(ctx: Context, item: RestoreItem) -> None:
+    for address in item.restored:
+        ctx.out(f"OK: Restored '{address}' for '{item.id}'.")
+    if item.outcome == "restored":
+        return
+    ctx.err(
+        f"WARNING: Card '{item.id}' was not fully restored "
+        f"({item.outcome}). Check the notes below."
+    )
+    for note in item.notes:
+        # message-pattern: allow X5 one line of the restore report
+        ctx.err(f"  {note}")
+
+
+def _run_restore(ctx: Context, args: argparse.Namespace) -> int:
+    if args.json:
+        result = restore(ctx, args.cards)
+        ctx.json(result)
+    else:
+        result = restore(ctx, args.cards, partial(_say_restore, ctx))
+        if not result.cards:
+            ctx.out("NOTICE: No missing store files to restore.")
+    return 1 if any(i.outcome != "restored" for i in result.cards) else 0
+
+
 def run_fetch(ctx: Context, args: argparse.Namespace) -> int:
     """Download open PDFs; mark cards without one for manual download."""
+    if args.missing:
+        return _run_restore(ctx, args)
     if args.json:
         result = fetch(ctx, args.cards)
         ctx.json(result)
