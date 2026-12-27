@@ -68,6 +68,7 @@ ARGV_BY_COMMAND = {
         ["island", "list"],
     ],
     "layout": [["layout"]],
+    "export-public": [["export-public", "--dry-run"]],
     "topics": [["topics"]],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
@@ -611,6 +612,7 @@ READING = [
     ["inventory"],
     ["text", "w:x", "1"],
     ["layout"],
+    ["export-public", "--dry-run"],
     ["topics"],
     ["gui"],
     ["island", "list"],
