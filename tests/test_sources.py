@@ -314,3 +314,25 @@ def test_blocked_status_local(
     assert cli("check")[0] == 0
     assert cli("fetch", WORK)[0] == 0
     assert "[blocked-version]" in cli("queue")[1]
+
+
+def test_check_sees_blocked_status(
+    cli: Run, notes: Path, isolated_home: Path
+) -> None:
+    _fetched(cli, notes)
+    version = f"v:{SHORT}@published"
+    status, out, _ = cli("check")
+    assert status == 0
+    assert (
+        f"NOTICE: Fetch could not get version {version}: fetch-blocked." in out
+    )
+    status, out, _ = cli("check", "--json")
+    assert status == 0
+    assert json.loads(out)["blocked"] == [f"{version}: fetch-blocked"]
+    # Without the state file, check is green and has nothing to add.
+    for path in (isolated_home / ".local" / "state").rglob("*.json"):
+        path.unlink()
+    status, out, _ = cli("check")
+    assert status == 0
+    assert "NOTICE" not in out
+    assert json.loads(cli("check", "--json")[1])["blocked"] == []
