@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The pre-push hook runs this with GIT_DIR and other git variables set, so tests
+# that create git fixtures would write onto the pushed repository. Clear them
+# first. Remove once the template (v0.139.0) does this in the hook.
+for v in $(git rev-parse --local-env-vars); do unset "$v"; done
 cd "$(dirname "$0")/.."
 echo "csarc-ci: start"
 uv sync --locked --all-extras
