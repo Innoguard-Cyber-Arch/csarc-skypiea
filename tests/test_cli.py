@@ -598,6 +598,7 @@ READING = [
     ["inventory"],
     ["text", "w:x", "1"],
     ["layout"],
+    ["topics"],
     ["gui"],
     ["island", "list"],
     ["island", "show", "pi"],
