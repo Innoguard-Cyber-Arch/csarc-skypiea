@@ -435,7 +435,7 @@ class GuiHandler(BaseHTTPRequestHandler):
         documents: dict[str, Callable[[], Mapping[str, Any]]] = {
             "/api/workspace": data.workspace_doc,
             "/api/islands": data.islands,
-            "/api/layout": data.layout,
+            "/api/layout": lambda: data.layout(_one(query, "as_of")),
             "/api/land": data.land,
             "/api/check": data.check,
             "/api/inventory": lambda: data.inventory(_one(query, "island")),

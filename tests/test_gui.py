@@ -1342,3 +1342,388 @@ def test_house_click_opens_the_card() -> None:
     assert out["flown"] == ["w:card-1"]
     assert evil in out["texts"]
     assert "A. Author" in " ".join(out["texts"])
+
+
+# #153: island reports, revisions, and claims (read only).
+
+XSS = "<script>alert(1)</script>"
+REPORT_ISLAND = ISLAND | {
+    "title": "Report island",
+    "sources": ["w:alpha-2024", "w:beta-2023"],
+    "as_of": "2026-12-20",
+    "builds-on": ["jb"],
+    "claims": [
+        {
+            "id": "c1",
+            "text": f"Retrieved text carries {XSS} commands.",
+            "status": "supported",
+            "evidence": [
+                {"id": "v:alpha-2024@published", "page": 2, "stance": "for"}
+            ],
+        },
+        {"id": "c2", "text": "Filters are enough.", "status": "contested"},
+    ],
+    "revisions": [
+        {
+            "date": "2026-12-10",
+            "added": [{"id": "v:alpha-2024@published", "page": 2}],
+            "claims": {"added": ["c1"]},
+        },
+        {
+            "date": "2026-12-20",
+            "added": [{"id": "v:beta-2023@published"}],
+            "removed": [{"id": "v:alpha-2024@published", "page": 2}],
+            "claims": {"added": ["c2"], "withdrawn": ["c0"]},
+        },
+    ],
+}
+
+
+@pytest.fixture
+def report_notes(notes: Path) -> Path:
+    write_island(notes, "rp", REPORT_ISLAND)
+    return notes
+
+
+@pytest.fixture
+def report_server(
+    example_config: Path, report_notes: Path
+) -> Iterator[GuiServer]:
+    config = load_config(example_config)
+    data = GuiData(
+        config, config.select_workspace(None), report_notes, lambda line: None
+    )
+    running = GuiServer(data, port=0)
+    thread = threading.Thread(target=running.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield running
+    finally:
+        running.shutdown()
+        running.server_close()
+        thread.join(timeout=5)
+
+
+HARNESS = """
+class FakeNode {
+  constructor(tag) {
+    this.tag = tag; this.attrs = {}; this.children = []; this.listeners = {};
+    this.text = '';
+  }
+  set className(v) { this.attrs.class = v; }
+  set textContent(v) { this.text = String(v); this.children = []; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  addEventListener(k, f) { this.listeners[k] = f; }
+  append(...items) {
+    for (const i of items) {
+      this.children.push(typeof i === 'string' ? { textNode: i } : i);
+    }
+  }
+  replaceChildren(...items) { this.children = []; this.append(...items); }
+  get value() { return this._value ?? this.attrs.value ?? ''; }
+  set value(v) { this._value = String(v); }
+}
+globalThis.Node = FakeNode;
+globalThis.document = { createElement: (tag) => new FakeNode(tag) };
+const dump = (n) => n.textNode !== undefined
+  ? { text: n.textNode }
+  : { tag: n.tag, attrs: n.attrs, text: n.text,
+      children: n.children.map(dump) };
+globalThis.dump = dump;
+globalThis.FakeNode = FakeNode;
+"""
+
+
+def run_js(body: str) -> Any:  # noqa: ANN401
+    """Run ``body`` in node against the static modules and parse its JSON."""
+    panels = json.dumps((STATIC / "panels.js").as_uri())
+    reports = json.dumps((STATIC / "reports.js").as_uri())
+    script = (
+        HARNESS
+        + f"const panels = await import({panels});\n"
+        + f"const reports = await import({reports});\n"
+        + body
+    )
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    done = subprocess.run(  # noqa: S603
+        [node, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+COOKIES: dict[GuiServer, str] = {}
+
+
+def session_cookie(server: GuiServer) -> str:
+    """Log in once per server: the token works once."""
+    if server not in COOKIES:
+        COOKIES[server] = login(server)
+    return COOKIES[server]
+
+
+def island_view(server: GuiServer, code: str) -> dict[str, Any]:
+    return api_json(server, session_cookie(server), f"/api/island/{code}")
+
+
+def walk(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield node
+    for child in node.get("children", []):
+        yield from walk(child)
+
+
+def all_text(node: dict[str, Any]) -> str:
+    return " ".join(
+        n.get("text", "") for n in walk(node) if n.get("text") is not None
+    )
+
+
+def render(view: dict[str, Any], tab: str, extra: str = "{}") -> dict[str, Any]:
+    """Draw the town hall of ``view`` on ``tab`` and return the tree."""
+    return run_js(
+        f"""
+        const panel = new FakeNode('section');
+        panels.renderTownHall(panel, Object.assign({{
+          view: {json.dumps(view)}, houses: new Map(), queue: null,
+          inventory: null, check: null, tab: {json.dumps(tab)}, house: null,
+          filter: '', stateFilter: '', replay: null, replayLayout: undefined,
+          knownIslands: new Set(['jb']), onTab() {{}}, onReplay() {{}},
+          onSelectHouse() {{}}, onSelectIsland() {{}},
+        }}, {extra}));
+        console.log(JSON.stringify(dump(panel)));
+        """
+    )
+
+
+def tab_labels(tree: dict[str, Any]) -> list[str]:
+    bar = next(
+        n for n in walk(tree) if n.get("attrs", {}).get("role") == "tablist"
+    )
+    return [c["text"] for c in bar["children"]]
+
+
+def test_report_api_equals_cli_json(
+    report_server: GuiServer, report_notes: Path
+) -> None:
+    cookie = session_cookie(report_server)
+    for path, argv in [
+        ("/api/island/rp", ["island", "show", "rp", "--json"]),
+        ("/api/islands", ["island", "list", "--all", "--json"]),
+        ("/api/layout", ["layout", "--all"]),
+        ("/api/check", ["check", "--json"]),
+    ]:
+        gui = api_json(report_server, cookie, path)
+        cli = cli_json(report_notes, *argv)
+        assert_same_fields(gui, cli, path)
+    island = api_json(report_server, cookie, "/api/island/rp")["island"]
+    assert island["as_of"] == "2026-12-20"
+    assert island["builds_on"] == ["jb"]
+    assert [c["id"] for c in island["claims"]] == ["c1", "c2"]
+    assert [r["date"] for r in island["revisions"]] == [
+        "2026-12-10",
+        "2026-12-20",
+    ]
+
+
+def test_header_shows_as_of_status_and_clickable_builds_on(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    tree = render(
+        view,
+        "sources",
+        "{ onSelectIsland: (c) => { globalThis.picked = c; } }",
+    )
+    text = all_text(tree)
+    assert "2026-12-20" in text
+    assert "進行中" in text
+    button = next(
+        n
+        for n in walk(tree)
+        if n.get("attrs", {}).get("data-builds-on") == "jb"
+    )
+    assert button["text"] == "jb"
+    assert "disabled" not in button["attrs"]
+
+
+def test_missing_builds_on_island_is_not_clickable(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    tree = render(view, "sources", "{ knownIslands: new Set() }")
+    button = next(
+        n
+        for n in walk(tree)
+        if n.get("attrs", {}).get("data-builds-on") == "jb"
+    )
+    assert "disabled" in button["attrs"]
+
+
+def test_revisions_tab_lists_changes_and_claim_ids(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    tree = render(view, "revisions")
+    assert tab_labels(tree) == [
+        "來源",
+        "筆記",
+        "佇列",
+        "引用",
+        "進度",
+        "修訂",
+        "主張",
+    ]
+    text = all_text(tree)
+    assert text.index("2026-12-10") < text.rindex("2026-12-20")
+    assert "v:alpha-2024@published p.2" in text
+    assert "v:beta-2023@published" in text
+    assert "新增 c1" in text
+    assert "新增 c2 · 撤回 c0" in text
+    pressed = [
+        n
+        for n in walk(tree)
+        if n.get("attrs", {}).get("data-revision") is not None
+    ]
+    assert [n["attrs"]["data-revision"] for n in pressed] == [
+        "2026-12-10",
+        "2026-12-20",
+    ]
+
+
+def test_revision_replay_shows_evidence_of_that_revision(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    first = render(view, "revisions", "{ replay: '2026-12-10' }")
+    box = next(n for n in walk(first) if n.get("attrs", {}).get("data-replay"))
+    assert "v:alpha-2024@published p.2" in all_text(box)
+    assert "v:beta-2023" not in all_text(box)
+    second = render(view, "revisions", "{ replay: '2026-12-20' }")
+    box = next(n for n in walk(second) if n.get("attrs", {}).get("data-replay"))
+    assert "v:beta-2023@published" in all_text(box)
+    assert "v:alpha-2024" not in all_text(box)
+
+
+def test_revision_replay_falls_back_without_layout_as_of(
+    report_server: GuiServer,
+) -> None:
+    cookie = session_cookie(report_server)
+    response, _ = get_body(
+        report_server, "/api/layout?as_of=rp%402026-12-10", cookie
+    )
+    assert response.status == 404
+    view = island_view(report_server, "rp")
+    tree = render(
+        view, "revisions", "{ replay: '2026-12-10', replayLayout: null }"
+    )
+    assert "還不能用" in all_text(tree)
+
+
+def test_claims_tab_lists_status_and_evidence_links(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    tree = render(
+        view,
+        "claims",
+        "{ onSelectHouse: (id) => { globalThis.opened = id; } }",
+    )
+    text = all_text(tree)
+    assert "c1 · 有支持" in text
+    assert "c2 · 有爭議" in text
+    link = next(
+        n
+        for n in walk(tree)
+        if n.get("tag") == "a" and n["attrs"]["href"].startswith("/cite?")
+    )
+    assert (
+        link["attrs"]["href"] == "/cite?ref=v%3Aalpha-2024%40published&page=2"
+    )
+    button = next(
+        n
+        for n in walk(tree)
+        if n.get("attrs", {}).get("data-evidence") == "v:alpha-2024@published"
+    )
+    assert "p.2" in button["text"]
+
+
+def test_claim_evidence_opens_the_card_in_the_right_column(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    opened = run_js(
+        f"""
+        const panel = new FakeNode('section');
+        let opened = null;
+        panels.renderTownHall(panel, {{
+          view: {json.dumps(view)}, houses: new Map(), tab: 'claims',
+          knownIslands: new Set(), onSelectHouse: (id) => {{ opened = id; }},
+          onTab() {{}}, onReplay() {{}}, onSelectIsland() {{}},
+        }});
+        const stack = [panel];
+        while (stack.length) {{
+          const n = stack.pop();
+          if (n.attrs?.['data-evidence']) {{ n.listeners.click(); break; }}
+          stack.push(...(n.children ?? []).filter((c) => c.tag));
+        }}
+        console.log(JSON.stringify(opened));
+        """
+    )
+    assert opened == "w:alpha-2024"
+    card = api_json(
+        report_server, session_cookie(report_server), "/api/card/w:alpha-2024"
+    )
+    assert card["versions"][0]["id"] == "v:alpha-2024@published"
+
+
+def test_claims_are_rendered_as_text(report_server: GuiServer) -> None:
+    view = island_view(report_server, "rp")
+    assert XSS in view["island"]["claims"][0]["text"]
+    for tab in ("claims", "revisions", "sources"):
+        tree = render(view, tab)
+        nodes = list(walk(tree))
+        assert not any(n.get("tag") in {"script", "img"} for n in nodes)
+        assert not any(
+            key.lower().startswith("on")
+            for n in nodes
+            for key in n.get("attrs", {})
+        )
+    claims = render(view, "claims")
+    assert XSS in all_text(claims)
+    for path in STATIC.glob("*.js"):
+        source = path.read_text(encoding="utf-8")
+        assert not re.search(
+            r"\.innerHTML|\.outerHTML|insertAdjacentHTML|document\.write",
+            source,
+        ), path
+
+
+def test_old_island_still_renders(report_server: GuiServer) -> None:
+    for code in ("pi", "jb", "old"):
+        view = island_view(report_server, code)
+        assert view["island"]["claims"] == []
+        assert view["island"]["revisions"] == []
+        assert view["island"]["as_of"] is None
+        # A tab picked on a report island falls back to the first tab.
+        for tab in ("sources", "revisions", "claims"):
+            tree = render(view, tab)
+            assert tab_labels(tree) == ["來源", "筆記", "佇列", "引用", "進度"]
+            assert "報告時間點" not in all_text(tree)
+            assert not any(
+                n.get("attrs", {}).get("data-builds-on") for n in walk(tree)
+            )
+
+
+def test_report_front_end_adds_no_dependency(report_server: GuiServer) -> None:
+    cookie = session_cookie(report_server)
+    response, body = get_body(report_server, "/static/reports.js", cookie)
+    assert response.status == 200
+    assert b"import { el } from './panels.js'" in body
+    assert not re.search(rb"https?://", body)

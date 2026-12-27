@@ -213,3 +213,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
   color: #1d2b3a;
   white-space: nowrap;
 }
+.report-line { margin: 2px 0 6px; }
+.claim { margin: 2px 0 4px; overflow-wrap: anywhere; }
+.claim-contested { border-left: 3px solid var(--warning); padding-left: 6px; }
+.claim-supported { border-left: 3px solid var(--stored); padding-left: 6px; }
+.claim-open { border-left: 3px solid var(--empty); padding-left: 6px; }

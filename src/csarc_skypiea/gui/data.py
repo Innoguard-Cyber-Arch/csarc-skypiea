@@ -231,8 +231,15 @@ class GuiData:
         )
         return self._document(result)
 
-    def layout(self) -> dict[str, Any]:
-        """Return the document of ``layout --all``."""
+    def layout(self, as_of: str | None = None) -> dict[str, Any]:
+        """Return the document of ``layout --all``.
+
+        Raises:
+            NotFoundError: ``as_of`` is given. ``layout --as-of`` is not
+                part of the library yet; the panel then shows a fallback.
+        """
+        if as_of is not None:
+            raise NotFoundError(as_of)
         return workspace_layout(
             self.notes, self.workspace, self.stores, include_archived=True
         )

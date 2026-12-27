@@ -3,6 +3,8 @@
 // innerHTML. The panels only show the API documents; they compute nothing
 // that the CLI does not print.
 
+import { claimsTab, reportHeader, reportTabs, revisionsTab } from './reports.js';
+
 export const STATE_LABELS = {
   stored: '有檔案',
   empty: '空屋',
@@ -163,7 +165,7 @@ function progressBar(progress) {
     el('span', { className: 'meta', text: ` 已存檔 ${done}/${progress.cards}` }));
 }
 
-function header(view) {
+function header(view, ctx) {
   const island = view.island;
   const progress = view.progress;
   const box = el('header', { className: 'town-hall' },
@@ -172,6 +174,8 @@ function header(view) {
       className: 'meta',
       text: `${KIND_LABELS[island.kind] ?? island.kind} · ${STATUS_LABELS[island.status] ?? island.status} · 建立於 ${island.created}`,
     }),
+    reportHeader(island, STATUS_LABELS[island.status] ?? island.status,
+      ctx.knownIslands, ctx.onSelectIsland),
     progressBar(progress));
   if (progress.review_due) {
     box.append(el('p', { className: 'badge', text: `該檢視了（下次 ${progress.next_review}）` }));
@@ -179,9 +183,9 @@ function header(view) {
   return box;
 }
 
-function tabBar(current, onTab) {
+function tabBar(current, onTab, extra) {
   const bar = el('div', { className: 'tabs', role: 'tablist' });
-  for (const [key, label] of TABS) {
+  for (const [key, label] of [...TABS, ...extra]) {
     bar.append(el('button', {
       type: 'button',
       role: 'tab',
@@ -396,14 +400,19 @@ function progressTab(ctx) {
 }
 
 export function renderTownHall(panel, ctx) {
+  const extra = reportTabs(ctx.view.island);
+  // A tab that this island does not have falls back to the first one.
+  const tab = [...TABS, ...extra].some(([key]) => key === ctx.tab) ? ctx.tab : TABS[0][0];
   const body = {
+    revisions: revisionsTab,
+    claims: claimsTab,
     sources: sourcesTab,
     notes: notesTab,
     queue: (c) => renderQueue(c.queue, c.onSelectHouse),
     citations: citationsTab,
     progress: progressTab,
-  }[ctx.tab](ctx);
-  panel.replaceChildren(header(ctx.view), tabBar(ctx.tab, ctx.onTab),
+  }[tab](ctx);
+  panel.replaceChildren(header(ctx.view, ctx), tabBar(tab, ctx.onTab, extra),
     el('div', { className: 'tab-body', role: 'tabpanel' }, body));
 }
 
