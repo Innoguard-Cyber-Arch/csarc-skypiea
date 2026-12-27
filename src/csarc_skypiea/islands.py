@@ -12,7 +12,7 @@ The functions here return data; the CLI prints it.
 """
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from importlib.resources import files
@@ -50,6 +50,7 @@ VERSION_ID = re.compile(
     r"v:[a-z0-9][a-z0-9._-]{0,119}@[a-z0-9][a-z0-9._-]{0,39}"
 )
 NOTE_PATH = re.compile(r"[^./][^/]*(?:/[^./][^/]*)*\.md")
+CITED_NOTE_PREFIXES = ("notes/", "projects/")
 UNSPECIFIED = "unspecified"
 CODE_RULE = (
     "use lower-case letters, digits, '.', '_', and '-', start with a letter "
@@ -122,6 +123,7 @@ class Island:
     builds_on: list[str] = field(default_factory=list)
     claims: list[Claim] = field(default_factory=list)
     revisions: list[Revision] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def folder(self) -> str:
@@ -197,6 +199,8 @@ def island_to_dict(island: Island) -> dict[str, Any]:
     data |= {key: value for key, value in optional.items() if value is not None}
     if island.as_of is not None:
         data["as_of"] = island.as_of
+    if island.notes:
+        data["notes"] = list(island.notes)
     if island.builds_on:
         data["builds-on"] = list(island.builds_on)
     if island.claims:
@@ -340,6 +344,7 @@ class _IslandReader:
             "builds-on",
             "claims",
             "revisions",
+            "notes",
         }
         for key in data:
             if key not in known:
@@ -363,12 +368,38 @@ class _IslandReader:
             builds_on=self.builds_on(data.get("builds-on"), code),
             claims=self.claims(data.get("claims")),
             revisions=self.revisions(data.get("revisions")),
+            notes=self.notes(data.get("notes")),
         )
         if island.kind == "long" and island.review_every is None:
             self.add("review_every", "is required when kind is 'long'")
         if island.status == "concluded" and island.conclusion is None:
             self.add("conclusion", "is required when status is 'concluded'")
         return island
+
+    def notes(self, value: object) -> list[str]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            self.add("notes", "must be a list of note paths")
+            return []
+        found: list[str] = []
+        for index, item in enumerate(value):
+            at = f"notes[{index}]"
+            if not (
+                isinstance(item, str)
+                and NOTE_PATH.fullmatch(item)
+                and item.startswith(CITED_NOTE_PREFIXES)
+            ):
+                self.add(
+                    at,
+                    "must be the path of a '.md' note under 'notes/' or "
+                    "'projects/', relative to the notes repository",
+                )
+            elif item in found:
+                self.add(at, f"'{item}' is listed twice")
+            else:
+                found.append(item)
+        return found
 
     def builds_on(self, value: object, code: str) -> list[str]:
         if value is None:
@@ -605,7 +636,8 @@ class _IslandReader:
             return value
         self.add(
             "conclusion",
-            "must be the path of a '.md' note inside the island folder",
+            "must be the path of a '.md' note, relative to the notes "
+            "repository",
         )
         return None
 
@@ -789,6 +821,9 @@ def review(island: Island, today: date) -> date:
 def conclude(island: Island, note: str, root: Path) -> None:
     """Mark ``island`` concluded with the conclusion note ``note``.
 
+    ``note`` is relative to the notes repository. A path relative to the
+    island folder is still accepted and stored in the repository-relative form.
+
     Raises:
         IslandError: The island is not active, or the note path is not
             valid or does not exist.
@@ -797,16 +832,19 @@ def conclude(island: Island, note: str, root: Path) -> None:
     if not NOTE_PATH.fullmatch(note):
         raise IslandError(
             f"Conclusion '{note}' is not valid: it must be the path of a "
-            f"'{NOTE_SUFFIX}' note inside '{island.folder}'. Give the path "
-            "relative to the island folder."
+            f"'{NOTE_SUFFIX}' note, relative to the notes repository."
         )
-    if not (root / island.folder / note).is_file():
+    if (root / note).is_file():
+        path = note
+    elif (root / island.folder / note).is_file():
+        path = f"{island.folder}/{note}"
+    else:
         raise IslandError(
-            f"Island '{island.code}' was not concluded: note "
-            f"'{island.folder}/{note}' does not exist. Write the note first."
+            f"Island '{island.code}' was not concluded: note '{note}' does "
+            "not exist. Write the note first."
         )
     island.status = "concluded"
-    island.conclusion = note
+    island.conclusion = path
 
 
 def archive(island: Island) -> bool:
@@ -984,9 +1022,33 @@ class IslandView:
 
 
 def island_notes(island: Island, notes: Iterable[Note]) -> list[Note]:
-    """Return the notes inside the island folder."""
+    """Return the notes the island lists in ``notes:``.
+
+    For one more version, notes inside the island folder still count; ``check``
+    warns about them.
+    """
     prefix = island.folder + "/"
-    return [n for n in notes if n.path.startswith(prefix)]
+    listed = set(island.notes)
+    return [n for n in notes if n.path in listed or n.path.startswith(prefix)]
+
+
+def resolve_conclusion(
+    island: Island, note_paths: Container[str]
+) -> tuple[str, bool] | None:
+    """Return the repository-relative conclusion path and a legacy flag.
+
+    The new form is relative to the notes repository. The old form, relative
+    to the island folder, is still read during the transition and the flag is
+    True. Return None when no note matches or the island has no conclusion.
+    """
+    if island.conclusion is None:
+        return None
+    if island.conclusion in note_paths:
+        return island.conclusion, False
+    old = f"{island.folder}/{island.conclusion}"
+    if old in note_paths:
+        return old, True
+    return None
 
 
 def cited_work(cited: str) -> str:
@@ -1060,15 +1122,22 @@ def show_island(
         created=island.created,
         review_every=island.review_every,
         last_reviewed=island.last_reviewed,
-        conclusion=f"{island.folder}/{island.conclusion}"
-        if island.conclusion is not None
-        else None,
+        conclusion=_conclusion_path(island, notes),
         as_of=island.as_of,
         builds_on=list(island.builds_on),
         claims=list(island.claims),
         revisions=list(island.revisions),
     )
     return IslandView(header, rows, queue, citations, progress, tree)
+
+
+def _conclusion_path(island: Island, notes: Iterable[Note]) -> str | None:
+    if island.conclusion is None:
+        return None
+    found = resolve_conclusion(island, {n.path for n in notes})
+    if found is not None:
+        return found[0]
+    return f"{island.folder}/{island.conclusion}"
 
 
 def _card_row(

@@ -19,6 +19,7 @@ from csarc_skypiea.islands import (
     ISLAND_FILE,
     Evidence,
     Island,
+    resolve_conclusion,
     topic_paths,
 )
 from csarc_skypiea.notes import Note
@@ -238,12 +239,7 @@ def _check_islands(
                     f"{where}: sources[{index}]: '{source.id}' has no source "
                     "card; add the card or remove the ID"
                 )
-        if island.conclusion is not None and island.status == "concluded":
-            note = f"{island.folder}/{island.conclusion}"
-            if note not in note_paths:
-                report.errors.append(
-                    f"{where}: conclusion: note '{note}' does not exist"
-                )
+        _check_island_notes(island, note_paths, report)
         if island.topics is None:
             continue
         tree = set(topic_paths(island.topics))
@@ -253,6 +249,38 @@ def _check_islands(
                     f"{where}: sources[{index}]: topic '{source.topic}' is "
                     "not in 'topics'"
                 )
+
+
+def _check_island_notes(
+    island: Island, note_paths: set[str], report: Report
+) -> None:
+    """Check the listed notes, the old note location, and the conclusion."""
+    where = f"{island.folder}/{ISLAND_FILE}"
+    for index, path in enumerate(island.notes):
+        if path not in note_paths:
+            report.errors.append(
+                f"{where}: notes[{index}]: note '{path}' does not exist"
+            )
+    prefix = island.folder + "/"
+    for path in sorted(p for p in note_paths if p.startswith(prefix)):
+        report.warnings.append(
+            f"{path}: note is inside the island folder; move it to "
+            f"'notes/' and list it under 'notes:' in {where}. This "
+            "location is read for one more version"
+        )
+    if island.conclusion is None or island.status != "concluded":
+        return
+    found = resolve_conclusion(island, note_paths)
+    if found is None:
+        report.errors.append(
+            f"{where}: conclusion: note '{island.conclusion}' does not exist"
+        )
+    elif found[1]:
+        report.warnings.append(
+            f"{where}: conclusion: '{island.conclusion}' is relative to the "
+            f"island folder; write '{found[0]}', relative to the notes "
+            "repository. The old form is read for one more version"
+        )
 
 
 def _check_island_reports(

@@ -138,7 +138,7 @@ csarc-skypiea scan ~/Downloads/papers
 
 ## 檢查與全文
 
-筆記放在筆記 repo 的 `notes/`、`projects/` 或研究島的資料夾 `islands/<島代號>/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
+筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。島用自己的 `notes:` 欄位列出要引用的筆記；放在島資料夾 `islands/<島代號>/` 的舊位置在過渡期仍可讀，見下面的「島」。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
 
 ```bash
 csarc-skypiea check
@@ -216,7 +216,7 @@ csarc-skypiea queue --island prompt-injection
 - `island new` 建立資料夾和 `island.yaml`，狀態是 `active`。`--kind once` 是一次性的問題，`--kind long` 是長期追蹤的主題；長期島的檢視週期預設 30 天，`--review-every` 可以改。`--title` 沒給時，島名就是島代號。
 - `island add` 把卡加進 `sources`，卡可以寫作品 ID 或短碼。`--topic` 指定卡在這座島上的主題路徑，用 `/` 分層，例如 `attacks/injection`；已經在島上的卡加 `--topic` 會換主題。有一張卡找不到時，整批都不寫。
 - `island review` 只用在長期島，把 `last_reviewed` 改成今天。超過 `review_every` 天沒有檢視的島，`island list` 和 `island show` 會標 `review due`。
-- `island conclude <島代號> <結論筆記>` 把島標成 `concluded`，結論筆記的路徑相對於島的資料夾，必須是已經存在的 `.md`。結案的島還在，仍然列得出來。
+- `island conclude <島代號> <結論筆記>` 把島標成 `concluded`，結論筆記的路徑相對於筆記 repo 的根目錄（例如 `notes/answer.md`），必須是已經存在的 `.md`；舊的寫法（相對於島的資料夾）過渡期仍收，寫入時換成新寫法。結案的島還在，仍然列得出來。
 - `island archive` 把島標成 `archived`。封存的島不出現在 `island list` 和 `queue` 的預設輸出；只在封存島上的卡，`queue` 也不列，加 `--all` 才列出。資料夾不搬、不刪，筆記的連結不會斷。`island reopen` 把結案或封存的島改回 `active`。沒有刪島的指令：要刪就用 git 刪資料夾，在 PR 裡審。
 - `island show` 算出這座島的來源卡、主題、待人工下載的佇列、島上筆記的引用和進度：卡數、已存檔、已抽全文、被島上筆記引用的卡、沒有引用的段落數，長期島另外列檢視週期。這些都是算出來的，不寫回 `island.yaml`。`--skip-store` 不讀 store，已存檔和已抽全文顯示 `not checked`。
 - `inventory --island` 和 `queue --island` 只列這座島的卡。`island list`、`island show` 加 `--json` 時印成一份 JSON，鍵見下面的「JSON 輸出」。
@@ -234,13 +234,14 @@ csarc-skypiea queue --island prompt-injection
 | `topics` | 否 | 主題樹，巢狀清單：每一項是主題名稱，或「名稱: 子主題清單」；沒寫時由卡的 `topic` 長出來 |
 | `review_every` | `long` 必填 | 檢視週期，單位是天 |
 | `last_reviewed` | 否 | 上次檢視的日期 |
-| `conclusion` | `concluded` 必填 | 結論筆記，相對於島的資料夾 |
+| `conclusion` | `concluded` 必填 | 結論筆記，相對於筆記 repo 的根目錄；舊的相對於島資料夾的寫法過渡期仍可讀 |
+| `notes` | 否 | 這座島的筆記，`notes/` 或 `projects/` 底下的路徑清單，相對於筆記 repo 的根目錄 |
 | `as_of` | 否 | 報告目前的時間點，`YYYY-MM-DD`（最近一次更新的日期） |
 | `builds-on` | 否 | 這座島疊建在哪些島之上，島代號清單 |
 | `claims` | 否 | 主張清單，每條有 `id`、`text`、`status`、選填的 `evidence` |
 | `revisions` | 否 | 修訂紀錄清單，每次更新一筆 |
 
-這四個新欄位都是選填，沒有它們的舊 `island.yaml` 照樣通過 `check`。島是持續更新的報告，報告正文是立場的主體；`claims` 只是索引。
+`as_of`、`builds-on`、`claims`、`revisions` 和 `notes` 都是選填，沒有它們的舊 `island.yaml` 照樣通過 `check`。島是持續更新的報告，報告正文是立場的主體；`claims` 只是索引。
 
 ```yaml
 as_of: "2026-12-20"
@@ -258,12 +259,20 @@ revisions:
     claims: {added: [c1], changed: [], withdrawn: []}      # 主張 id 的變化
 ```
 
+筆記欄位 `notes:`：
+
+```yaml
+notes: [notes/injection-overview.md, projects/rag/threat-model.md]
+```
+
+- 筆記留在 `notes/` 或 `projects/`，島只引用；同一份筆記可以被好幾座島列出。`island show` 的筆記數、引用的卡數，和 `layout` 每間房子的引用筆記數，都以 `notes:` 列出的筆記為準。
+- 過渡期（只相容一個版本）：放在島資料夾 `islands/<島代號>/*.md` 的筆記仍照舊讀取、照舊計入，`check` 對每一份發出警告，請搬到 `notes/` 再列進 `notes:`。`conclusion` 舊的寫法（相對於島資料夾，例如 `answer.md`）同樣仍可讀，`check` 提示改成相對於筆記 repo 根目錄的寫法（例如 `notes/answer.md`）。沒有搬移指令，手動搬、用 git 保留歷史，搬移前後各跑一次 `check`。
 - `evidence` 每筆是版本 ID（`v:<短碼>@<版本標記>`），`page` 是 PDF 頁序（從 1 開始，選填），`stance` 在主張裡必填，`for` 或 `against`。
 - `claims` 的 `id` 在島內不能重複，格式是小寫英文字母、數字、`.`、`_`、`-`（最長 64 字元）。`revisions` 用主張 `id` 記新增（`added`）、改狀態（`changed`）和撤回（`withdrawn`）。
 
 - `island.yaml` 的 JSON Schema 在 [`src/csarc_skypiea/schemas/island.schema.json`](src/csarc_skypiea/schemas/island.schema.json)，也隨套件安裝。
-- `check` 一併檢查島，下面這些都是錯誤：`island.yaml` 格式不符、資料夾名稱不是短碼、資料夾裡沒有 `island.yaml`、卡 ID 在 `sources/` 找不到（卡被刪掉或改名時也會抓到）、長期島沒有 `review_every`、結案島沒有 `conclusion` 或結論筆記不存在。卡的主題不在 `topics` 裡時只發出警告。新欄位另有這些錯誤：`claims` 的 `status` 不是 `supported`、`contested`、`open`；主張 `id` 在島內重複；`evidence`（和 `revisions` 的 `added`）引用的卡版本不存在；`page` 超過該版本已抽全文的最後一頁（沒抽全文或用 `--store-check skip` 時不查頁數）；`builds-on` 指向不存在的島，或島之間疊建成環（錯誤訊息列出環上的島）。`check` 不判斷主張成不成立。`island show` 在島有這些欄位時一併列出，`--json` 的 `island` 物件多出 `as_of`、`builds_on`、`claims`、`revisions`。
-- 島資料夾裡的筆記（`islands/<島代號>/*.md`）和 `notes/` 的筆記一樣要過 `check`，分級規則相同，不另設：沒標分級當成最高等級，筆記的等級或 TLP 不能比引用的來源低。`rag-manifest` 也會把它們列進筆記知識庫。
+- `check` 一併檢查島，下面這些都是錯誤：`island.yaml` 格式不符、資料夾名稱不是短碼、資料夾裡沒有 `island.yaml`、卡 ID 在 `sources/` 找不到（卡被刪掉或改名時也會抓到）、長期島沒有 `review_every`、結案島沒有 `conclusion` 或結論筆記不存在、`notes:` 列出的筆記不存在或不在 `notes/`、`projects/` 底下、同一份筆記列了兩次。卡的主題不在 `topics` 裡時只發出警告。新欄位另有這些錯誤：`claims` 的 `status` 不是 `supported`、`contested`、`open`；主張 `id` 在島內重複；`evidence`（和 `revisions` 的 `added`）引用的卡版本不存在；`page` 超過該版本已抽全文的最後一頁（沒抽全文或用 `--store-check skip` 時不查頁數）；`builds-on` 指向不存在的島，或島之間疊建成環（錯誤訊息列出環上的島）。`check` 不判斷主張成不成立。`island show` 在島有這些欄位時一併列出，`--json` 的 `island` 物件多出 `as_of`、`builds_on`、`claims`、`revisions`。
+- 島用 `notes:` 列出的筆記，和島資料夾裡的舊位置筆記（`islands/<島代號>/*.md`，只發警告），和 `notes/` 的筆記一樣要過 `check`，分級規則相同，不另設：沒標分級當成最高等級，筆記的等級或 TLP 不能比引用的來源低。`rag-manifest` 也會把它們列進筆記知識庫。
 
 ### 島和群島的版面
 
