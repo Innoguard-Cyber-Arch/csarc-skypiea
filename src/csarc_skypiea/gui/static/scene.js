@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { landInput, labelNodes } from './scene_input.js';
 import { skyInput, islandLabelNodes } from './sky_input.js';
+import { smokeInput, smokeStrength } from './smoke.js';
 import { houseLabelText, planHouseLabels, topicFocus, MAX_HOUSE_LABELS, CHAR_WIDTH } from './labels.js';
 
 const SKY = 0xb9d4ee;
@@ -205,10 +206,11 @@ function landGroup(input) {
 // for the top, all links as one line-segment buffer, all bridges as one
 // triangle buffer. Every position is the number in the data. The houses cited
 // at this state get a ring (one InstancedMesh); the land itself is not touched.
-function skyGroup(input, houseSize, places) {
+function skyGroup(input, houseSize, places, smoke) {
   const group = new THREE.Group();
   const pickable = [];
   const matrix = new THREE.Matrix4();
+  let lines = null;
   const count = input.islands.length;
   if (count) {
     const rockGeometry = new THREE.CylinderGeometry(1, 0.3, 0.8, 24);
@@ -232,8 +234,21 @@ function skyGroup(input, houseSize, places) {
   if (input.linkCount) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(input.links, 3));
-    group.add(new THREE.LineSegments(
-      geometry, new THREE.LineBasicMaterial({ color: 0xe8590c })));
+    lines = new THREE.LineSegments(
+      geometry, new THREE.LineBasicMaterial({ color: 0xe8590c }));
+    group.add(lines);
+  }
+  // Smoke: all puffs of all plumes are one Points buffer; the color of each
+  // puff (grey toward the sky color) carries the focus. It is decoration.
+  let puffs = null;
+  if (smoke && smoke.puffCount) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(smoke.positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(smoke.puffCount * 3), 3));
+    puffs = new THREE.Points(geometry, new THREE.PointsMaterial({
+      size: 1.3, sizeAttenuation: true, vertexColors: true, fog: true,
+    }));
+    group.add(puffs);
   }
   if (input.bridges.length) {
     const geometry = new THREE.BufferGeometry();
@@ -254,7 +269,23 @@ function skyGroup(input, houseSize, places) {
     });
     group.add(ring);
   }
-  return { group, pickable };
+  return { group, pickable, lines, puffs };
+}
+
+const SMOKE_TINT = new THREE.Color(0x6e747c);
+const SMOKE_SKY = new THREE.Color(SKY);
+
+// Paint the puffs for one focus (null for none); strength 1 is full smoke,
+// lower strength fades the puff toward the sky color.
+function paintSmoke(puffs, smoke, focus) {
+  const strength = smokeStrength(smoke, focus);
+  const color = puffs.geometry.getAttribute('color');
+  const mixed = new THREE.Color();
+  strength.forEach((level, i) => {
+    mixed.copy(SMOKE_SKY).lerp(SMOKE_TINT, level);
+    color.setXYZ(i, mixed.r, mixed.g, mixed.b);
+  });
+  color.needsUpdate = true;
 }
 
 export function createScene(container, layout, handlers, land = null, sky = null) {
@@ -305,6 +336,20 @@ export function createScene(container, layout, handlers, land = null, sky = null
   // old islands that stand beside the land.
   let skyBuilt = null;
   let skyLabels = [];
+  // Smoke on: plumes replace the link lines. Off: the lines of #162 again.
+  let smokeOn = true;
+  let smokeFocus = null;
+  function applySmoke() {
+    if (!skyBuilt) return;
+    const { lines, puffs, smoke } = skyBuilt;
+    // Without smoke data (no plumes) the lines stay, so no link is lost.
+    const smoking = smokeOn && Boolean(puffs);
+    if (lines) lines.visible = !smoking;
+    if (puffs) {
+      puffs.visible = smoking;
+      if (smoking) paintSmoke(puffs, smoke, smokeFocus);
+    }
+  }
   const skyHouse = input ? input.sizes.house : layout.sizes.house;
   function setSky(doc) {
     if (skyBuilt) {
@@ -324,9 +369,12 @@ export function createScene(container, layout, handlers, land = null, sky = null
     skyLabels = [];
     const skyData = skyInput(doc, land);
     if (!skyData) return;
-    skyBuilt = skyGroup(skyData, skyHouse, landHouses);
+    const smoke = smokeInput(doc, land);
+    skyBuilt = skyGroup(skyData, skyHouse, landHouses, smoke);
     skyBuilt.input = skyData;
+    skyBuilt.smoke = smoke;
     scene.add(skyBuilt.group);
+    applySmoke();
     pickable.push(...skyBuilt.pickable);
     const nodes = islandLabelNodes(skyData.islands, (tag) => document.createElement(tag));
     nodes.forEach((node, i) => {
@@ -601,5 +649,14 @@ export function createScene(container, layout, handlers, land = null, sky = null
     focusTopic,
     showSkyIsland,
     setSky,
+    // Focus the smoke: `{ island: code }`, `{ house: id }`, or null.
+    setSmokeFocus(focus) {
+      smokeFocus = focus;
+      applySmoke();
+    },
+    setSmoke(on) {
+      smokeOn = Boolean(on);
+      applySmoke();
+    },
   };
 }
