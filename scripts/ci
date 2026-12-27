@@ -5,6 +5,14 @@ set -euo pipefail
 # first. Remove once the template (v0.139.0) does this in the hook.
 for v in $(git rev-parse --local-env-vars); do unset "$v"; done
 cd "$(dirname "$0")/.."
+# The base verify job installs no language tools, so install a pinned uv when
+# none is on PATH (hosted runners). Does nothing where uv is already present.
+if ! command -v uv >/dev/null 2>&1; then
+  uv_venv="$(mktemp -d)/uv-venv"
+  python3 -m venv "$uv_venv"
+  "$uv_venv/bin/python" -m pip install --quiet --disable-pip-version-check "uv==0.12.15"
+  export PATH="$uv_venv/bin:$PATH"
+fi
 echo "csarc-ci: start"
 uv sync --locked --all-extras
 uv run ruff check
