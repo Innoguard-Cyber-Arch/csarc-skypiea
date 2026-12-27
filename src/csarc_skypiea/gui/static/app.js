@@ -19,6 +19,8 @@ import {
 } from './panels.js';
 import { renderDocuments } from './documents.js';
 import { selectLandHouse } from './land_click.js';
+import { filterSky, filterTopics, houseLabelText, topicFocus } from './labels.js';
+import { mountIslandFilter } from './island_filter.js';
 
 const state = {
   islands: null, // island list --all --json
@@ -37,6 +39,7 @@ const state = {
   replay: null, // the revision date being looked at, or null
   replayLayout: undefined, // layout --as-of document; null if not available
   scene: null,
+  skyFilter: null, // the island filter of labels.js
   workspace: null, // the one write target, from /api/workspace
   topics: null, // topics --json
   makeScene: null,
@@ -217,7 +220,20 @@ async function replay(code, date) {
 async function showSky(asOf) {
   const query = asOf === null ? '' : `?as_of=${encodeURIComponent(asOf)}`;
   const response = await fetch(`/api/sky${query}`, { credentials: 'same-origin' });
-  if (response.ok) state.scene?.setSky(await response.json());
+  if (response.ok) {
+    state.sky = await response.json();
+    drawSky();
+  }
+}
+
+// The sky as the filter lets it be seen. A hidden island leaves the scene
+// whole (its links, rings and bridges too); the land does not change.
+function visibleSky(doc) {
+  return state.skyFilter ? filterSky(doc, state.skyFilter.filter, state.land) : doc;
+}
+function drawSky() {
+  state.skyFilter?.setTopics(filterTopics(state.sky, state.land));
+  state.scene?.setSky(visibleSky(state.sky));
 }
 
 async function selectIsland(code, { fly = true } = {}) {
@@ -321,6 +337,30 @@ async function landText(id) {
   return label ? `${title}（${label}）` : title;
 }
 
+// House labels come from the card API, one request per card, only for the
+// houses the scene asks about (near and in view). Returns null until known.
+const cardLabels = new Map();
+function cardLabel(id) {
+  if (cardLabels.has(id)) return cardLabels.get(id);
+  cardLabels.set(id, null);
+  fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((card) => cardLabels.set(id, houseLabelText(card, id)))
+    .catch(() => cardLabels.delete(id));
+  return null;
+}
+
+// A click on a district name: fly there and show the district on the right.
+function focusTopic(name) {
+  state.scene?.focusTopic(name);
+  const focus = state.land?.topics ? topicFocus(state.land, name) : null;
+  const pane = document.getElementById('detail');
+  pane.replaceChildren(
+    el('h2', { text: '詳細資料' }),
+    el('h3', { text: name }),
+    el('p', { text: focus ? `街區：${focus.houses} 張卡` : '街區' }));
+}
+
 async function main() {
   const [workspaceDoc, islands, layout, topics, land, sky] = await Promise.all([
     getJson('/api/workspace'),
@@ -334,6 +374,8 @@ async function main() {
     islands, layout, topics, land, sky, workspace: workspaceDoc.workspace || null,
   });
   renderWorkspace(workspaceDoc);
+  state.skyFilter = mountIslandFilter(document.getElementById('island-filter'), drawSky);
+  state.skyFilter.setTopics(filterTopics(state.sky, state.land));
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
     button.addEventListener('click', () => showWorkspaceView(button.dataset.view).catch(showError));
@@ -369,10 +411,12 @@ async function main() {
         if (ticket === hovered) showTooltip(text, x, y);
       }).catch(() => showTooltip('', 0, 0));
     },
+    cardLabel: (id) => cardLabel(id),
+    onFocusTopic: (name) => focusTopic(name),
     onSelectLandHouse(id) {
       selectLandHouse(id, { land: state.land, scene: state.scene }).catch(showError);
     },
-  }, landDoc, state.sky);
+  }, landDoc, visibleSky(state.sky));
   state.scene = state.makeScene(layout, land);
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {
