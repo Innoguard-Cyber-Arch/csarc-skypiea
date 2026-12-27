@@ -124,6 +124,9 @@ class Island:
     claims: list[Claim] = field(default_factory=list)
     revisions: list[Revision] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # The owner's declaration that the island may go to the public tier; an
+    # island without it is not public (default deny).
+    public: bool = False
 
     @property
     def folder(self) -> str:
@@ -201,6 +204,8 @@ def island_to_dict(island: Island) -> dict[str, Any]:
         data["as_of"] = island.as_of
     if island.notes:
         data["notes"] = list(island.notes)
+    if island.public:
+        data["public"] = True
     if island.builds_on:
         data["builds-on"] = list(island.builds_on)
     if island.claims:
@@ -345,6 +350,7 @@ class _IslandReader:
             "claims",
             "revisions",
             "notes",
+            "public",
         }
         for key in data:
             if key not in known:
@@ -369,12 +375,20 @@ class _IslandReader:
             claims=self.claims(data.get("claims")),
             revisions=self.revisions(data.get("revisions")),
             notes=self.notes(data.get("notes")),
+            public=self.flag(data, "public"),
         )
         if island.kind == "long" and island.review_every is None:
             self.add("review_every", "is required when kind is 'long'")
         if island.status == "concluded" and island.conclusion is None:
             self.add("conclusion", "is required when status is 'concluded'")
         return island
+
+    def flag(self, data: Mapping[str, Any], key: str) -> bool:
+        value = data.get(key, False)
+        if isinstance(value, bool):
+            return value
+        self.add(key, "must be true or false")
+        return False
 
     def notes(self, value: object) -> list[str]:
         if value is None:

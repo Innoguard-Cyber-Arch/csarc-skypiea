@@ -50,6 +50,10 @@
         "pattern": "^(?:notes|projects)/[^./][^/]*(?:/[^./][^/]*)*\\.md$"
       }
     },
+    "public": {
+      "description": "The owner's declaration that this island may go to the public tier. Default: false. The public filter also needs every note and card of the island to pass; this flag alone never publishes anything.",
+      "type": "boolean"
+    },
     "as_of": {
       "description": "The date of the latest update of the report, the current time point of the island.",
       "$ref": "#/$defs/date"
