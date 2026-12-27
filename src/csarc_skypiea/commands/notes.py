@@ -19,6 +19,7 @@ from csarc_skypiea.islands import Island, IslandRepository, island_cards
 from csarc_skypiea.notes import Note, load_notes
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import ContentStore, StoreUnavailableError, open_store
+from csarc_skypiea.topics import TopicsError, TopicTree, load_topics
 
 
 def _readable_stores(ctx: Context) -> list[ContentStore]:
@@ -69,6 +70,7 @@ def check_result(
     problems: Sequence[str] = (),
     warn_uncited: bool = False,
     islands: Sequence[Island] = (),
+    topics: TopicTree | None = None,
 ) -> CheckResult:
     """Check cards, notes, islands, citations, labels, and stored files.
 
@@ -83,6 +85,7 @@ def check_result(
         problems=problems,
         warn_uncited=warn_uncited,
         islands=islands,
+        topics=topics,
     )
     return CheckResult(
         ok=report.ok,
@@ -142,6 +145,12 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
     cards, card_problems = CardRepository(ctx.notes).load_valid()
     notes, note_problems = load_notes(ctx.notes)
     islands, island_problems = IslandRepository(ctx.notes).load_valid()
+    topics: TopicTree | None = None
+    topic_problems: list[str] = []
+    try:
+        topics = load_topics(ctx.notes)
+    except TopicsError as error:
+        topic_problems = list(error.problems)
     stores = [] if args.store_check == "skip" else _readable_stores(ctx)
     result = check_result(
         cards,
@@ -149,9 +158,15 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         ctx.workspace.classification,
         stores,
         store_mode=args.store_check,
-        problems=[*card_problems, *note_problems, *island_problems],
+        problems=[
+            *card_problems,
+            *note_problems,
+            *island_problems,
+            *topic_problems,
+        ],
         warn_uncited=args.warn_uncited,
         islands=islands,
+        topics=topics,
     )
     if args.json:
         ctx.json(result)

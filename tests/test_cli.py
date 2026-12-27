@@ -65,6 +65,7 @@ ARGV_BY_COMMAND = {
         ["island", "list"],
     ],
     "layout": [["layout"]],
+    "topics": [["topics"]],
     "store": [
         ["store", "put", "{source}", "--level", "{level}"],
         ["store", "verify", DIGEST],

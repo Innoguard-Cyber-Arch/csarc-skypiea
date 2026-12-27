@@ -32,6 +32,7 @@ from csarc_skypiea.islands import IslandError
 from csarc_skypiea.net import HttpClient, NetworkError, UrllibClient
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import StoreError
+from csarc_skypiea.topics import TopicsError
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -276,9 +277,10 @@ def run_handler(ctx: Context, args: argparse.Namespace) -> int:
         NetworkError,
         IdentifierError,
         IslandError,
+        TopicsError,
         OSError,
     ) as error:
-        if isinstance(error, (CardError, IslandError)):
+        if isinstance(error, (CardError, IslandError, TopicsError)):
             err.write(f"ERROR: {error}\n")
             for problem in error.problems:
                 # message-pattern: allow X5 one line of the card report
