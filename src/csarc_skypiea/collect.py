@@ -4,6 +4,7 @@ These functions hold the logic of the ``search``, ``intake``, ``fetch``,
 ``queue``, and ``scan`` commands, so that tests can call them directly.
 """
 
+import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -285,6 +286,88 @@ def fetch_card(
     if card.manual_reason is None:
         card.manual_reason = manual_reason(card, statuses)
     return FetchResult(card, "manual-download", notes)
+
+
+@dataclass
+class RestoreResult:
+    """The outcome of restoring the missing store files of one card."""
+
+    card: SourceCard
+    # "restored", "mismatch", "no-source", or "retry".
+    outcome: str
+    notes: list[str] = field(default_factory=list)
+    restored: list[str] = field(default_factory=list)
+
+
+def missing_files(
+    card: SourceCard, stores: Sequence[ContentStore]
+) -> list[tuple[Version, FileRecord, list[ContentStore]]]:
+    """Return each recorded file of ``card`` that some store lacks."""
+    found = []
+    for version in card.versions:
+        for record in version.files:
+            lacking = [s for s in stores if not s.has(record.sha256)]
+            if lacking:
+                found.append((version, record, lacking))
+    return found
+
+
+def _restore_url(version: Version, record: FileRecord) -> str | None:
+    if record.source.startswith(("https://", "http://")):
+        return record.source
+    return version.pdf_url
+
+
+def restore_card(
+    card: SourceCard,
+    pending: Sequence[tuple[Version, FileRecord, list[ContentStore]]],
+    http: HttpClient,
+) -> RestoreResult:
+    """Download the missing files of ``card`` and store the ones that match.
+
+    A download whose sha256 differs from the card record is never stored.
+    A file with no source URL is listed and not retried. The card is not
+    changed.
+    """
+    notes: list[str] = []
+    restored: list[str] = []
+    outcomes: set[str] = set()
+    for version, record, lacking in pending:
+        url = _restore_url(version, record)
+        if url is None:
+            outcomes.add("no-source")
+            notes.append(
+                f"'{record.sha256}' on '{version.id}' has no source URL "
+                "to download from. Store the file with 'csarc-skypiea scan'."
+            )
+            continue
+        try:
+            response = http.get(url, accept=MEDIA_TYPE)
+        except NetworkError as error:
+            outcomes.add("retry")
+            notes.append(str(error))
+            continue
+        if not response.ok:
+            outcomes.add("retry")
+            notes.append(f"'{url}' returned HTTP {response.status}.")
+            continue
+        actual = f"sha256:{hashlib.sha256(response.body).hexdigest()}"
+        if actual != record.sha256:
+            outcomes.add("mismatch")
+            notes.append(
+                f"'{url}' returned a file with {actual}, which does not "
+                f"match {record.sha256} on the card. Nothing was stored."
+            )
+            continue
+        for store in lacking:
+            store.put_bytes(
+                response.body, level=card.classification, sha256=actual
+            )
+        restored.append(actual)
+    for outcome in ("mismatch", "no-source", "retry"):
+        if outcome in outcomes:
+            return RestoreResult(card, outcome, notes, restored)
+    return RestoreResult(card, "restored", notes, restored)
 
 
 def fetch_status(status: int) -> str:
