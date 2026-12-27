@@ -15,6 +15,7 @@ import argparse
 from csarc_skypiea.commands.base import Command, Context, add_json_option
 from csarc_skypiea.land import workspace_land
 from csarc_skypiea.layout import dump_layout, workspace_layout
+from csarc_skypiea.sky import workspace_sky
 from csarc_skypiea.store import ContentStore, StoreUnavailableError, open_store
 
 
@@ -50,6 +51,19 @@ def configure(parser: argparse.ArgumentParser) -> None:
         help="with --land: draw only the first N cards by arrival",
     )
 
+    parser.add_argument(
+        "--sky",
+        action="store_true",
+        help="lay out the islands that float over the land, from the cards "
+        "and notes they cite (format version 3)",
+    )
+    parser.add_argument(
+        "--as-of",
+        metavar="ISLAND@REVISION",
+        help="with --sky: show the sky at a revision of an island, a number "
+        "(0 is before any revision) or a date; implies --sky",
+    )
+
 
 def run(ctx: Context, args: argparse.Namespace) -> int:
     """Print the layout JSON document."""
@@ -67,8 +81,13 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
             stores.append(open_store(config, ctx.workspace))
         except StoreUnavailableError as error:
             ctx.err(f"WARNING: {error}")
+    if args.land and (args.sky or args.as_of is not None):
+        ctx.err("ERROR: Use '--land' or '--sky', not both.")
+        return 1
     if args.land:
         return _land(ctx, args, stores)
+    if args.sky or args.as_of is not None:
+        return _sky(ctx, args, stores)
     if args.upto is not None:
         ctx.err("ERROR: '--upto' needs '--land'. Add '--land' or drop it.")
         return 1
@@ -104,6 +123,31 @@ def _land(
         max_level=args.max_level,
         upto=args.upto,
     )
+    ctx.stdout.write(dump_layout(document))
+    return 0
+
+
+def _sky(
+    ctx: Context, args: argparse.Namespace, stores: list[ContentStore]
+) -> int:
+    """Print the sky layout JSON document."""
+    if args.all or args.max_level is not None or args.upto is not None:
+        ctx.err(
+            "ERROR: '--sky' does not take '--all', '--max-level' or "
+            "'--upto'; drop them."
+        )
+        return 1
+    try:
+        document = workspace_sky(
+            ctx.notes,
+            ctx.workspace,
+            stores,
+            as_of=args.as_of,
+            island=args.island,
+        )
+    except ValueError as error:
+        ctx.err(f"ERROR: {error}")
+        return 1
     ctx.stdout.write(dump_layout(document))
     return 0
 

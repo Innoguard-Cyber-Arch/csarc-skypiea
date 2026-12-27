@@ -17,10 +17,12 @@ import {
   showTooltip,
   STATE_LABELS,
 } from './panels.js';
+import { selectLandHouse } from './land_click.js';
 
 const state = {
   islands: null, // island list --all --json
   layout: null, // layout --all
+  land: null, // layout --land
   views: new Map(), // island show --json, by code
   check: null, // check --json
   island: null,
@@ -79,16 +81,17 @@ async function saved(doc) {
   notice.hidden = false;
   state.views.clear();
   state.check = null;
-  const [islands, layout, topics] = await Promise.all([
+  const [islands, layout, topics, land] = await Promise.all([
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
+    getJson('/api/land'),
   ]);
-  Object.assign(state, { islands, layout, topics });
+  Object.assign(state, { islands, layout, topics, land });
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   if (state.makeScene) {
     state.scene?.dispose();
-    state.scene = state.makeScene(layout);
+    state.scene = state.makeScene(layout, land);
   }
   if (state.island) {
     markCurrent('#islands [data-island]', 'data-island', state.island);
@@ -292,14 +295,24 @@ async function hoverText(code, house) {
   return `${title}（${STATE_LABELS[house.state] ?? house.state}）`;
 }
 
+const landHouseState = (id) => state.land.houses.find((h) => h.id === id)?.state;
+
+async function landText(id) {
+  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const title = response.ok ? (await response.json()).title ?? id : id;
+  const label = STATE_LABELS[landHouseState(id)] ?? landHouseState(id) ?? '';
+  return label ? `${title}（${label}）` : title;
+}
+
 async function main() {
-  const [workspaceDoc, islands, layout, topics] = await Promise.all([
+  const [workspaceDoc, islands, layout, topics, land] = await Promise.all([
     getJson('/api/workspace'),
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
+    getJson('/api/land'),
   ]);
-  Object.assign(state, { islands, layout, topics, workspace: workspaceDoc.workspace || null });
+  Object.assign(state, { islands, layout, topics, land, workspace: workspaceDoc.workspace || null });
   renderWorkspace(workspaceDoc);
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
@@ -316,7 +329,7 @@ async function main() {
   }
   const { createScene } = await import('./scene.js');
   let hovered = 0;
-  state.makeScene = (doc) => createScene(document.getElementById('scene'), doc, {
+  state.makeScene = (doc, landDoc) => createScene(document.getElementById('scene'), doc, {
     onHover(code, house, x, y) {
       const ticket = ++hovered;
       hoverText(code, house).then((text) => {
@@ -325,8 +338,17 @@ async function main() {
     },
     onSelectIsland: (code) => selectIsland(code).catch(showError),
     onSelectHouse: (code, id) => selectHouse(code, id).catch(showError),
-  });
-  state.scene = state.makeScene(layout);
+    onHoverLand(id, x, y) {
+      const ticket = ++hovered;
+      landText(id).then((text) => {
+        if (ticket === hovered) showTooltip(text, x, y);
+      }).catch(() => showTooltip('', 0, 0));
+    },
+    onSelectLandHouse(id) {
+      selectLandHouse(id, { land: state.land, scene: state.scene }).catch(showError);
+    },
+  }, landDoc);
+  state.scene = state.makeScene(layout, land);
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {
     listOnly = !listOnly;
