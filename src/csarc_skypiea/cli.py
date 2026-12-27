@@ -77,6 +77,7 @@ def build_parser(
             handler=command.run,
             reads_mounted=command.reads_mounted,
             writes=command.writes,
+            serves_mounted=command.serves_mounted,
         )
         command.configure(sub)
     return parser
@@ -127,7 +128,8 @@ def main(
         err.write(f"ERROR: {error}\n")
         return EXIT_ERROR
     client = UrllibClient() if http is None else http
-    if len(workspaces) > 1:
+    serves = bool(getattr(args, "serves_mounted", False))
+    if len(workspaces) > 1 and not serves:
         return run_mounted(args, config, workspaces, folders, out, err, client)
     ctx = Context(
         config,
@@ -136,8 +138,13 @@ def main(
         err,
         notes=folders[0],
         http=client,
+        mounted=tuple(zip(workspaces, folders, strict=True)) if serves else (),
     )
-    if not getattr(args, "json", False):
+    if len(workspaces) > 1:
+        listed = ", ".join(w.name for w in workspaces)
+        # message-pattern: allow X1 scripts read the workspaces line
+        ctx.out(f"workspaces: {listed}")
+    elif not getattr(args, "json", False):
         # message-pattern: allow X1 scripts read the workspace line
         ctx.out(f"workspace: {ctx.workspace.name}")
     return run_handler(ctx, args)
