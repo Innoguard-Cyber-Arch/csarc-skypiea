@@ -2597,3 +2597,245 @@ def test_revisions_and_claims_tabs_show_forms_for_a_new_island() -> None:
         assert tab_labels(tree)[-2:] == ["修訂", "主張"]
     # Old-format islands still show neither tab without the forms.
     assert "修訂" not in tab_labels(render(view, "sources"))
+
+
+# Issue #173 (land zoom, land-first labels, island filters): labels.js runs in
+# node without WebGL; scene.js and app.js need a browser, so their wiring is
+# checked by reading their text.
+
+LABELS_JS = STATIC / "labels.js"
+
+
+def run_labels(body: str, payload: Any) -> Any:  # noqa: ANN401
+    """Run ``body`` as a module that imports labels.js; return its JSON."""
+    script = (
+        f"import * as m from {json.dumps(LABELS_JS.as_uri())};\n"
+        "import { readFileSync } from 'node:fs';\n"
+        "const data = JSON.parse(readFileSync(0, 'utf8'));\n"
+        f"const out = await (async () => {{ {body} }})();\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [
+            cast("str", shutil.which("node")),
+            "--input-type=module",
+            "-e",
+            script,
+        ],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-800:]
+    return json.loads(done.stdout)
+
+
+ORTHO = """
+  const project = (x, y, z) => ({ sx: 400 + x * 20, sy: 300 + z * 20,
+    visible: Math.abs(x) < 20 && Math.abs(z) < 15 });
+"""
+
+
+@needs_node
+def test_labels_fade_with_distance() -> None:
+    out = run_labels(
+        """
+        return { near: m.labelOpacity(1), edge: m.labelOpacity(m.NEAR),
+          far: m.labelOpacity(500), mid: m.labelOpacity(m.NEAR - m.FADE / 2),
+          text: m.houseLabelText(data.card, 'w:x'),
+          bare: m.houseLabelText(null, 'w:x') };
+        """,
+        {
+            "card": {
+                "title": "A very long title about reading research notes",
+                "authors": ["Ng", "Lee"],
+                "year": 2024,
+            }
+        },
+    )
+    assert out["near"] == 1
+    assert out["edge"] == 0
+    assert out["far"] == 0
+    assert 0 < out["mid"] < 1
+    assert out["text"].startswith("Ng 2024 A very long title")
+    assert len(out["text"]) <= len("Ng 2024 ") + 24
+    assert out["bare"] == "w:x"
+
+
+@needs_node
+def test_far_view_shows_no_house_labels() -> None:
+    houses = [
+        {"id": f"w:c{n}", "x": float(n % 10), "z": float(n // 10), "h": 1.0}
+        for n in range(100)
+    ]
+    out = run_labels(
+        ORTHO
+        + """
+        const far = m.planHouseLabels(data, { x: 0, y: 300, z: 0 }, project);
+        const close = m.planHouseLabels(data, { x: 3, y: 4, z: 3 }, project);
+        return { far: far.length, close: close.length };
+        """,
+        houses,
+    )
+    assert out["far"] == 0
+    assert out["close"] > 0
+
+
+@needs_node
+def test_label_visibility_is_bounded() -> None:
+    houses = [
+        {
+            "id": f"w:c{n}",
+            "x": (n % 40) * 0.6 - 12,
+            "z": (n // 40) * 0.6 - 6,
+            "h": 1.0,
+        }
+        for n in range(1000)
+    ]
+    out = run_labels(
+        ORTHO
+        + """
+        const plan = m.planHouseLabels(data, { x: 0, y: 6, z: 0 }, project);
+        const boxes = plan.map((p) => [p.sx - 72, p.sy - 16, p.sx + 72, p.sy]);
+        let overlaps = 0;
+        boxes.forEach((a, i) => boxes.forEach((b, j) => {
+          const hit = a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+          if (i < j && hit) overlaps += 1;
+        }));
+        const again = m.planHouseLabels(data, { x: 0, y: 6, z: 0 }, project);
+        return { count: plan.length, overlaps,
+          same: JSON.stringify(plan) === JSON.stringify(again),
+          inView: plan.every((p) => p.sx >= 0 && p.sx <= 800) };
+        """,
+        houses,
+    )
+    assert 0 < out["count"] <= 40
+    assert out["overlaps"] == 0
+    assert out["same"]
+    assert out["inView"]
+
+
+@needs_node
+def test_land_labels_are_text() -> None:
+    evil = "<script>alert(1)</script>"
+    out = run_labels(
+        "return m.houseLabelText(data, 'w:x');",
+        {"title": evil, "authors": [evil], "year": 2020},
+    )
+    assert evil[:20] in out  # kept as plain text, never parsed
+    for name in ("scene.js", "labels.js", "island_filter.js", "app.js"):
+        text = (STATIC / name).read_text(encoding="utf-8")
+        banned = r"innerHTML|outerHTML|insertAdjacentHTML"
+        assert not re.search(banned, text), name
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    assert "node.textContent = known ?? item.id" in scene
+    assert "createElement('span')" in scene
+
+
+def filter_sky() -> dict[str, Any]:
+    sky = sky_doc(4)
+    sky["islands"][1]["status"] = "archived"
+    sky["islands"][2]["kind"] = "long"
+    sky["islands"][3]["status"] = "concluded"
+    return sky
+
+
+@needs_node
+def test_island_filters_hide_islands() -> None:
+    land = land_doc(40)
+    sky = filter_sky()
+    out = run_labels(
+        """
+        const f = () => m.defaultFilter();
+        const codes = (s) => s.islands.map((i) => i.code);
+        const landBefore = JSON.stringify(data.land);
+        const all = m.filterSky(data.sky, f(), data.land);
+        const noArchived = f(); noArchived.statuses.delete('archived');
+        const noLong = f(); noLong.kinds.delete('long');
+        const onlyConcluded = f(); onlyConcluded.statuses.delete('active');
+        onlyConcluded.statuses.delete('archived');
+        const topic = f(); topic.topic = m.filterTopics(data.sky, data.land)[0];
+        const byTopic = m.filterSky(data.sky, topic, data.land);
+        const none = f(); none.statuses.clear();
+        const hidden = m.filterSky(data.sky, noArchived, data.land);
+        return {
+          all: codes(all), noArchived: codes(hidden), noLong:
+            codes(m.filterSky(data.sky, noLong, data.land)),
+          concluded: codes(m.filterSky(data.sky, onlyConcluded, data.land)),
+          none: codes(m.filterSky(data.sky, none, data.land)),
+          topics: m.filterTopics(data.sky, data.land),
+          byTopic: codes(byTopic).length,
+          bridges: hidden.bridges.map((b) => [b.newer, b.older]),
+          source: data.sky.islands.length,
+          landSame: JSON.stringify(data.land) === landBefore,
+        };
+        """,
+        {"sky": sky, "land": land},
+    )
+    assert out["all"] == ["isle-0", "isle-1", "isle-2", "isle-3"]
+    assert out["noArchived"] == ["isle-0", "isle-2", "isle-3"]
+    assert out["noLong"] == ["isle-0", "isle-1", "isle-3"]
+    assert out["concluded"] == ["isle-3"]
+    assert out["none"] == []
+    assert out["topics"] == sorted(out["topics"])
+    assert out["byTopic"] >= 1
+    # A bridge to a hidden island goes with it; the source is not changed.
+    assert all("isle-1" not in pair for pair in out["bridges"])
+    assert out["source"] == 4
+    assert out["landSame"]
+
+
+@needs_node
+def test_hidden_islands_leave_no_links() -> None:
+    land = land_doc(40)
+    sky = filter_sky()
+    out = run_sky(
+        """
+        const shown = m.skyInput(data.sky, data.land);
+        const fewer = { ...data.sky, islands: data.sky.islands.slice(0, 1),
+          bridges: [] };
+        const one = m.skyInput(fewer, data.land);
+        return { all: shown.linkCount, one: one.linkCount,
+          islands: one.islands.length, bridges: one.bridges.length };
+        """,
+        {"sky": sky, "land": land},
+    )
+    assert out["islands"] == 1
+    assert out["bridges"] == 0
+    assert 0 < out["one"] < out["all"]
+
+
+@needs_node
+def test_label_click_selects() -> None:
+    land = land_doc(40)
+    out = run_labels(
+        """
+        return { focus: m.topicFocus(data, data.topics[1].id),
+          missing: m.topicFocus(data, 'no-such-topic') };
+        """,
+        land,
+    )
+    assert out["missing"] is None
+    assert out["focus"]["houses"] > 0
+    assert out["focus"]["radius"] >= 4
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "handlers.onSelectLandHouse(node.dataset.id)" in scene
+    assert "handlers.onFocusTopic?.(name)" in scene
+    assert "onFocusTopic: (name) => focusTopic(name)" in app
+    assert "state.scene?.focusTopic(name)" in app
+
+
+def test_land_can_zoom_and_filter_is_wired() -> None:
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    assert "controls.minDistance" in scene
+    assert "controls.maxDistance" in scene
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="island-filter"' in page
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "visibleSky(state.sky)" in app
+    root = Path(__file__).parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "手動驗證大地的縮放、標籤與島的篩選" in readme
