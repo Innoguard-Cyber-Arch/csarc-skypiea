@@ -2013,6 +2013,212 @@ def test_api_sky_unknown_revision_is_not_found(
         assert response.status == 404
 
 
+# #172: smoke plumes from cited houses up to each island. smoke.js runs in
+# node without WebGL; scene.js and app.js are checked by reading their text.
+
+SMOKE = STATIC / "smoke.js"
+
+
+def run_smoke(body: str, payload: Any) -> Any:  # noqa: ANN401
+    """Run ``body`` as a module that imports smoke.js; return its JSON."""
+    script = (
+        f"import * as m from {json.dumps(SMOKE.as_uri())};\n"
+        "import { readFileSync } from 'node:fs';\n"
+        "const data = JSON.parse(readFileSync(0, 'utf8'));\n"
+        f"const out = await (async () => {{ {body} }})();\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [
+            cast("str", shutil.which("node")),
+            "--input-type=module",
+            "-e",
+            script,
+        ],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-800:]
+    return json.loads(done.stdout)
+
+
+def weighted_sky() -> dict[str, Any]:
+    sky = sky_doc(2, links=0)
+    sky["islands"][0]["cards"] = [
+        {"id": "w:card-1", "weight": 1, "missing": False},
+        {"id": "w:card-2", "weight": 9, "missing": False},
+        {"id": "w:gone", "weight": 1, "missing": True},
+    ]
+    sky["islands"][1]["cards"] = [
+        {"id": "w:card-2", "weight": 2, "missing": False}
+    ]
+    return sky
+
+
+@needs_node
+def test_smoke_rises_from_cited_houses_to_the_island() -> None:
+    land = land_doc(40)
+    out = run_smoke(
+        """
+        const s = m.smokeInput(data.sky, data.land);
+        return { plumes: s.plumes, count: s.puffCount,
+          pos: Array.from(s.positions), plumeOf: Array.from(s.plumeOf) };
+        """,
+        {"sky": weighted_sky(), "land": land},
+    )
+    # One plume per cited house of each island; a missing card has none.
+    assert [(p["code"], p["id"]) for p in out["plumes"]] == [
+        ("isle-0", "w:card-1"),
+        ("isle-0", "w:card-2"),
+        ("isle-1", "w:card-2"),
+    ]
+    # More evidence gives a thicker plume (more puffs).
+    puffs = [p["puffs"] for p in out["plumes"]]
+    assert puffs[1] > puffs[0]
+    assert puffs[1] > puffs[2] >= puffs[0]
+    assert out["count"] == sum(puffs) == len(out["plumeOf"])
+    # Every puff of a plume lies between the house and the island bottom.
+    house = next(h for h in land["houses"] if h["id"] == "w:card-1")
+    first = out["pos"][:3]
+    assert first[1] > 0.5
+    last = out["pos"][3 * (puffs[0] - 1) : 3 * puffs[0]]
+    assert last[1] < 4.0
+    assert abs(last[0] - 0.0) < abs(first[0] - 0.0) + abs(house["x"])
+
+
+@needs_node
+def test_smoke_focus_brightens_island_and_house_plumes() -> None:
+    out = run_smoke(
+        """
+        const s = m.smokeInput(data.sky, data.land);
+        const per = (focus) => {
+          const strength = Array.from(m.smokeStrength(s, focus));
+          return s.plumes.map((_, i) => Array.from(s.plumeOf)
+            .map((p, k) => (p === i ? strength[k] : null))
+            .filter((v) => v !== null)[0]);
+        };
+        return { none: per(null), island: per({ island: 'isle-1' }),
+          house: per({ house: 'w:card-2' }),
+          levels: [m.SMOKE_BRIGHT, m.SMOKE_NORMAL, m.SMOKE_DIM] };
+        """,
+        {"sky": weighted_sky(), "land": land_doc(40)},
+    )
+    bright, normal, dim = out["levels"]
+    assert dim < normal < bright
+    assert out["none"] == pytest.approx([normal] * 3)
+    # Island focus: only that island's plume is bright, the rest are faint.
+    assert out["island"] == pytest.approx([dim, dim, bright])
+    # House focus: the plumes of every island that cites the house.
+    assert out["house"] == pytest.approx([dim, bright, bright])
+
+
+@needs_node
+def test_smoke_replay_only_cited_at_that_revision(
+    report_server: GuiServer,
+) -> None:
+    cookie = session_cookie(report_server)
+    land = api_json(report_server, cookie, "/api/land")
+    latest = api_json(report_server, cookie, "/api/sky")
+    early = api_json(report_server, cookie, "/api/sky?as_of=rp%402026-12-10")
+    out = run_smoke(
+        """
+        const ids = (sky) => m.smokeInput(sky, data.land).plumes
+          .filter((p) => p.code === 'rp').map((p) => p.id).sort();
+        return { latest: ids(data.latest), early: ids(data.early) };
+        """,
+        {"latest": latest, "early": early, "land": land},
+    )
+
+    def cited(doc: dict[str, Any]) -> list[str]:
+        placed = {h["id"] for h in land["houses"]}
+        return sorted(
+            c["id"]
+            for i in doc["islands"]
+            if i["code"] == "rp"
+            for c in i["cards"]
+            if not c["missing"] and c["id"] in placed
+        )
+
+    # Only the houses cited at that revision smoke; later ones do not.
+    assert out["early"] == cited(early)
+    assert out["latest"] == cited(latest)
+    assert out["early"] != out["latest"]
+    assert set(out["early"]) != set(out["latest"]) - set(out["early"])
+
+
+@needs_node
+def test_smoke_input_is_bounded_and_deterministic() -> None:
+    body = (
+        "const s = m.smokeInput(data.sky, data.land);"
+        "return { plumes: s.plumes.length, puffs: s.puffCount,"
+        " limits: [m.MAX_PLUMES, m.MAX_PUFFS], pos: Array.from(s.positions) };"
+    )
+    payload = {"sky": sky_doc(2000, links=60), "land": land_doc(40)}
+    out = run_smoke(body, payload)
+    max_plumes, max_puffs = out["limits"]
+    assert out["plumes"] == max_plumes <= 4000
+    assert out["puffs"] <= max_plumes * max_puffs
+    assert run_smoke(body, payload) == out
+    # No sky, an old document, or no land gives no smoke.
+    none = "return m.smokeInput(data.sky, data.land);"
+    assert run_smoke(none, {"sky": None, "land": land_doc(3)}) is None
+    assert run_smoke(none, {"sky": {"schema": 1}, "land": land_doc(3)}) is None
+    assert run_smoke(none, {"sky": sky_doc(2), "land": None}) is None
+
+
+def test_smoke_input_is_bounded() -> None:
+    """R1: the plumes are few buffers, whatever the number of houses."""
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    assert scene.count("new THREE.Points(") == 1
+    assert scene.count("smokeInput(") == 1
+    smoke = (STATIC / "smoke.js").read_text(encoding="utf-8")
+    assert "MAX_PLUMES" in smoke
+    assert "new Float32Array(total * 3)" in smoke
+
+
+def test_smoke_is_decoration_without_html_or_dependency() -> None:
+    for name in ("smoke.js", "scene.js", "app.js"):
+        text = (STATIC / name).read_text(encoding="utf-8")
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML", text)
+        assert not re.search(r"https?://|require\(", text)
+    smoke = (STATIC / "smoke.js").read_text(encoding="utf-8")
+    assert not re.search(r"^import ", smoke, re.M)
+    # The API is not changed: smoke is built from the sky JSON already loaded.
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    assert "smokeInput(doc, land)" in scene
+    assert "smokeStrength(smoke, focus)" in scene
+
+
+def test_smoke_switch_falls_back_to_link_lines() -> None:
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="toggle-smoke"' in page
+    assert "關閉煙霧" in page
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    # Smoke on hides the lines; off shows them again (the #162 look).
+    assert "lines.visible = !smoking" in scene
+    assert "puffs.visible = smoking" in scene
+    assert "state.scene?.setSmoke(state.smoke)" in app
+    assert (
+        "setSmoke(state.smoke)"
+        in app.split("async function saved", 1)[1].split("async function", 1)[0]
+    )
+
+
+def test_smoke_selection_sets_the_focus() -> None:
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "setSmokeFocus({ island: code })" in app
+    assert "setSmokeFocus({ house: id })" in app
+    assert "setSmokeFocus(null)" in app
+    readme = (Path(__file__).parent.parent / "README.md").read_text(
+        encoding="utf-8"
+    )
+    assert "手動驗證煙霧" in readme
+
+
 # #156: edit topics, revisions, and claims from the GUI panels.
 
 JS_FIND = """
