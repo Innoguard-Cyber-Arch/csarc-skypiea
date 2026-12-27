@@ -7,6 +7,13 @@
   "handbook": null,
   "adrs": [
     {
+      "file": "docs/adr/hosted-service-and-public-demo.md",
+      "title": "部署成服務：登入前的公開 demo、登入後的完整資料，以及和本機資料混合",
+      "status": "Proposed",
+      "date": "2026-12-27",
+      "decision": "1. 一份程式、兩層：公開 demo 與登入服務。    - 公開 demo 是靜態內容：事先匯出、放在靜態主機上，沒有伺服器程式、沒有寫入、沒有登入、不接觸 store 與原始檔。    - 登入服務是一個唯讀的網頁服務（第一版），部署在組織的虛擬機上，由組織既有的身分閘道保護；寫入與遠端掛載是後面的 Milestone（決定 9）。    - 兩層共用同一個前端與同一份版面資料格式；差別在於資料從哪裡來、有哪些端點。"
+    },
+    {
       "file": "docs/adr/research-islands-as-reports.md",
       "title": "空島是研究報告：大地上的文獻與筆記、天空中的島，以及個人與團體混合",
       "status": "Proposed",
