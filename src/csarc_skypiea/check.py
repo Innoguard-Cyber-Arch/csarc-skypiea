@@ -15,7 +15,12 @@ from csarc_skypiea.cards import (
     normalize_title,
 )
 from csarc_skypiea.config import TLP_LABELS
-from csarc_skypiea.islands import ISLAND_FILE, Island, topic_paths
+from csarc_skypiea.islands import (
+    ISLAND_FILE,
+    Evidence,
+    Island,
+    topic_paths,
+)
 from csarc_skypiea.notes import Note
 from csarc_skypiea.store import ContentStore
 from csarc_skypiea.topics import (
@@ -91,6 +96,8 @@ def check(
     _check_islands(cards, notes, islands, report)
     if topics is not None:
         _check_topics(cards, topics, uses_resolver, report)
+    page_stores = () if store_mode == "skip" else stores
+    _check_island_reports(cards, islands, page_stores, report)
     if store_mode != "skip":
         _check_files(cards, stores, store_mode, report)
     if warn_uncited:
@@ -246,6 +253,111 @@ def _check_islands(
                     f"{where}: sources[{index}]: topic '{source.topic}' is "
                     "not in 'topics'"
                 )
+
+
+def _check_island_reports(
+    cards: Sequence[SourceCard],
+    islands: Sequence[Island],
+    stores: Sequence[ContentStore],
+    report: Report,
+) -> None:
+    """Check claim evidence, revision evidence, and builds-on of islands."""
+    versions = {v.id: v for c in cards for v in c.versions}
+    page_counts: dict[str, int | None] = {}
+    for island in islands:
+        where = f"{island.folder}/{ISLAND_FILE}"
+        for index, claim in enumerate(island.claims):
+            for number, item in enumerate(claim.evidence):
+                at = f"claims[{index}].evidence[{number}]"
+                _check_evidence(
+                    f"{where}: {at}",
+                    item,
+                    versions,
+                    stores,
+                    page_counts,
+                    report,
+                )
+        for index, revision in enumerate(island.revisions):
+            for number, item in enumerate(revision.added):
+                at = f"revisions[{index}].added[{number}]"
+                _check_evidence(
+                    f"{where}: {at}",
+                    item,
+                    versions,
+                    stores,
+                    page_counts,
+                    report,
+                )
+    _check_builds_on(islands, report)
+
+
+def _check_evidence(
+    where: str,
+    item: Evidence,
+    versions: dict[str, Version],
+    stores: Sequence[ContentStore],
+    page_counts: dict[str, int | None],
+    report: Report,
+) -> None:
+    version = versions.get(item.id)
+    if version is None:
+        report.errors.append(
+            f"{where}: '{item.id}' has no source card version; add the "
+            "version or remove the evidence."
+        )
+        return
+    if item.page is None:
+        return
+    pages = _page_count(version, stores, page_counts)
+    if pages is not None and item.page > pages:
+        report.errors.append(
+            f"{where}: page {item.page} is past the last page {pages} of "
+            f"'{item.id}'"
+        )
+
+
+def _check_builds_on(islands: Sequence[Island], report: Report) -> None:
+    """Refuse a builds-on target that does not exist and any cycle."""
+    by_code = {island.code: island for island in islands}
+    for island in islands:
+        for index, target in enumerate(island.builds_on):
+            if target not in by_code:
+                report.errors.append(
+                    f"{island.folder}/{ISLAND_FILE}: builds-on[{index}]: "
+                    f"island '{target}' does not exist; build on an "
+                    "existing island or remove it."
+                )
+    done: set[str] = set()
+    for code in sorted(by_code):
+        stack: list[str] = []
+        _find_cycle(code, by_code, stack, done, report)
+
+
+def _find_cycle(
+    code: str,
+    by_code: dict[str, Island],
+    stack: list[str],
+    done: set[str],
+    report: Report,
+) -> None:
+    if code in stack:
+        loop = stack[stack.index(code) :]
+        # Report each cycle once, at its smallest code.
+        if code == min(loop):
+            path = " -> ".join([*loop, code])
+            report.errors.append(
+                f"{by_code[code].folder}/{ISLAND_FILE}: builds-on: islands "
+                f"build on each other in a cycle: {path}; remove one "
+                "builds-on entry."
+            )
+        return
+    if code in done or code not in by_code:
+        return
+    stack.append(code)
+    for target in by_code[code].builds_on:
+        _find_cycle(target, by_code, stack, done, report)
+    stack.pop()
+    done.add(code)
 
 
 def _check_labels(

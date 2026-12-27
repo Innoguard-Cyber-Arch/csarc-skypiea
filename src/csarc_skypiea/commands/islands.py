@@ -21,6 +21,7 @@ from csarc_skypiea.islands import (
     DEFAULT_REVIEW_DAYS,
     ISLAND_FILE,
     KINDS,
+    IslandHeader,
     IslandRepository,
     IslandView,
     add_sources,
@@ -252,6 +253,30 @@ def _count(value: int | None) -> str:
     return "not checked" if value is None else str(value)
 
 
+def print_report_fields(ctx: Context, island: IslandHeader) -> None:
+    """Print the report fields that the island has."""
+    # message-pattern: allow-begin X5 the island report
+    if island.as_of is not None:
+        ctx.out(f"as of: {island.as_of}")
+    if island.builds_on:
+        ctx.out(f"builds on: {', '.join(island.builds_on)}")
+    if island.claims:
+        ctx.out(f"claims: {len(island.claims)}")
+        for claim in island.claims:
+            ctx.out(
+                f"  {claim.id}  {claim.status}  {claim.text}  evidence "
+                f"{len(claim.evidence)}"
+            )
+    if island.revisions:
+        ctx.out(f"revisions: {len(island.revisions)}")
+        for revision in island.revisions:
+            ctx.out(
+                f"  {revision.date}  +{len(revision.added)} "
+                f"-{len(revision.removed)} evidence"
+            )
+    # message-pattern: allow-end
+
+
 def print_view(ctx: Context, view: IslandView) -> None:
     """Print an island view as a text report."""
     island = view.island
@@ -271,6 +296,7 @@ def print_view(ctx: Context, view: IslandView) -> None:
         )
     if island.conclusion is not None:
         ctx.out(f"conclusion: {island.conclusion}")
+    print_report_fields(ctx, island)
     ctx.out(
         f"progress: cards {progress.cards}  stored {_count(progress.stored)}"
         f"  extracted {_count(progress.extracted)}  cited {progress.cited}"

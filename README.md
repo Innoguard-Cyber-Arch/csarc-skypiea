@@ -202,9 +202,34 @@ csarc-skypiea queue --island prompt-injection
 | `review_every` | `long` 必填 | 檢視週期，單位是天 |
 | `last_reviewed` | 否 | 上次檢視的日期 |
 | `conclusion` | `concluded` 必填 | 結論筆記，相對於島的資料夾 |
+| `as_of` | 否 | 報告目前的時間點，`YYYY-MM-DD`（最近一次更新的日期） |
+| `builds-on` | 否 | 這座島疊建在哪些島之上，島代號清單 |
+| `claims` | 否 | 主張清單，每條有 `id`、`text`、`status`、選填的 `evidence` |
+| `revisions` | 否 | 修訂紀錄清單，每次更新一筆 |
+
+這四個新欄位都是選填，沒有它們的舊 `island.yaml` 照樣通過 `check`。島是持續更新的報告，報告正文是立場的主體；`claims` 只是索引。
+
+```yaml
+as_of: "2026-12-20"
+builds-on: [prompt-injection-basics]
+claims:
+  - id: c1
+    text: 注入經由檢索到的文字進入模型。
+    status: supported        # supported、contested、open 三選一，一律人填
+    evidence:
+      - {id: "v:<短碼>@published", page: 2, stance: for}   # stance: for 或 against
+revisions:
+  - date: "2026-12-20"
+    added: [{id: "v:<短碼>@published", page: 2}]           # 增加的證據
+    removed: []                                            # 移除的證據
+    claims: {added: [c1], changed: [], withdrawn: []}      # 主張 id 的變化
+```
+
+- `evidence` 每筆是版本 ID（`v:<短碼>@<版本標記>`），`page` 是 PDF 頁序（從 1 開始，選填），`stance` 在主張裡必填，`for` 或 `against`。
+- `claims` 的 `id` 在島內不能重複，格式是小寫英文字母、數字、`.`、`_`、`-`（最長 64 字元）。`revisions` 用主張 `id` 記新增（`added`）、改狀態（`changed`）和撤回（`withdrawn`）。
 
 - `island.yaml` 的 JSON Schema 在 [`src/csarc_skypiea/schemas/island.schema.json`](src/csarc_skypiea/schemas/island.schema.json)，也隨套件安裝。
-- `check` 一併檢查島，下面這些都是錯誤：`island.yaml` 格式不符、資料夾名稱不是短碼、資料夾裡沒有 `island.yaml`、卡 ID 在 `sources/` 找不到（卡被刪掉或改名時也會抓到）、長期島沒有 `review_every`、結案島沒有 `conclusion` 或結論筆記不存在。卡的主題不在 `topics` 裡時只發出警告。
+- `check` 一併檢查島，下面這些都是錯誤：`island.yaml` 格式不符、資料夾名稱不是短碼、資料夾裡沒有 `island.yaml`、卡 ID 在 `sources/` 找不到（卡被刪掉或改名時也會抓到）、長期島沒有 `review_every`、結案島沒有 `conclusion` 或結論筆記不存在。卡的主題不在 `topics` 裡時只發出警告。新欄位另有這些錯誤：`claims` 的 `status` 不是 `supported`、`contested`、`open`；主張 `id` 在島內重複；`evidence`（和 `revisions` 的 `added`）引用的卡版本不存在；`page` 超過該版本已抽全文的最後一頁（沒抽全文或用 `--store-check skip` 時不查頁數）；`builds-on` 指向不存在的島，或島之間疊建成環（錯誤訊息列出環上的島）。`check` 不判斷主張成不成立。`island show` 在島有這些欄位時一併列出，`--json` 的 `island` 物件多出 `as_of`、`builds_on`、`claims`、`revisions`。
 - 島資料夾裡的筆記（`islands/<島代號>/*.md`）和 `notes/` 的筆記一樣要過 `check`，分級規則相同，不另設：沒標分級當成最高等級，筆記的等級或 TLP 不能比引用的來源低。`rag-manifest` 也會把它們列進筆記知識庫。
 
 ### 島和群島的版面

@@ -36,12 +36,19 @@ ISLAND_FILE = "island.yaml"
 SCHEMA_FILE = "island.schema.json"
 KINDS = ("once", "long")
 ISLAND_STATUSES = ("active", "concluded", "archived")
+CLAIM_STATUSES = ("supported", "contested", "open")
+STANCES = ("for", "against")
+CLAIM_CHANGES = ("added", "changed", "withdrawn")
 DEFAULT_REVIEW_DAYS = 30
 # Patterns shared with the JSON Schema; tests compare both.
 CARD_ID = re.compile(r"w:[a-z0-9][a-z0-9._-]{0,119}")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 TOPIC_NAME = re.compile(r"[^/\s](?:[^/]*[^/\s])?")
 TOPIC_PATH = re.compile(r"[^/\s](?:[^/]*[^/\s])?(?:/[^/\s](?:[^/]*[^/\s])?)*")
+CLAIM_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+VERSION_ID = re.compile(
+    r"v:[a-z0-9][a-z0-9._-]{0,119}@[a-z0-9][a-z0-9._-]{0,39}"
+)
 NOTE_PATH = re.compile(r"[^./][^/]*(?:/[^./][^/]*)*\.md")
 UNSPECIFIED = "unspecified"
 CODE_RULE = (
@@ -68,6 +75,35 @@ class IslandSource:
 
 
 @dataclass
+class Evidence:
+    """One cited card version, with an optional PDF page and a stance."""
+
+    id: str
+    page: int | None = None
+    stance: str | None = None
+
+
+@dataclass
+class Claim:
+    """One claim of an island report; the report text stays the position."""
+
+    id: str
+    text: str
+    status: str
+    evidence: list[Evidence] = field(default_factory=list)
+
+
+@dataclass
+class Revision:
+    """One update of an island: evidence and claim changes on a date."""
+
+    date: str
+    added: list[Evidence] = field(default_factory=list)
+    removed: list[Evidence] = field(default_factory=list)
+    claims: dict[str, list[str]] = field(default_factory=dict)
+
+
+@dataclass
 class Island:
     """One research island, as ``island.yaml`` describes it."""
 
@@ -82,6 +118,10 @@ class Island:
     review_every: int | None = None
     last_reviewed: str | None = None
     conclusion: str | None = None
+    as_of: str | None = None
+    builds_on: list[str] = field(default_factory=list)
+    claims: list[Claim] = field(default_factory=list)
+    revisions: list[Revision] = field(default_factory=list)
 
     @property
     def folder(self) -> str:
@@ -155,6 +195,46 @@ def island_to_dict(island: Island) -> dict[str, Any]:
         "conclusion": island.conclusion,
     }
     data |= {key: value for key, value in optional.items() if value is not None}
+    if island.as_of is not None:
+        data["as_of"] = island.as_of
+    if island.builds_on:
+        data["builds-on"] = list(island.builds_on)
+    if island.claims:
+        data["claims"] = [_claim_to_dict(c) for c in island.claims]
+    if island.revisions:
+        data["revisions"] = [_revision_to_dict(r) for r in island.revisions]
+    return data
+
+
+def _evidence_to_dict(item: Evidence) -> dict[str, Any]:
+    data: dict[str, Any] = {"id": item.id}
+    if item.page is not None:
+        data["page"] = item.page
+    if item.stance is not None:
+        data["stance"] = item.stance
+    return data
+
+
+def _claim_to_dict(claim: Claim) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": claim.id,
+        "text": claim.text,
+        "status": claim.status,
+    }
+    if claim.evidence:
+        data["evidence"] = [_evidence_to_dict(e) for e in claim.evidence]
+    return data
+
+
+def _revision_to_dict(revision: Revision) -> dict[str, Any]:
+    data: dict[str, Any] = {"date": revision.date}
+    if revision.added:
+        data["added"] = [_evidence_to_dict(e) for e in revision.added]
+    if revision.removed:
+        data["removed"] = [_evidence_to_dict(e) for e in revision.removed]
+    changes = {k: list(v) for k, v in revision.claims.items() if v}
+    if changes:
+        data["claims"] = changes
     return data
 
 
@@ -200,22 +280,30 @@ class _IslandReader:
     def add(self, at: str, message: str) -> None:
         self.problems.append(f"{self.where}: {at}: {message}")
 
-    def text(self, data: Mapping[str, Any], key: str) -> str:
+    def text(
+        self, data: Mapping[str, Any], key: str, at: str | None = None
+    ) -> str:
         value = data.get(key)
         if isinstance(value, str) and value.strip():
             return value
-        self.add(key, "must be a non-empty string")
+        self.add(at or key, "must be a non-empty string")
         return ""
 
     def choice(
-        self, data: Mapping[str, Any], key: str, allowed: Sequence[str]
+        self,
+        data: Mapping[str, Any],
+        key: str,
+        allowed: Sequence[str],
+        at: str | None = None,
     ) -> str:
-        value = self.text(data, key)
+        value = self.text(data, key, at)
         if value and value not in allowed:
-            self.add(key, f"'{value}' is not one of {', '.join(allowed)}")
+            self.add(at or key, f"'{value}' is not one of {', '.join(allowed)}")
         return value
 
-    def day(self, data: Mapping[str, Any], key: str) -> str | None:
+    def day(
+        self, data: Mapping[str, Any], key: str, at: str | None = None
+    ) -> str | None:
         value = data.get(key)
         if value is None:
             return None
@@ -229,7 +317,7 @@ class _IslandReader:
                 pass
             else:
                 return value
-        self.add(key, "must be a date 'YYYY-MM-DD'")
+        self.add(at or key, "must be a date 'YYYY-MM-DD'")
         return None
 
     def read(self, data: object, code: str) -> Island:
@@ -248,6 +336,10 @@ class _IslandReader:
             "review_every",
             "last_reviewed",
             "conclusion",
+            "as_of",
+            "builds-on",
+            "claims",
+            "revisions",
         }
         for key in data:
             if key not in known:
@@ -267,12 +359,173 @@ class _IslandReader:
             review_every=self.review_every(data.get("review_every")),
             last_reviewed=self.day(data, "last_reviewed"),
             conclusion=self.conclusion(data.get("conclusion")),
+            as_of=self.day(data, "as_of"),
+            builds_on=self.builds_on(data.get("builds-on"), code),
+            claims=self.claims(data.get("claims")),
+            revisions=self.revisions(data.get("revisions")),
         )
         if island.kind == "long" and island.review_every is None:
             self.add("review_every", "is required when kind is 'long'")
         if island.status == "concluded" and island.conclusion is None:
             self.add("conclusion", "is required when status is 'concluded'")
         return island
+
+    def builds_on(self, value: object, code: str) -> list[str]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            self.add("builds-on", "must be a list of island codes")
+            return []
+        result: list[str] = []
+        for index, item in enumerate(value):
+            at = f"builds-on[{index}]"
+            if not (isinstance(item, str) and is_island_code(item)):
+                self.add(at, "must be a short code of an island")
+            elif item == code:
+                self.add(at, "an island cannot build on itself")
+            elif item in result:
+                self.add(at, f"'{item}' is listed more than once")
+            else:
+                result.append(item)
+        return result
+
+    def evidence(
+        self, item: object, at: str, *, stance_required: bool
+    ) -> Evidence | None:
+        if not isinstance(item, dict):
+            self.add(at, "must be a mapping with 'id'")
+            return None
+        extra = set(item) - {"id", "page", "stance"}
+        if extra:
+            self.add(at, f"unknown fields {', '.join(sorted(extra))}")
+        cited = item.get("id")
+        if not (isinstance(cited, str) and VERSION_ID.fullmatch(cited)):
+            self.add(f"{at}.id", "must be a version ID such as 'v:code@label'")
+            return None
+        page = item.get("page")
+        if page is not None and (
+            isinstance(page, bool) or not isinstance(page, int) or page < 1
+        ):
+            self.add(f"{at}.page", "must be a page number from 1")
+            page = None
+        stance = item.get("stance")
+        if stance is None and not stance_required:
+            pass
+        elif stance not in STANCES:
+            shown = (
+                "must be one of for, against"
+                if stance is None
+                else (f"'{stance}' is not one of {', '.join(STANCES)}")
+            )
+            self.add(f"{at}.stance", shown)
+            stance = None
+        return Evidence(cited, page, stance)
+
+    def claim_id(self, value: object, at: str) -> str | None:
+        if isinstance(value, str) and CLAIM_ID.fullmatch(value):
+            return value
+        self.add(at, "must be a lower-case claim ID such as 'c1'")
+        return None
+
+    def evidence_list(
+        self, value: object, at: str, *, stance_required: bool
+    ) -> list[Evidence]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            self.add(at, "must be a list")
+            return []
+        found = (
+            self.evidence(
+                item, f"{at}[{index}]", stance_required=stance_required
+            )
+            for index, item in enumerate(value)
+        )
+        return [e for e in found if e is not None]
+
+    def claims(self, value: object) -> list[Claim]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            self.add("claims", "must be a list")
+            return []
+        result: list[Claim] = []
+        seen: set[str] = set()
+        for index, item in enumerate(value):
+            at = f"claims[{index}]"
+            if not isinstance(item, dict):
+                self.add(at, "must be a mapping")
+                continue
+            extra = set(item) - {"id", "text", "status", "evidence"}
+            if extra:
+                self.add(at, f"unknown fields {', '.join(sorted(extra))}")
+            claim_id = self.claim_id(item.get("id"), f"{at}.id")
+            if claim_id is not None:
+                if claim_id in seen:
+                    self.add(f"{at}.id", f"'{claim_id}' is used more than once")
+                seen.add(claim_id)
+            status = self.choice(item, "status", CLAIM_STATUSES, f"{at}.status")
+            text = self.text(item, "text", f"{at}.text")
+            evidence = self.evidence_list(
+                item.get("evidence"), f"{at}.evidence", stance_required=True
+            )
+            if claim_id is not None:
+                result.append(Claim(claim_id, text, status, evidence))
+        return result
+
+    def revisions(self, value: object) -> list[Revision]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            self.add("revisions", "must be a list")
+            return []
+        result: list[Revision] = []
+        for index, item in enumerate(value):
+            at = f"revisions[{index}]"
+            if not isinstance(item, dict):
+                self.add(at, "must be a mapping")
+                continue
+            extra = set(item) - {"date", "added", "removed", "claims"}
+            if extra:
+                self.add(at, f"unknown fields {', '.join(sorted(extra))}")
+            when = self.day(item, "date", f"{at}.date")
+            if when is None and "date" not in item:
+                self.add(f"{at}.date", "must be a date 'YYYY-MM-DD'")
+            revision = Revision(
+                date=when or "",
+                added=self.evidence_list(
+                    item.get("added"), f"{at}.added", stance_required=False
+                ),
+                removed=self.evidence_list(
+                    item.get("removed"), f"{at}.removed", stance_required=False
+                ),
+                claims=self.claim_changes(item.get("claims"), f"{at}.claims"),
+            )
+            result.append(revision)
+        return result
+
+    def claim_changes(self, value: object, at: str) -> dict[str, list[str]]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            self.add(at, "must be a mapping of added, changed, withdrawn")
+            return {}
+        extra = set(value) - set(CLAIM_CHANGES)
+        if extra:
+            self.add(at, f"unknown fields {', '.join(sorted(extra))}")
+        result: dict[str, list[str]] = {}
+        for key in CLAIM_CHANGES:
+            ids = value.get(key)
+            if ids is None:
+                continue
+            if not isinstance(ids, list):
+                self.add(f"{at}.{key}", "must be a list of claim IDs")
+                continue
+            checked = (
+                self.claim_id(i, f"{at}.{key}[{n}]") for n, i in enumerate(ids)
+            )
+            result[key] = [i for i in checked if i is not None]
+        return result
 
     def sources(self, value: object) -> list[IslandSource]:
         if value is None:
@@ -712,6 +965,10 @@ class IslandHeader:
     review_every: int | None
     last_reviewed: str | None
     conclusion: str | None
+    as_of: str | None = None
+    builds_on: list[str] = field(default_factory=list)
+    claims: list[Claim] = field(default_factory=list)
+    revisions: list[Revision] = field(default_factory=list)
 
 
 @dataclass
@@ -806,6 +1063,10 @@ def show_island(
         conclusion=f"{island.folder}/{island.conclusion}"
         if island.conclusion is not None
         else None,
+        as_of=island.as_of,
+        builds_on=list(island.builds_on),
+        claims=list(island.claims),
+        revisions=list(island.revisions),
     )
     return IslandView(header, rows, queue, citations, progress, tree)
 
