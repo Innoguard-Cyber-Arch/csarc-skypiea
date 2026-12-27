@@ -1,9 +1,9 @@
 # 空島是研究報告：大地上的文獻與筆記、天空中的島，以及個人與團體混合
 
-- **狀態：**Proposed
+- **狀態：**Proposed（決定 1 至 4 的資料模型與決定 14、15 的本機部分已由 Milestone 9 出貨，其餘仍是建議；維護者尚未把整份 ADR 改為 Accepted）
 - **日期：**2026-12-26
 - **來源 Issue：**[Issue #112](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/112)
-- **實作 PR：**[PR #113](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/113)（只有文件；實作要另開 Milestone）
+- **實作 PR：**[PR #113](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/113)（只有文件）；實作：Milestone 9（[#137](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/137)）在 v0.7.0 出貨，PR [#143](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/143)、[#144](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/144)、[#145](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/145)、[#146](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/146)、[#147](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/147)
 - **關係：**修訂 [research-islands-and-local-gui](research-islands-and-local-gui.md) 的決定 1 與 4；補充 [workspaces](workspaces.md) 的決定 3、4 與 [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md)。不改變工作區的隔離規則、分級，也不改變本機 GUI 與 Three.js 的決定。
 
 ## 問題與限制
@@ -98,15 +98,15 @@
     - 本機啟動讀取本機內容，不需要登入，也不需要身分檔案。執行本機工具不要求身分。
     - 網頁登入（需要身分的部分）另開 Milestone，在本機版完成之後（公開 demo 與登入服務的設計見 [hosted-service-and-public-demo](hosted-service-and-public-demo.md)）。身分的來源與保存位置、個人內容在網頁模式如何隔離、團體內容如何同步到本機，留在那個 Milestone 決定，並先寫威脅模型。
     - 團體內容與個人內容的呈現規則（決定 5、6）在本機模式就要成立，之後網頁模式沿用同一套規則。
-14. **擁有者就是工作區，設定可以同時掛載多個。**（建議，待確認。）
+14. **擁有者就是工作區，設定可以同時掛載多個。**（Milestone 9 已在命令列出貨；GUI 的掛載在之後的 Milestone 出貨。）
     - 不新增「擁有者」概念：團體是一個 repo 形式的工作區，個人是一個本機資料夾形式的工作區，沿用 [workspaces](workspaces.md) 的決定 3、4、5、6。
-    - `config.toml` 的 `default_workspace`（單一）擴成可以列出一組預設掛載的工作區；指令與 GUI 也接受重複的 `--workspace`。掛載只代表一起看，仍受預設拒絕與政策限制。
-    - 寫入一定指定目標工作區；掛載了多個工作區時，沒指定目標的寫入指令拒絕執行，不猜。
-    - 個人資料夾不要求是 git repo；沒有 git 時，舊版本報告只保留修訂紀錄（見 Unresolved 1）。
-15. **主題樹是擁有者自己的一個檔案。**（建議，待確認。依決定 3b。）
-    - 每個工作區的根目錄可以有 `topics.yaml`：`topics:` 是樹（每個節點有 `id`、`name`、選填 `children`），`assign:` 是卡 ID 對主題 `id` 清單的對應。卡不指定主題時，在環形大道。
-    - 個人使用團體的分類：個人在自己的 `topics.yaml` 用 `uses: <工作區>` 引用團體的樹（唯讀）；個人對團體的卡的歸類，寫在個人自己的 `assign:`，不改團體的檔案。要改團體的分類，另外提交給那個團體的 repo。
-    - 大地版面（決定 3a）依選定的 `topics.yaml` 推導，每個檔案各自穩定。現行島的 `sources` 裡的 `topic` 是遷移來源。
+    - 出貨的做法：`config.toml` 新增 `default_workspaces`（列出一組預設掛載的工作區），保留原本的 `default_workspace`；兩者不能同時設定，同時設定是設定錯誤。指令接受重複的 `--workspace`。掛載只代表一起看，仍受預設拒絕與政策限制。v0.7.0 的 GUI 還不能掛載多個工作區，之後的 Milestone 才加。
+    - 已出貨：寫入一定指定目標工作區；掛載了多個工作區時，寫入指令要用 `--target <工作區>`，沒指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。
+    - 已出貨：工作區可以用 `path` 指向本機資料夾，不要求是 git repo。沒有 git 時，舊版本報告只保留修訂紀錄，是否要求個人資料夾用 git 仍未決（Unresolved 1）。
+15. **主題樹是擁有者自己的一個檔案。**（依決定 3b。Milestone 9 出貨檔案的載入與驗證；大地版面和 `uses` 的讀取沒有在 Milestone 9 出貨。）
+    - 已出貨：每個工作區的根目錄可以有 `topics.yaml`：`topics:` 是樹（每個節點有 `id`、`name`、選填 `children`，最多 6 層），`assign:` 是卡 ID 對主題 `id` 清單的對應。`topics` 指令列出樹，`check` 驗證它（重複 `id`、不存在的卡、不在樹裡的主題、成環、太深都是錯誤）；沒有這個檔案的工作區照常通過。沒有歸類的卡是未分類。
+    - 個人使用團體的分類：個人在自己的 `topics.yaml` 用 `uses: <工作區>` 引用團體的樹（唯讀）；個人對團體的卡的歸類，寫在個人自己的 `assign:`，不改團體的檔案。要改團體的分類，另外提交給那個團體的 repo。沒出貨的部分：v0.7.0 只讀 `uses` 欄位，`check` 對它發出警告；實際讀取另一個工作區的樹（要兩邊政策都允許）在之後才做。
+    - 大地版面（決定 3a）依選定的 `topics.yaml` 推導，每個檔案各自穩定。這一點沒有在 Milestone 9 出貨；v0.7.0 的版面還沒有讀 `topics.yaml`。現行島的 `sources` 裡的 `topic` 是遷移來源。
 16. **分享的單位與撤回沿用交換層。**（建議，待確認。）
     - 分享單位：一張卡、一份筆記或一座島，每次明確指定，預設不分享。分享卡只給清單（ID、書目、雜湊、分級），不給檔案；筆記與島依 [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md) 的決定 3，另外許可並由人確認。
     - 分享島時，給的是報告、主張與它引用的卡與筆記的 ID；對方要取得被引用的卡與筆記，要另外許可。
@@ -118,7 +118,7 @@ ownership 與驗證：索引層與資料模型的維護者負責。測試要涵�
 ## Unresolved
 
 1. 個人資料夾不一定有版本控制。島持續長大時，舊時間點的報告全文靠 git 歷史保留；個人資料夾沒有 git 時，要不要要求個人資料夾也用 git，或只保留修訂紀錄、不保留舊全文。
-2. 現有內容的搬移：內容 repo 已依現行決定 4 建了主題島，並有筆記放在島資料夾裡。要搬回 `notes/`，還是保留相容？
+2. （已由 Milestone 9 回答，v0.7.0。）現有內容的搬移：筆記放在 `notes/` 或 `projects/`，島用 `notes:` 只引用；島資料夾 `islands/<島代號>/*.md` 的舊位置再讀一個版本，`check` 對每一份發出警告。沒有自動搬移指令，手動搬、用 git 保留歷史。舊位置何時移除，留待下一個版本決定。
 3. 跨擁有者引用時，引用目標被擁有者移除或改分級，引用方看到什麼？
 4. MCP 的工具清單、寫入是否需要人工確認。
 5. 文獻資料庫的角色：只是可重建的衍生索引（來源卡永遠是依據，資料庫壞了就重建），還是個人資料夾以它為主？資料庫放哪裡（本機、每個擁有者各一個，或可以放進 store），以及 schema 的範圍（作品、版本、檔案、引用、標籤、島）。
