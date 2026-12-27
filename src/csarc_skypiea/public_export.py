@@ -59,7 +59,7 @@ from csarc_skypiea.layout import (
 )
 from csarc_skypiea.notes import Note, load_notes
 from csarc_skypiea.public_filter import FilterResult, public_filter
-from csarc_skypiea.sky import workspace_sky
+from csarc_skypiea.sky import build_sky
 
 MANIFEST = "export-manifest.json"
 MANIFEST_SCHEMA = 1
@@ -158,14 +158,10 @@ def build_files(
     ok_islands = [i for i in islands if ("island", i.code) in allowed]
     originals = {d.id for d in result.allowed if d.kind == "original"}
     land = workspace_land(root, workspace, [])
-    sky = workspace_sky(root, workspace, [], land=land)
+    public = public_land(land, {c.id for c in ok_cards}, ok_notes)
     files_: dict[str, bytes] = {
-        "data/land.json": text(
-            public_land(land, {c.id for c in ok_cards}, ok_notes)
-        ),
-        "data/sky.json": text(
-            public_sky(sky, {i.code for i in ok_islands}, ok_cards)
-        ),
+        "data/land.json": text(public),
+        "data/sky.json": text(public_sky(ok_islands, ok_notes, public)),
     }
     for card in ok_cards:
         files_[f"data/cards/{part(card.id)}.json"] = text(
@@ -254,6 +250,7 @@ def public_land(
         )
     ]
     roads = trimmed_roads(land["roads"], houses)
+    topics, roads, houses = keep_topics(land["topics"], roads, houses)
     ring = land["ring_road"]
     reach = max(
         [ring + ROAD / 2]
@@ -269,10 +266,51 @@ def public_land(
         "max_level": "public",
         "level": "public" if houses else None,
         "radius": _round(reach + COAST),
-        "topics": land["topics"],
+        "topics": topics,
         "roads": roads,
         "houses": houses,
     }
+
+
+def keep_topics(
+    topics: Sequence[Mapping[str, Any]],
+    roads: Sequence[dict[str, Any]],
+    houses: Sequence[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Drop the topics without an allowed card, and number the rest again.
+
+    A topic stays when an allowed house is in it or in a topic below it, so
+    the parent of a kept topic stays too. Topic numbers are indexes into the
+    list, so the topics, roads and houses all take the new numbers.
+    """
+    parent = {i: t["parent"] for i, t in enumerate(topics)}
+    kept: set[int] = set()
+    for house in houses:
+        found = house["topic"]
+        while found is not None and found not in kept:
+            kept.add(found)
+            found = parent[found]
+    number = {old: new for new, old in enumerate(sorted(kept))}
+
+    def renumber(old: int | None) -> int | None:
+        return None if old is None else number[old]
+
+    return (
+        [
+            {**topics[old], "parent": renumber(topics[old]["parent"])}
+            for old in sorted(kept)
+        ],
+        [
+            {
+                **r,
+                "topic": number[r["topic"]],
+                "parent": renumber(r["parent"]),
+            }
+            for r in roads
+            if r["topic"] in kept
+        ],
+        [{**h, "topic": renumber(h["topic"])} for h in houses],
+    )
 
 
 def _end_radius(road: Mapping[str, Any]) -> float:
@@ -306,28 +344,22 @@ def trimmed_roads(
 
 
 def public_sky(
-    sky: Mapping[str, Any], codes: set[str], cards: Sequence[SourceCard]
+    islands: Sequence[Island], notes: Sequence[Note], land: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Return the sky with only the allowed islands, none moved."""
-    keep = {c.id for c in cards}
-    islands = [
-        {
-            **i,
-            "cards": [c for c in i["cards"] if c["id"] in keep or c["missing"]],
-        }
-        for i in sky["islands"]
-        if i["code"] in codes
-    ]
-    return {
-        **{k: sky[k] for k in ("schema", "kind", "as_of")},
-        "workspace": PUBLIC_NAME,
-        "islands": islands,
-        "bridges": [
-            b
-            for b in sky["bridges"]
-            if b["newer"] in codes and b["older"] in codes
-        ],
-    }
+    """Return the sky of the allowed islands over the public land.
+
+    The sky is drawn again from the allowed islands, notes and houses only,
+    with the radius of the public land. A rejected card or island therefore
+    cannot move a public island.
+    """
+    places = {h["id"]: (h["x"], h["z"]) for h in land["houses"]}
+    return build_sky(
+        islands,
+        notes,
+        places,
+        workspace=PUBLIC_NAME,
+        radius=land["radius"],
+    )
 
 
 def card_data(

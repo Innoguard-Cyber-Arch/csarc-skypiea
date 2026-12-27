@@ -14,9 +14,16 @@ import yaml
 
 from csarc_skypiea.cards import SourceCard
 from csarc_skypiea.cli import main
+from csarc_skypiea.islands import Island, IslandSource
 from csarc_skypiea.land import build_land, workspace_land
 from csarc_skypiea.net import Response
-from csarc_skypiea.public_export import MANIFEST, public_land
+from csarc_skypiea.public_export import (
+    MANIFEST,
+    keep_topics,
+    public_land,
+    public_sky,
+    text,
+)
 from csarc_skypiea.topics import Topic, TopicTree
 
 FRONT = '---\nclassification: "public"\ntlp: "TLP:CLEAR"\n---\n'
@@ -586,3 +593,163 @@ def test_road_and_radius_stop_at_the_last_allowed_house() -> None:
     assert public == expected
     assert public["radius"] == alone["radius"]
     assert public["roads"] == alone["roads"]
+
+
+def _island(code: str, source: str) -> Island:
+    return Island(
+        code=code,
+        title="Fake Island",
+        question="Why?",
+        kind="once",
+        status="active",
+        created="2026-12-01",
+        sources=[IslandSource(source)],
+    )
+
+
+def test_sky_ignores_rejected_far_cards() -> None:
+    """The public sky is drawn from allowed items, not from the full land."""
+    cards = _many_cards(400)
+    kept = cards[:200]
+    ids = {c.id for c in kept}
+    islands = [_island("one", "w:c0000"), _island("two", "w:c0100")]
+    with_far = public_land(_land(cards), ids, [])
+    without = public_land(_land(kept), ids, [])
+    assert with_far == without
+    assert text(public_sky(islands, [], with_far)) == text(
+        public_sky(islands, [], without)
+    )
+    # The full land is wider, so a sky drawn over it would differ.
+    assert _land(cards)["radius"] > with_far["radius"]
+    full = public_sky(islands, [], _land(cards))
+    assert text(full) != text(public_sky(islands, [], with_far))
+
+
+@pytest.mark.usefixtures("example_config")
+def test_sky_is_the_same_without_rejected_items(
+    repo: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / "other-repo"
+    fill(other, with_hidden=False)
+    for name in ("leaky", "private", "broken"):
+        shutil_rmtree(other / "islands" / name)
+    (other / "notes" / "leaky.md").unlink()
+    first, second = tmp_path / "a", tmp_path / "b"
+    assert export(repo, first)[0] == 0
+    assert run(other, "export-public", "--out", str(second))[0] == 0
+    assert (first / "data/sky.json").read_bytes() == (
+        second / "data/sky.json"
+    ).read_bytes()
+
+
+@pytest.mark.usefixtures("example_config")
+def test_topic_with_only_rejected_cards_is_dropped(
+    repo: Path, tmp_path: Path
+) -> None:
+    write(
+        repo / "topics.yaml",
+        yaml.safe_dump(
+            {
+                "topics": [
+                    {"id": "lonelytopic", "name": "Lonely Hidden Name"},
+                    {"id": "livetopic", "name": "Live Name"},
+                ],
+                "assign": {
+                    "w:hidden": ["lonelytopic"],
+                    "w:secret": ["lonelytopic"],
+                    "w:ok": ["livetopic"],
+                },
+            }
+        ),
+    )
+    out = tmp_path / "site"
+    status, _, err = export(repo, out)
+    assert status == 0, err
+    for name, data in tree(out).items():
+        body = data.decode("utf-8", errors="ignore")
+        assert "lonelytopic" not in body, name
+        assert "Lonely Hidden Name" not in body, name
+    land = land_of(out)
+    assert [t["id"] for t in land["topics"]] == ["livetopic"]
+    assert [r["topic"] for r in land["roads"]] == [0]
+    topics = {h["id"]: h["topic"] for h in land["houses"]}
+    assert topics == {"w:ok": 0, "w:two": None}
+
+
+def test_kept_topics_are_numbered_again() -> None:
+    topics = [
+        {"id": "dead", "parent": None},
+        {"id": "live", "parent": None},
+        {"id": "sub", "parent": 1},
+        {"id": "deadsub", "parent": 1},
+    ]
+    roads = [
+        {"topic": i, "parent": t["parent"], "points": [[0, 0], [1, 0]]}
+        for i, t in enumerate(topics)
+    ]
+    houses = [{"id": "w:a", "topic": 2}, {"id": "w:b", "topic": None}]
+    kept, new_roads, new_houses = keep_topics(topics, roads, houses)
+    assert kept == [
+        {"id": "live", "parent": None},
+        {"id": "sub", "parent": 0},
+    ]
+    assert [(r["topic"], r["parent"]) for r in new_roads] == [
+        (0, None),
+        (1, 0),
+    ]
+    assert [h["topic"] for h in new_houses] == [1, None]
+
+
+def _crowd(root: Path, rejected: int) -> None:
+    for n in range(20):
+        write(
+            root / "sources" / f"a{n:03d}.yaml",
+            card_yaml(f"a{n:03d}", f"Open Title {n}"),
+        )
+    for n in range(rejected):
+        write(
+            root / "sources" / f"r{n:03d}.yaml",
+            card_yaml(
+                f"r{n:03d}",
+                f"Rejected Title {n}",
+                added="2026-12-20",
+                classification="secret",
+                tlp="TLP:RED",
+            ),
+        )
+    write(
+        root / "topics.yaml",
+        yaml.safe_dump(
+            {
+                "topics": [{"id": "far", "name": "Far Topic"}],
+                "assign": {f"w:r{n:03d}": ["far"] for n in range(rejected)},
+            }
+        ),
+    )
+    write(root / "notes" / "open.md", FRONT + "A claim [@w:a000].\n")
+    for code, source in (("one", "w:a000"), ("two", "w:a005")):
+        write(
+            root / "islands" / code / "island.yaml",
+            island_yaml(
+                f"Island {code}", [source], notes=["notes/open.md"], public=True
+            ),
+        )
+
+
+@pytest.mark.usefixtures("example_config")
+def test_export_of_a_crowded_land_ignores_far_rejected_cards(
+    tmp_path: Path,
+) -> None:
+    from csarc_skypiea.config import load_config
+
+    crowded, plain = tmp_path / "crowded", tmp_path / "plain"
+    _crowd(crowded, 1500)
+    _crowd(plain, 0)
+    workspace = load_config().select_workspace()
+    wide = workspace_land(crowded, workspace, [])["radius"]
+    assert wide > workspace_land(plain, workspace, [])["radius"]
+    first, second = tmp_path / "a", tmp_path / "b"
+    assert export(crowded, first)[0] == 0
+    assert export(plain, second)[0] == 0
+    for name in ("data/sky.json", "data/land.json"):
+        assert (first / name).read_bytes() == (second / name).read_bytes()
