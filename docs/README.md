@@ -43,7 +43,7 @@
 2. 團隊工作區能開放哪些項目給其他工作區：預設不行。開放哪些、誰批准，由各擁有者決定。
 3. 網頁擷取要不要送外部存證（例如 Wayback Machine）：送出就公開了。
 4. 團隊的 rag 服務搬到獨立 repo 的時程。
-5. 空島報告模型的未決問題（個人資料夾的舊版本保留、文獻資料庫範圍、重新命名模組範圍、提供與撤回）：見 [research-islands-as-reports](adr/research-islands-as-reports.md) 的 Unresolved。
+5. 空島報告模型的未決問題（個人資料夾的舊版本保留、文獻資料庫範圍、重新命名模組範圍、主題樹細節）：見 [research-islands-as-reports](adr/research-islands-as-reports.md) 的 Unresolved。
 
 ## 其他入口
 

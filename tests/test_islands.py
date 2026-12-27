@@ -1037,22 +1037,25 @@ def test_readme_documents_every_island_action() -> None:
 # #138: as_of, revisions, claims, and builds-on (research-islands-as-reports
 # decisions 2, 2a, 2b, 3). Every new field is optional.
 
+CLAIMS: list[dict[str, Any]] = [
+    {
+        "id": "c1",
+        "text": "Injection works through retrieved text.",
+        "status": "supported",
+        "evidence": [
+            {"id": "v:alpha-2024@published", "page": 2, "stance": "for"},
+            {"id": "v:beta-2024@published", "stance": "against"},
+        ],
+    },
+    {"id": "c2", "text": "Filters are enough.", "status": "open"},
+]
+
+
 REPORT = BASE | {
     "sources": ["w:alpha-2024"],
     "as_of": "2026-12-20",
     "builds-on": ["base"],
-    "claims": [
-        {
-            "id": "c1",
-            "text": "Injection works through retrieved text.",
-            "status": "supported",
-            "evidence": [
-                {"id": "v:alpha-2024@published", "page": 2, "stance": "for"},
-                {"id": "v:beta-2024@published", "stance": "against"},
-            ],
-        },
-        {"id": "c2", "text": "Filters are enough.", "status": "open"},
-    ],
+    "claims": CLAIMS,
     "revisions": [
         {
             "date": "2026-12-10",
@@ -1232,9 +1235,9 @@ def test_evidence_with_missing_version_is_refused(
     cli: Run, notes: Path
 ) -> None:
     report_island(notes)
-    claim = dict(REPORT["claims"][1])
+    claim = dict(CLAIMS[1])
     claim["evidence"] = [{"id": "v:alpha-2024@preprint", "stance": "for"}]
-    write_island(notes, "pi", REPORT | {"claims": [REPORT["claims"][0], claim]})
+    write_island(notes, "pi", REPORT | {"claims": [CLAIMS[0], claim]})
     status, _, err = check_lines(cli)
     assert status == 1
     assert (
@@ -1246,7 +1249,7 @@ def test_evidence_with_missing_version_is_refused(
 
 def test_evidence_with_missing_card_is_refused(cli: Run, notes: Path) -> None:
     report_island(notes)
-    claim = dict(REPORT["claims"][1])
+    claim = dict(CLAIMS[1])
     claim["evidence"] = [{"id": "v:ghost-2024@published", "stance": "for"}]
     write_island(notes, "pi", REPORT | {"claims": [claim]})
     status, _, err = check_lines(cli)
