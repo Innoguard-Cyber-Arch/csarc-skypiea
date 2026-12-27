@@ -1,0 +1,15 @@
+{
+  "_comment": "low_risk_prefixes: directories whose files are low risk. low_risk_paths: single files, by full path (no directory, no wildcard). Prefixes never override the governance files (.csarc/config.yml, .csarc/risk-paths.json, .github/workflows, .githooks/, CODEOWNERS, security); to allow one config file, list its full path in low_risk_paths. Read from the target branch.",
+  "high_risk_tokens": [
+    ".csarc/config.yml",
+    ".csarc/risk-paths.json",
+    ".csarc/vendor/",
+    ".githooks/",
+    ".github/workflows",
+    "changelog",
+    "codeowners",
+    "security"
+  ],
+  "low_risk_prefixes": [],
+  "low_risk_paths": []
+}

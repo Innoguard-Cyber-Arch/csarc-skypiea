@@ -7,16 +7,31 @@ root="$(git rev-parse --show-toplevel)"
 cd "$root"
 base="${CSARC_CI_BASE:-main}"
 base="${base#refs/heads/}"
-base_ref=""
-for candidate in "refs/remotes/origin/$base" "refs/heads/$base"; do
-  if git rev-parse --verify --quiet "$candidate^{commit}" >/dev/null; then
-    base_ref="$candidate"
-    break
-  fi
-done
+find_base_ref() {
+  base_ref=""
+  local candidate
+  for candidate in "refs/remotes/origin/$base" "refs/heads/$base"; do
+    if git rev-parse --verify --quiet "$candidate^{commit}" >/dev/null; then
+      base_ref="$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+if ! find_base_ref; then
+  # A hosted checkout is shallow and has no base branch. The repository is
+  # public, so an unauthenticated fetch works; no token is used here.
+  git fetch --no-tags origin "+refs/heads/$base:refs/remotes/origin/$base" >/dev/null 2>&1 || true
+  find_base_ref || true
+fi
 if [[ -z "$base_ref" ]]; then
   echo "ERROR: Scrub gate failed: base '$base' is unknown. Run 'git fetch origin $base' or set CSARC_CI_BASE." >&2
   exit 1
+fi
+if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]] \
+  && ! git merge-base "$base_ref" HEAD >/dev/null 2>&1; then
+  # Deepen until the two histories meet.
+  git fetch --no-tags --unshallow origin >/dev/null 2>&1 || true
 fi
 merge_base="$(git merge-base "$base_ref" HEAD)"
 python3 scripts/scrub_gate.py --base "$merge_base"

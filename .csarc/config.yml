@@ -1,22 +1,24 @@
 # CSARC repository settings (SPEC-009 schema 2). Change them only through csarc update --data KEY=VALUE.
-_commit: 91685a4753a37e7573a231971b869a22d78608cd
+_commit: 8918f0091dacddf5531999b90cad6a88586eac55
 _src_path: https://github.com/Innoguard-Cyber-Arch/csarc-repo-template.git
 backup_owner: ''
 code_owner: ''
 container: false
-copilot_review: allowed
-coverage_mode: diff
+copilot_review: 'off'
+coverage_mode: global
 coverage_threshold: 80
 documentation_languages: zh-tw+en
 documentation_mode: content-only
-enable_codeql: true
+enable_codeql: false
 github_project_url: ''
 governance_mode: managed
 languages:
 - python
-lifecycle:
-- issues
-- milestones
+lifecycle: []
+merge_check:
+  path: .csarc/vendor/csarc-merge-check-v0.1.0.tar.gz
+  sha256: e1d6c380e687abaa0f474dc12b7e0df54486ba680be72a94ad41e5c71a5e3dc8
+  tag: v0.138.1
 owner_team: Innoguard-Cyber-Arch/dev
 product:
   icon: toolbox
@@ -30,10 +32,16 @@ project_verification_hook: ''
 python_floor: latest
 release_ownership: verification-only
 release_trigger: main
-scheduled_checks:
-- governance-drift
-- dependency-scan
+required_checks:
+- verify
+- pr-policy
+- merge-check
+roster_snapshot:
+  path: roster/snapshot.json
+  sha256: c8da5962d77398113146824aa58aefd839a50104d03d08f1138f830852aecd97
+scheduled_checks: []
 schema_version: 2
+sdlc_profile: base
 security_reporting_channel: mailto:justyn.jt.chen@tw.ey.com
 template_track: none
 verification_mode_private: hosted

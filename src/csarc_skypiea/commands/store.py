@@ -580,4 +580,5 @@ COMMAND = Command(
     help="add, verify, and read files in the content stores",
     configure=configure,
     run=run,
+    writes=lambda args: args.action in ("put", "mirror"),
 )

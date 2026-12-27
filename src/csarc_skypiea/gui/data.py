@@ -7,12 +7,16 @@ Each method returns the document that a CLI command prints with
 Method                 Same document as
 =====================  ==================================================
 ``workspace()``        ``workspace --json``
+``topics()``           ``topics --json``
 ``islands()``          ``island list --all --json``
+``stale()``            ``island stale --json``
 ``island(code)``       ``island show CODE --json``
 ``inventory(code)``    ``inventory [--island CODE] --json``
 ``queue(code)``        ``queue [--island CODE] --json``
 ``check()``            ``check --json``
 ``layout()``           ``layout --all``
+``land()``             ``layout --land``
+``sky(as_of)``         ``layout --sky [--as-of ISLAND@REVISION]``
 =====================  ==================================================
 
 So the GUI shows what the CLI shows, with the same level rules. Only
@@ -22,7 +26,7 @@ git.
 """
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +34,7 @@ from typing import Any
 from csarc_skypiea.cards import CardRepository, FileRecord
 from csarc_skypiea.collect import utc_now
 from csarc_skypiea.commands.base import DataclassInstance, json_document
+from csarc_skypiea.commands.islands import stale_document
 from csarc_skypiea.commands.notes import check_result, inventory
 from csarc_skypiea.commands.sources import manual_queue
 from csarc_skypiea.commands.workspace import workspace_info
@@ -43,8 +48,10 @@ from csarc_skypiea.islands import (
     show_island,
     visible_cards,
 )
+from csarc_skypiea.land import workspace_land
 from csarc_skypiea.layout import workspace_layout
 from csarc_skypiea.notes import load_notes
+from csarc_skypiea.sky import workspace_sky
 from csarc_skypiea.store import (
     ContentStore,
     StoreUnavailableError,
@@ -52,6 +59,7 @@ from csarc_skypiea.store import (
 )
 from csarc_skypiea.store.addressing import parse_digest
 from csarc_skypiea.store.cache import BlobCache, local_copy
+from csarc_skypiea.topics import load_topics, resolve_topics, topics_view
 
 PDF = "application/pdf"
 
@@ -176,10 +184,25 @@ class GuiData:
         """Return the document of ``workspace --json``."""
         return self._document(workspace_info(self.config, self.workspace))
 
+    def topics(self) -> dict[str, Any]:
+        """Return the document of ``topics --json``."""
+        tree = load_topics(self.notes)
+        cards = CardRepository(self.notes).load_valid()[0]
+        view = topics_view(
+            None if tree is None else resolve_topics(tree, None),
+            [card.id for card in cards],
+        )
+        return self._document(view)
+
     def islands(self) -> dict[str, Any]:
         """Return the document of ``island list --all --json``."""
         islands, _ = IslandRepository(self.notes).load_valid()
         result = list_islands(islands, utc_now().date(), include_archived=True)
+        return self._document(result)
+
+    def stale(self) -> dict[str, Any]:
+        """Return the document of ``island stale --json``."""
+        result = stale_document(IslandRepository(self.notes), self.notes, None)
         return self._document(result)
 
     def island(self, code: str) -> dict[str, Any]:
@@ -229,11 +252,40 @@ class GuiData:
         )
         return self._document(result)
 
-    def layout(self) -> dict[str, Any]:
-        """Return the document of ``layout --all``."""
+    def layout(self, as_of: str | None = None) -> dict[str, Any]:
+        """Return the document of ``layout --all``.
+
+        Raises:
+            NotFoundError: ``as_of`` is given. ``layout --as-of`` is not
+                part of the library yet; the panel then shows a fallback.
+        """
+        if as_of is not None:
+            raise NotFoundError(as_of)
         return workspace_layout(
             self.notes, self.workspace, self.stores, include_archived=True
         )
+
+    def land(self) -> dict[str, Any]:
+        """Return the document of ``layout --land``."""
+        return workspace_land(self.notes, self.workspace, self.stores)
+
+    def sky(
+        self, as_of: str | None = None, land: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Return the document of ``layout --sky [--as-of ...]``.
+
+        ``land`` is the land of another topic tree, so that the islands float
+        over the land that is drawn.
+
+        Raises:
+            NotFoundError: ``as_of`` does not name a revision of an island.
+        """
+        try:
+            return workspace_sky(
+                self.notes, self.workspace, self.stores, as_of=as_of, land=land
+            )
+        except ValueError as error:
+            raise NotFoundError(as_of or "") from error
 
     def card(self, card_id: str) -> dict[str, Any] | None:
         """Return the detail document of one card, or None if it is unknown."""

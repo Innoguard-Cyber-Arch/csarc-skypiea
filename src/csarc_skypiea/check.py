@@ -10,14 +10,28 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from csarc_skypiea.cards import (
+    NEEDS_BASIS,
+    DistributionBasis,
     SourceCard,
     Version,
     normalize_title,
 )
 from csarc_skypiea.config import TLP_LABELS
-from csarc_skypiea.islands import ISLAND_FILE, Island, topic_paths
+from csarc_skypiea.islands import (
+    ISLAND_FILE,
+    Evidence,
+    Island,
+    resolve_conclusion,
+    topic_paths,
+)
 from csarc_skypiea.notes import Note
 from csarc_skypiea.store import ContentStore
+from csarc_skypiea.topics import (
+    TOPICS_FILE,
+    TopicTree,
+    UsesResolver,
+    validate_topics,
+)
 
 STORE_MODES = ("error", "warn", "skip")
 UNLABELED_TLP = "TLP:RED"
@@ -58,6 +72,8 @@ def check(
     problems: Sequence[str] = (),
     warn_uncited: bool = False,
     islands: Sequence[Island] = (),
+    topics: TopicTree | None = None,
+    uses_resolver: UsesResolver | None = None,
 ) -> Report:
     """Check cards, notes, citations, labels, and stored files.
 
@@ -71,12 +87,20 @@ def check(
         problems: Problems already found while loading cards and notes.
         warn_uncited: Warn about each paragraph that has no citation.
         islands: The valid research islands. Their notes are in ``notes``.
+        topics: The topic tree of the workspace, or None without a
+            ``topics.yaml``.
+        uses_resolver: Returns the tree of the workspace that ``uses``
+            names; without it, ``uses`` is reported as a warning.
     """
     report = Report(errors=list(problems))
     _check_cards(cards, levels, report)
     _check_duplicates(cards, report)
     _check_notes(cards, notes, levels, stores, report)
     _check_islands(cards, notes, islands, report)
+    if topics is not None:
+        _check_topics(cards, topics, uses_resolver, report)
+    page_stores = () if store_mode == "skip" else stores
+    _check_island_reports(cards, islands, page_stores, report)
     if store_mode != "skip":
         _check_files(cards, stores, store_mode, report)
     if warn_uncited:
@@ -86,6 +110,22 @@ def check(
             for line in note.uncited
         )
     return report
+
+
+def _check_topics(
+    cards: Sequence[SourceCard],
+    topics: TopicTree,
+    resolver: UsesResolver | None,
+    report: Report,
+) -> None:
+    report.errors.extend(
+        validate_topics(topics, {card.id for card in cards}, resolver)
+    )
+    if topics.uses is not None and resolver is None:
+        report.warnings.append(
+            f"{TOPICS_FILE}: uses: workspace '{topics.uses}' is not read "
+            "here, so topic IDs from it are not checked"
+        )
 
 
 def _check_cards(
@@ -105,6 +145,7 @@ def _check_cards(
             report.errors.append(
                 f"{where}: status: '{card.status}' needs at least one file"
             )
+        _check_distribution(card, where, report)
         for pair in sorted(card.identity()):
             other = owners.setdefault(pair, card.id)
             if other != card.id:
@@ -113,6 +154,20 @@ def _check_cards(
                     f"{where}: identifiers: {kind} '{value}' is also on "
                     f"'{other}'; merge the cards by hand"
                 )
+
+
+def _check_distribution(card: SourceCard, where: str, report: Report) -> None:
+    for version in card.versions:
+        value = version.effective_distribution
+        if value not in NEEDS_BASIS:
+            continue
+        basis = version.distribution_basis or DistributionBasis()
+        if missing := basis.missing(value):
+            report.errors.append(
+                f"{where}: version '{version.label}': distribution "
+                f"'{value}' needs distribution_basis with "
+                f"{', '.join(missing)}"
+            )
 
 
 def _check_duplicates(cards: Sequence[SourceCard], report: Report) -> None:
@@ -201,12 +256,7 @@ def _check_islands(
                     f"{where}: sources[{index}]: '{source.id}' has no source "
                     "card; add the card or remove the ID"
                 )
-        if island.conclusion is not None and island.status == "concluded":
-            note = f"{island.folder}/{island.conclusion}"
-            if note not in note_paths:
-                report.errors.append(
-                    f"{where}: conclusion: note '{note}' does not exist"
-                )
+        _check_island_notes(island, note_paths, report)
         if island.topics is None:
             continue
         tree = set(topic_paths(island.topics))
@@ -216,6 +266,143 @@ def _check_islands(
                     f"{where}: sources[{index}]: topic '{source.topic}' is "
                     "not in 'topics'"
                 )
+
+
+def _check_island_notes(
+    island: Island, note_paths: set[str], report: Report
+) -> None:
+    """Check the listed notes, the old note location, and the conclusion."""
+    where = f"{island.folder}/{ISLAND_FILE}"
+    for index, path in enumerate(island.notes):
+        if path not in note_paths:
+            report.errors.append(
+                f"{where}: notes[{index}]: note '{path}' does not exist"
+            )
+    prefix = island.folder + "/"
+    for path in sorted(p for p in note_paths if p.startswith(prefix)):
+        report.warnings.append(
+            f"{path}: note is inside the island folder; move it to "
+            f"'notes/' and list it under 'notes:' in {where}. This "
+            "location is read for one more version"
+        )
+    if island.conclusion is None or island.status != "concluded":
+        return
+    found = resolve_conclusion(island, note_paths)
+    if found is None:
+        report.errors.append(
+            f"{where}: conclusion: note '{island.conclusion}' does not exist"
+        )
+    elif found[1]:
+        report.warnings.append(
+            f"{where}: conclusion: '{island.conclusion}' is relative to the "
+            f"island folder; write '{found[0]}', relative to the notes "
+            "repository. The old form is read for one more version"
+        )
+
+
+def _check_island_reports(
+    cards: Sequence[SourceCard],
+    islands: Sequence[Island],
+    stores: Sequence[ContentStore],
+    report: Report,
+) -> None:
+    """Check claim evidence, revision evidence, and builds-on of islands."""
+    versions = {v.id: v for c in cards for v in c.versions}
+    page_counts: dict[str, int | None] = {}
+    for island in islands:
+        where = f"{island.folder}/{ISLAND_FILE}"
+        for index, claim in enumerate(island.claims):
+            for number, item in enumerate(claim.evidence):
+                at = f"claims[{index}].evidence[{number}]"
+                _check_evidence(
+                    f"{where}: {at}",
+                    item,
+                    versions,
+                    stores,
+                    page_counts,
+                    report,
+                )
+        for index, revision in enumerate(island.revisions):
+            for number, item in enumerate(revision.added):
+                at = f"revisions[{index}].added[{number}]"
+                _check_evidence(
+                    f"{where}: {at}",
+                    item,
+                    versions,
+                    stores,
+                    page_counts,
+                    report,
+                )
+    _check_builds_on(islands, report)
+
+
+def _check_evidence(
+    where: str,
+    item: Evidence,
+    versions: dict[str, Version],
+    stores: Sequence[ContentStore],
+    page_counts: dict[str, int | None],
+    report: Report,
+) -> None:
+    version = versions.get(item.id)
+    if version is None:
+        report.errors.append(
+            f"{where}: '{item.id}' has no source card version; add the "
+            "version or remove the evidence."
+        )
+        return
+    if item.page is None:
+        return
+    pages = _page_count(version, stores, page_counts)
+    if pages is not None and item.page > pages:
+        report.errors.append(
+            f"{where}: page {item.page} is past the last page {pages} of "
+            f"'{item.id}'"
+        )
+
+
+def _check_builds_on(islands: Sequence[Island], report: Report) -> None:
+    """Refuse a builds-on target that does not exist and any cycle."""
+    by_code = {island.code: island for island in islands}
+    for island in islands:
+        for index, target in enumerate(island.builds_on):
+            if target not in by_code:
+                report.errors.append(
+                    f"{island.folder}/{ISLAND_FILE}: builds-on[{index}]: "
+                    f"island '{target}' does not exist; build on an "
+                    "existing island or remove it."
+                )
+    done: set[str] = set()
+    for code in sorted(by_code):
+        stack: list[str] = []
+        _find_cycle(code, by_code, stack, done, report)
+
+
+def _find_cycle(
+    code: str,
+    by_code: dict[str, Island],
+    stack: list[str],
+    done: set[str],
+    report: Report,
+) -> None:
+    if code in stack:
+        loop = stack[stack.index(code) :]
+        # Report each cycle once, at its smallest code.
+        if code == min(loop):
+            path = " -> ".join([*loop, code])
+            report.errors.append(
+                f"{by_code[code].folder}/{ISLAND_FILE}: builds-on: islands "
+                f"build on each other in a cycle: {path}; remove one "
+                "builds-on entry."
+            )
+        return
+    if code in done or code not in by_code:
+        return
+    stack.append(code)
+    for target in by_code[code].builds_on:
+        _find_cycle(target, by_code, stack, done, report)
+    stack.pop()
+    done.add(code)
 
 
 def _check_labels(

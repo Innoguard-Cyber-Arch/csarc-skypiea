@@ -19,12 +19,15 @@
     <p class="level-cap">分級上限：<span id="level-cap">-</span></p>
     <p class="levels" id="levels"></p>
   </section>
+  <section id="island-filter" class="filter-box" aria-label="篩選島"></section>
+  <section id="mounts" class="workspace-box" aria-label="掛載的工作區"></section>
   <nav id="islands" aria-label="群島"></nav>
   <nav class="workspace-views" aria-label="整個工作區">
     <h2>整個工作區</h2>
     <button type="button" class="row" data-view="inventory">全部來源</button>
     <button type="button" class="row" data-view="queue">佇列</button>
     <button type="button" class="row" data-view="check">檢查</button>
+    <button type="button" class="row" data-view="documents">文獻</button>
   </nav>
 </aside>
 <main id="center" class="pane">
@@ -32,12 +35,14 @@
     <h1 id="view-title">群島</h1>
     <div class="actions">
       <button type="button" id="show-archipelago" hidden>回到群島</button>
+      <button type="button" id="toggle-smoke" aria-pressed="true" hidden>關閉煙霧</button>
       <button type="button" id="toggle-view" aria-pressed="false">只看清單</button>
     </div>
   </header>
   <div id="scene" class="scene" aria-hidden="true"></div>
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
   <p class="notice" id="no-webgl" hidden>這個瀏覽器不支援 WebGL，只顯示清單。</p>
+  <section id="save-notice" class="notice" aria-live="polite" hidden></section>
   <section id="panel" class="panel" aria-live="polite"></section>
 </main>
 <aside id="detail" class="pane" aria-label="詳細資料" aria-live="polite"></aside>

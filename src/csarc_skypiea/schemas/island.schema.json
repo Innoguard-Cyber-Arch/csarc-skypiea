@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/blob/main/src/csarc_skypiea/schemas/island.schema.json",
   "title": "csarc-skypiea research island",
-  "description": "The file 'islands/<code>/island.yaml' of a notes repository. One island is one research topic of a workspace. The folder name is the island code and follows the short-code rule of source cards. Source cards stay in 'sources/'; an island lists only their work IDs. 'check' also reports a card ID with no source card and a conclusion note that does not exist.",
+  "description": "The file 'islands/<code>/island.yaml' of a notes repository. One island is one research topic of a workspace. The folder name is the island code and follows the short-code rule of source cards. Source cards stay in 'sources/'; an island lists only their work IDs. 'check' also reports a card ID with no source card, a listed note that does not exist, and a conclusion note that does not exist.",
   "type": "object",
   "additionalProperties": false,
   "required": ["title", "question", "kind", "status", "created"],
@@ -38,9 +38,40 @@
     },
     "last_reviewed": {"$ref": "#/$defs/date"},
     "conclusion": {
-      "description": "The note with the answer, relative to the island folder.",
+      "description": "The note with the answer, relative to the notes repository. The old form, relative to the island folder, is still read for one more version and draws a warning from 'check'.",
       "type": "string",
       "pattern": "^[^./][^/]*(?:/[^./][^/]*)*\\.md$"
+    },
+    "notes": {
+      "description": "The notes of this island: paths under 'notes/' or 'projects/', relative to the notes repository. One note can be listed by several islands. 'check' refuses a path that does not exist. Notes inside the island folder are still read for one more version and draw a warning.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?:notes|projects)/[^./][^/]*(?:/[^./][^/]*)*\\.md$"
+      }
+    },
+    "public": {
+      "description": "The owner's declaration that this island may go to the public tier. Default: false. The public filter also needs every note and card of the island to pass; this flag alone never publishes anything.",
+      "type": "boolean"
+    },
+    "as_of": {
+      "description": "The date of the latest update of the report, the current time point of the island.",
+      "$ref": "#/$defs/date"
+    },
+    "builds-on": {
+      "description": "The codes of the islands that this island builds on. 'check' refuses a missing island and a cycle.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/island_code"}
+    },
+    "claims": {
+      "description": "Optional index of the claims of the report. The report text stays the position.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/claim"}
+    },
+    "revisions": {
+      "description": "One entry per update: the date, the evidence added or removed, and the changes of claim IDs.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/revision"}
     }
   },
   "allOf": [
@@ -61,6 +92,72 @@
       "description": "A date 'YYYY-MM-DD'.",
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "island_code": {
+      "description": "An island code, the short-code rule of source cards.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+    },
+    "claim_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "version_id": {
+      "type": "string",
+      "pattern": "^v:[a-z0-9][a-z0-9._-]{0,119}@[a-z0-9][a-z0-9._-]{0,39}$"
+    },
+    "evidence": {
+      "description": "A cited card version, with an optional PDF page (from 1). 'stance' is 'for' or 'against' and is required on a claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {"$ref": "#/$defs/version_id"},
+        "page": {"type": "integer", "minimum": 1},
+        "stance": {"enum": ["for", "against"]}
+      }
+    },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "status"],
+      "properties": {
+        "id": {"$ref": "#/$defs/claim_id"},
+        "text": {"type": "string", "minLength": 1},
+        "status": {"enum": ["supported", "contested", "open"]},
+        "evidence": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {"$ref": "#/$defs/evidence"},
+              {"required": ["stance"]}
+            ]
+          }
+        }
+      }
+    },
+    "claim_ids": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/claim_id"}
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date"],
+      "properties": {
+        "date": {"$ref": "#/$defs/date"},
+        "added": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "removed": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "claims": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "added": {"$ref": "#/$defs/claim_ids"},
+            "changed": {"$ref": "#/$defs/claim_ids"},
+            "withdrawn": {"$ref": "#/$defs/claim_ids"}
+          }
+        }
+      }
     },
     "card_id": {
       "type": "string",

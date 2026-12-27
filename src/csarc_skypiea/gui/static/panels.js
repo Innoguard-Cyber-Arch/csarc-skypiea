@@ -3,6 +3,10 @@
 // innerHTML. The panels only show the API documents; they compute nothing
 // that the CLI does not print.
 
+import { buildOnForm, topicForms } from './edit.js';
+import { staleCount, staleOf } from './stale.js';
+import { claimsTab, reportHeader, staleBox, reportTabs, revisionsTab } from './reports.js';
+
 export const STATE_LABELS = {
   stored: '有檔案',
   empty: '空屋',
@@ -90,7 +94,7 @@ export function renderWorkspace(doc) {
   document.getElementById('levels').textContent = levels.join(' < ');
 }
 
-export function renderIslandNav(listDoc, onSelect) {
+export function renderIslandNav(listDoc, onSelect, staleDoc = null) {
   const nav = document.getElementById('islands');
   nav.replaceChildren(el('h2', { text: '群島' }));
   if (listDoc.islands.length === 0) {
@@ -110,6 +114,9 @@ export function renderIslandNav(listDoc, onSelect) {
       },
       el('span', { className: 'grow', text: island.title }),
       island.review_due ? el('span', { className: 'badge', text: '該檢視了' }) : null,
+      staleCount(staleOf(staleDoc, island.code)) > 0
+        ? el('span', { className: 'badge', text: `● ${staleCount(staleOf(staleDoc, island.code))} 張新文獻` })
+        : null,
       el('span', {
         className: 'meta',
         text: `${KIND_LABELS[island.kind] ?? island.kind} · ${island.cards}`,
@@ -163,7 +170,7 @@ function progressBar(progress) {
     el('span', { className: 'meta', text: ` 已存檔 ${done}/${progress.cards}` }));
 }
 
-function header(view) {
+function header(view, ctx) {
   const island = view.island;
   const progress = view.progress;
   const box = el('header', { className: 'town-hall' },
@@ -172,16 +179,23 @@ function header(view) {
       className: 'meta',
       text: `${KIND_LABELS[island.kind] ?? island.kind} · ${STATUS_LABELS[island.status] ?? island.status} · 建立於 ${island.created}`,
     }),
-    progressBar(progress));
+    reportHeader(island, STATUS_LABELS[island.status] ?? island.status,
+      ctx.knownIslands, ctx.onSelectIsland),
+    progressBar(progress),
+    island.status === 'active' ? staleBox(staleOf(ctx.stale, island.code), ctx) : null);
+  const buildOn = ctx.edit
+    ? buildOnForm(ctx.edit, island.code, ctx.islands ?? [], island.builds_on ?? [])
+    : null;
+  if (buildOn) box.append(buildOn);
   if (progress.review_due) {
     box.append(el('p', { className: 'badge', text: `該檢視了（下次 ${progress.next_review}）` }));
   }
   return box;
 }
 
-function tabBar(current, onTab) {
+function tabBar(current, onTab, extra) {
   const bar = el('div', { className: 'tabs', role: 'tablist' });
-  for (const [key, label] of TABS) {
+  for (const [key, label] of [...TABS, ...extra]) {
     bar.append(el('button', {
       type: 'button',
       role: 'tab',
@@ -396,14 +410,19 @@ function progressTab(ctx) {
 }
 
 export function renderTownHall(panel, ctx) {
+  const extra = reportTabs(ctx.view.island, Boolean(ctx.edit));
+  // A tab that this island does not have falls back to the first one.
+  const tab = [...TABS, ...extra].some(([key]) => key === ctx.tab) ? ctx.tab : TABS[0][0];
   const body = {
+    revisions: revisionsTab,
+    claims: claimsTab,
     sources: sourcesTab,
     notes: notesTab,
     queue: (c) => renderQueue(c.queue, c.onSelectHouse),
     citations: citationsTab,
     progress: progressTab,
-  }[ctx.tab](ctx);
-  panel.replaceChildren(header(ctx.view), tabBar(ctx.tab, ctx.onTab),
+  }[tab](ctx);
+  panel.replaceChildren(header(ctx.view, ctx), tabBar(tab, ctx.onTab, extra),
     el('div', { className: 'tab-body', role: 'tabpanel' }, body));
 }
 
@@ -438,7 +457,7 @@ export function renderCheck(doc) {
 
 // The card detail (right column).
 
-export function renderDetail(card, house, missingId) {
+export function renderDetail(card, house, missingId, editing = null) {
   const pane = document.getElementById('detail');
   pane.replaceChildren(el('h2', { text: '詳細資料' }));
   if (!card && !missingId) {
@@ -485,6 +504,7 @@ export function renderDetail(card, house, missingId) {
       version.fetch_status ? el('p', { className: 'badge', text: version.fetch_status }) : null,
       files));
   }
+  if (editing) pane.append(topicForms(editing.edit, editing.topics, card.id));
   pane.append(el('h3', { text: `引用它的筆記（${card.cited_by.length}）` }));
   if (card.cited_by.length === 0) pane.append(emptyText('還沒有筆記引用它。'));
   const rows = el('ul');

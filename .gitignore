@@ -56,3 +56,19 @@ htmlcov/
 build/
 
 .csarc/**/__pycache__/
+
+# Python
+.venv*/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.egg-info/
+.eggs/
+build/

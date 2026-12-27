@@ -4,6 +4,7 @@ import itertools
 import json
 import math
 import re
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,14 @@ from csarc_skypiea.cards import CardRepository, FileRecord, SourceCard, Version
 from csarc_skypiea.check import Report
 from csarc_skypiea.cli import main
 from csarc_skypiea.config import _LEVEL_NAME
-from csarc_skypiea.islands import CARD_ID, Island, IslandSource
+from csarc_skypiea.islands import (
+    CARD_ID,
+    Evidence,
+    Island,
+    IslandSource,
+    Revision,
+)
+from csarc_skypiea.land import COAST, build_land
 from csarc_skypiea.layout import (
     CELL,
     HOUSE,
@@ -29,7 +37,9 @@ from csarc_skypiea.layout import (
     schema_text,
 )
 from csarc_skypiea.notes import Citation, Note
+from csarc_skypiea.sky import AsOf, build_sky, parse_as_of
 from csarc_skypiea.store import Classification, ContentStore, LocalBackend
+from csarc_skypiea.topics import Topic, TopicTree
 
 Run = Callable[..., tuple[int, str, str]]
 LEVELS = ("public", "personal", "private", "secret")
@@ -845,3 +855,668 @@ def test_module_states_its_own_design() -> None:
     doc = module.__doc__ or ""
     assert "designed for this package" in doc
     assert "no code, format, algorithm, or number" in doc
+
+
+# The land layout of a workspace (Issue 151, decisions 3a and 3b).
+
+LAND_TREE = TopicTree(
+    (
+        Topic("attacks", "Attacks", (Topic("injection", "Injection"),)),
+        Topic("defenses", "Defenses"),
+        Topic("evaluation", "Evaluation"),
+    ),
+    {},
+)
+
+
+def land_cards(count: int, *, days: int = 28) -> list[SourceCard]:
+    """``count`` cards that arrive one after another, one per day or less."""
+    cards = []
+    for n in range(count):
+        card = make_card(f"c{n:04d}", "Title")
+        card.added = f"2026-11-{1 + n * days // max(count, 1):02d}"
+        cards.append(card)
+    return cards
+
+
+def land_tree(cards: list[SourceCard]) -> TopicTree:
+    """Put the cards in the topics of LAND_TREE; every sixth stays out."""
+    names = ("attacks", "injection", "defenses", "evaluation")
+    assign = {
+        card.id: (names[n % len(names)],)
+        for n, card in enumerate(cards)
+        if n % 6 != 5
+    }
+    return TopicTree(LAND_TREE.topics, assign)
+
+
+def lay_out_land(
+    cards: list[SourceCard],
+    tree: TopicTree | None,
+    *,
+    max_level: str | None = None,
+    upto: int | None = None,
+) -> dict[str, Any]:
+    return build_land(
+        cards,
+        [],
+        tree,
+        workspace="solo",
+        levels=LEVELS,
+        stored=lambda _: False,
+        marks={},
+        max_level=max_level,
+        upto=upto,
+    )
+
+
+def spots(document: dict[str, Any]) -> dict[str, tuple[float, float]]:
+    return {h["id"]: (h["x"], h["z"]) for h in document["houses"]}
+
+
+def test_adding_a_card_moves_nothing() -> None:
+    cards = land_cards(60)
+    tree = land_tree(cards)
+    before = spots(lay_out_land(cards[:40], tree))
+    after = spots(lay_out_land(cards, tree))
+    assert len(after) == 60
+    assert all(after[card] == place for card, place in before.items())
+
+
+def test_adding_a_card_to_a_copy_keeps_every_other_position() -> None:
+    cards = land_cards(30)
+    tree = land_tree(cards)
+    extra = make_card("c9999", "Late")
+    extra.added = "2026-12-20"
+    grown = TopicTree(
+        tree.topics, {**tree.assign, extra.id: ("injection",)}, tree.uses
+    )
+    before = spots(lay_out_land(cards, tree))
+    after = spots(lay_out_land([*cards, extra], grown))
+    assert after[extra.id] not in before.values()
+    assert {k: after[k] for k in before} == before
+
+
+def test_prefix_of_arrival_has_the_same_positions() -> None:
+    cards = land_cards(50)
+    tree = land_tree(cards)
+    full = lay_out_land(cards, tree)
+    for count in (0, 1, 7, 33):
+        part = lay_out_land(cards, tree, upto=count)
+        assert [h["id"] for h in part["houses"]] == [
+            h["id"] for h in full["houses"][:count]
+        ]
+        assert part["houses"] == full["houses"][:count]
+
+
+def test_arrival_order_is_date_added_then_id() -> None:
+    first, second, third = (make_card(s, s) for s in ("a", "b", "c"))
+    first.added, second.added, third.added = (
+        "2026-12-02",
+        "2026-12-01",
+        "2026-12-02",
+    )
+    document = lay_out_land([third, first, second], None)
+    assert [h["id"] for h in document["houses"]] == ["w:b", "w:a", "w:c"]
+    assert [h["order"] for h in document["houses"]] == [0, 1, 2]
+
+
+def test_level_filter_keeps_the_other_houses_in_place() -> None:
+    cards = land_cards(30)
+    for n in range(0, 30, 4):
+        cards[n].classification = "secret"
+    tree = land_tree(cards)
+    full = spots(lay_out_land(cards, tree))
+    low = lay_out_land(cards, tree, max_level="personal")
+    assert 0 < len(low["houses"]) < 30
+    assert {
+        h["id"]: (h["x"], h["z"]) for h in low["houses"]
+    }.items() <= full.items()
+    with pytest.raises(ValueError, match="Level 'top' is unknown"):
+        lay_out_land(cards, tree, max_level="top")
+
+
+def test_ring_road_holds_cards_without_topics_yaml() -> None:
+    cards = land_cards(25)
+    document = lay_out_land(cards, None)
+    ring = document["ring_road"]
+    assert document["topics"] == [] and document["roads"] == []
+    assert {h["topic"] for h in document["houses"]} == {None}
+    inside = [
+        h for h in document["houses"] if math.hypot(h["x"], h["z"]) < ring
+    ]
+    assert len(inside) == 25
+    assert all(math.hypot(h["x"], h["z"]) > TOWN_HALL for h in inside)
+
+
+def test_unclassified_cards_stay_on_the_ring_road_with_a_tree() -> None:
+    cards = land_cards(24)
+    tree = TopicTree(
+        LAND_TREE.topics, {cards[0].id: ("attacks",), cards[1].id: ("nowhere",)}
+    )
+    document = lay_out_land(cards, tree)
+    by_id = {h["id"]: h for h in document["houses"]}
+    assert by_id[cards[0].id]["topic"] == 0
+    assert by_id[cards[1].id]["topic"] is None
+    assert (
+        math.hypot(by_id[cards[1].id]["x"], by_id[cards[1].id]["z"])
+        < document["ring_road"]
+    )
+    assert [t["id"] for t in document["topics"]] == [
+        "attacks",
+        "injection",
+        "defenses",
+        "evaluation",
+    ]
+    assert document["topics"][1]["parent"] == 0
+
+
+def test_topic_streets_are_apart_from_each_other() -> None:
+    cards = land_cards(120)
+    document = lay_out_land(cards, land_tree(cards))
+    points = [(h["x"], h["z"]) for h in document["houses"]]
+    assert len(set(points)) == len(points)
+    for (ax, az), (bx, bz) in itertools.combinations(points, 2):
+        assert math.hypot(ax - bx, az - bz) >= HOUSE
+    assert max(math.hypot(*p) for p in points) < document["radius"]
+
+
+def test_another_topics_file_gives_another_layout() -> None:
+    cards = land_cards(40)
+    one = land_tree(cards)
+    other = TopicTree(
+        (Topic("x", "X"), Topic("y", "Y")),
+        {card.id: ("x" if n % 2 else "y",) for n, card in enumerate(cards)},
+    )
+    assert spots(lay_out_land(cards, one)) != spots(lay_out_land(cards, other))
+    assert dump_layout(lay_out_land(cards, one)) == dump_layout(
+        lay_out_land(list(reversed(cards)), land_tree(cards))
+    )
+
+
+def test_same_land_gives_the_same_bytes() -> None:
+    cards = land_cards(80)
+    tree = land_tree(cards)
+    first = dump_layout(lay_out_land(cards, tree))
+    again = dump_layout(lay_out_land(cards, tree))
+    assert first == again
+    assert (
+        hashlib.sha256(first.encode()).hexdigest()
+        == hashlib.sha256(again.encode()).hexdigest()
+    )
+
+
+def test_large_workspace_is_fast() -> None:
+    cards = land_cards(1000)
+    tree = land_tree(cards)
+    started = time.perf_counter()
+    document = lay_out_land(cards, tree)
+    assert time.perf_counter() - started < 2.0
+    assert len(document["houses"]) == 1000
+
+
+@pytest.mark.usefixtures("workspace")
+def test_land_command_prints_a_version_2_document(
+    cli: Run, notes: Path
+) -> None:
+    code, out, err = cli("layout", "--land")
+    assert code == 0, err
+    document = json.loads(out)
+    assert document["schema"] == 2 and document["kind"] == "land"
+    assert "islands" not in document
+    assert document["houses"]
+    assert valid(document, land_schema(), land_schema())
+    assert dump_layout(document) == out
+    # The island layout keeps its own version for the old front end.
+    _, old, _ = cli("layout")
+    assert json.loads(old)["schema"] == 1
+
+
+@pytest.mark.usefixtures("workspace")
+def test_land_command_reads_topics_yaml_and_upto(cli: Run, notes: Path) -> None:
+    _, plain, _ = cli("layout", "--land")
+    ids = [h["id"] for h in json.loads(plain)["houses"]]
+    write(
+        notes,
+        "topics.yaml",
+        yaml.safe_dump(
+            {
+                "topics": [{"id": "all", "name": "All"}],
+                "assign": {ids[0]: ["all"]},
+            }
+        ),
+    )
+    _, shown, _ = cli("layout", "--land")
+    document = json.loads(shown)
+    assert [t["id"] for t in document["topics"]] == ["all"]
+    assert shown != plain
+    _, part, _ = cli("layout", "--land", "--upto", "1")
+    assert [h["id"] for h in json.loads(part)["houses"]] == ids[:1]
+
+
+@pytest.mark.usefixtures("workspace")
+def test_land_command_refuses_island_options(cli: Run) -> None:
+    for extra in (["--island", "x"], ["--all"]):
+        code, _, err = cli("layout", "--land", *extra)
+        assert code == 1 and "drop '--island' and '--all'" in err
+    code, _, err = cli("layout", "--upto", "3")
+    assert code == 1 and "needs '--land'" in err
+    code, _, err = cli("layout", "--land", "--upto", "-1")
+    assert code == 1 and "must not be negative" in err
+
+
+def land_schema() -> dict[str, Any]:
+    from csarc_skypiea.land import schema_text as land_schema_text
+
+    return json.loads(land_schema_text())
+
+
+def test_land_schema_matches_the_code() -> None:
+    cards = land_cards(20)
+    cards[3].versions.append(
+        Version(
+            "v:c0003@preprint", "preprint", "preprint", fetch_status="paywall"
+        )
+    )
+    cards[3].status = "manual-download"
+    cards[3].manual_reason = "paywall"
+    document = lay_out_land(cards, land_tree(cards))
+    assert valid(document, land_schema(), land_schema())
+    assert land_schema()["properties"]["schema"]["const"] == document["schema"]
+    broken = {**document, "islands": []}
+    assert not valid(broken, land_schema(), land_schema())
+
+
+def test_land_has_no_titles_or_other_text() -> None:
+    card = make_card("secret", "Secret title of a card")
+    document = lay_out_land(
+        [card], TopicTree((Topic("t", "Secret topic name"),), {})
+    )
+    assert "Secret" not in dump_layout(document)
+
+
+def test_module_states_the_land_design() -> None:
+    import csarc_skypiea.land as module
+
+    doc = module.__doc__ or ""
+    assert "no code, format, algorithm, or number" in doc
+    assert "arrived" in doc
+
+
+# Islands float over the land and replay by revision (Issue 152).
+
+SKY_CARDS = land_cards(40)
+SKY_TREE = land_tree(SKY_CARDS)
+
+
+def sky_land() -> dict[str, tuple[float, float]]:
+    return spots(lay_out_land(SKY_CARDS, SKY_TREE))
+
+
+def sky_island(
+    code: str,
+    cards: list[int],
+    *,
+    revisions: tuple[Revision, ...] = (),
+    builds_on: tuple[str, ...] = (),
+    created: str = "2026-11-01",
+) -> Island:
+    return Island(
+        code,
+        "T",
+        "Q",
+        "long",
+        "active",
+        created,
+        [IslandSource(SKY_CARDS[n].id) for n in cards],
+        None,
+        30,
+        builds_on=list(builds_on),
+        revisions=list(revisions),
+    )
+
+
+def revision(date: str, added: list[int], removed: list[int] = []) -> Revision:  # noqa: B006
+    return Revision(
+        date,
+        [Evidence(f"v:{SKY_CARDS[n].short}@published") for n in added],
+        [Evidence(f"v:{SKY_CARDS[n].short}@published") for n in removed],
+    )
+
+
+def lay_sky(
+    *islands: Island,
+    notes: list[Note] | None = None,
+    land: dict[str, tuple[float, float]] | None = None,
+    as_of: AsOf | None = None,
+) -> dict[str, Any]:
+    return build_sky(
+        islands,
+        notes or [],
+        sky_land() if land is None else land,
+        workspace="solo",
+        as_of=as_of,
+    )
+
+
+def sky_island_of(document: dict[str, Any], code: str) -> dict[str, Any]:
+    return next(i for i in document["islands"] if i["code"] == code)
+
+
+def test_island_floats_on_the_side_of_its_cards() -> None:
+    land = sky_land()
+    document = lay_sky(sky_island("a", [0, 1, 2, 3]))
+    drawn = sky_island_of(document, "a")
+    ids = [SKY_CARDS[n].id for n in range(4)]
+    cx = sum(land[i][0] for i in ids) / 4
+    cz = sum(land[i][1] for i in ids) / 4
+    # The pull of the cards is the direction; the island floats outside the
+    # edge of the land, so it covers no house.
+    turn = math.atan2(drawn["center"][1], drawn["center"][0]) - math.atan2(
+        cz, cx
+    )
+    assert abs(math.remainder(turn, math.tau)) < 0.01
+    assert drawn["anchored"] is True
+    rim = max(math.hypot(x, z) for x, z in land.values()) + COAST
+    assert math.hypot(*drawn["center"]) == pytest.approx(
+        rim + drawn["radius"], abs=0.01
+    )
+
+
+def test_island_moves_with_its_citations() -> None:
+    near = lay_sky(sky_island("a", [0, 1]))
+    far = lay_sky(sky_island("a", [0, 1, 30, 31, 35]))
+    assert (
+        sky_island_of(near, "a")["center"] != sky_island_of(far, "a")["center"]
+    )
+
+
+def test_island_moves_smoothly() -> None:
+    cards = list(range(12))
+    base = lay_sky(sky_island("a", cards))
+    plus = lay_sky(sky_island("a", [*cards, 13]))
+    step = math.dist(
+        sky_island_of(base, "a")["center"], sky_island_of(plus, "a")["center"]
+    )
+    size = sky_island_of(plus, "a")["radius"]
+    # One more card of thirteen can move the island by less than its own
+    # width, not across the land.
+    assert step <= size
+    # Replay: a revision that moves the center by less than MIN_MOVE leaves
+    # the island where it was.
+    held = lay_sky(
+        sky_island("a", cards, revisions=(revision("2026-11-10", [13]),))
+    )
+    again = lay_sky(sky_island("a", cards))
+    turn = math.atan2(
+        *reversed(sky_island_of(held, "a")["center"])
+    ) - math.atan2(*reversed(sky_island_of(again, "a")["center"]))
+    assert abs(math.remainder(turn, math.tau)) < 0.01
+
+
+def test_missing_card_is_marked() -> None:
+    land = sky_land()
+    del land[SKY_CARDS[1].id]
+    document = lay_sky(sky_island("a", [0, 1, 2]), land=land)
+    drawn = sky_island_of(document, "a")
+    marks = {c["id"]: c["missing"] for c in drawn["cards"]}
+    assert marks == {
+        SKY_CARDS[0].id: False,
+        SKY_CARDS[1].id: True,
+        SKY_CARDS[2].id: False,
+    }
+    # No error, and the island does not pull towards the missing card.
+    whole = sky_island_of(lay_sky(sky_island("a", [0, 2]), land=land), "a")
+    assert drawn["center"] == whole["center"]
+    empty = lay_sky(sky_island("b", [1]), land=land)
+    assert sky_island_of(empty, "b")["anchored"] is False
+    assert math.hypot(*sky_island_of(empty, "b")["center"]) > 0
+
+
+def test_notes_add_weight_to_the_cards_they_cite() -> None:
+    island = sky_island("a", [0, 1])
+    island.notes = ["notes/x.md"]
+    note = Note(
+        "notes/x.md",
+        citations=[Citation(SKY_CARDS[1].id, 1), Citation(SKY_CARDS[5].id, 2)],
+    )
+    plain = sky_island_of(lay_sky(island), "a")
+    noted = sky_island_of(lay_sky(island, notes=[note]), "a")
+    weights = {c["id"]: c["weight"] for c in noted["cards"]}
+    assert weights == {SKY_CARDS[0].id: 1, SKY_CARDS[1].id: 2}
+    assert noted["notes"] == 1 and plain["notes"] == 0
+    assert plain["center"] != noted["center"]
+
+
+def test_as_of_replays_a_revision_and_the_land_stays() -> None:
+    revisions = (
+        revision("2026-11-10", [30, 31]),
+        revision("2026-11-20", [35], [0]),
+    )
+    island = sky_island("a", [0, 1, 2], revisions=revisions)
+    land = sky_land()
+    states = [
+        lay_sky(island, as_of=AsOf("a", n, states_of(island)[n]))
+        for n in range(3)
+    ]
+    cited = [[c["id"] for c in sky_island_of(s, "a")["cards"]] for s in states]
+    assert cited[0] == sorted(SKY_CARDS[n].id for n in (0, 1, 2))
+    assert cited[1] == sorted(SKY_CARDS[n].id for n in (0, 1, 2, 30, 31))
+    assert cited[2] == sorted(SKY_CARDS[n].id for n in (1, 2, 30, 31, 35))
+    latest = sky_island_of(lay_sky(island), "a")
+    assert latest["revision"] == 2 and latest == sky_island_of(states[2], "a")
+    assert len({tuple(sky_island_of(s, "a")["center"]) for s in states}) == 3
+    # The land is a separate document that does not take the sky as input.
+    assert sky_land() == land
+    assert states[1]["as_of"] == {
+        "island": "a",
+        "revision": 1,
+        "date": "2026-11-10",
+    }
+
+
+def states_of(island: Island) -> list[str]:
+    return [island.created, *(r.date for r in island.revisions)]
+
+
+def test_as_of_shows_the_other_islands_at_that_date() -> None:
+    old = sky_island("old", [0, 1], created="2026-11-01")
+    new = sky_island(
+        "new",
+        [5, 6],
+        created="2026-11-15",
+        revisions=(revision("2026-11-18", [7]),),
+    )
+    early = lay_sky(old, new, as_of=AsOf("old", 0, "2026-11-01"))
+    assert [i["code"] for i in early["islands"]] == ["old"]
+    mid = lay_sky(old, new, as_of=AsOf("new", 0, "2026-11-15"))
+    assert [i["code"] for i in mid["islands"]] == ["new", "old"]
+    assert sky_island_of(mid, "new")["revision"] == 0
+    late = lay_sky(old, new, as_of=AsOf("new", 1, "2026-11-18"))
+    assert sky_island_of(late, "new")["revision"] == 1
+
+
+def test_parse_as_of_reads_numbers_and_dates() -> None:
+    island = sky_island("a", [0], revisions=(revision("2026-11-10", [1]),))
+    assert parse_as_of("a@1", [island]) == AsOf("a", 1, "2026-11-10")
+    assert parse_as_of("a@0", [island]) == AsOf("a", 0, "2026-11-01")
+    assert parse_as_of("a@2026-11-30", [island]) == AsOf("a", 1, "2026-11-10")
+    assert parse_as_of("a@2026-11-05", [island]) == AsOf("a", 0, "2026-11-01")
+    for bad, message in (
+        ("a", "is not valid"),
+        ("zz@1", "was not found"),
+        ("a@5", "does not exist"),
+        ("a@x", "is not valid"),
+        ("a@2026-10-01", "did not exist"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            parse_as_of(bad, [island])
+
+
+def test_building_on_an_island_floats_above_it_with_a_bridge() -> None:
+    old = sky_island("old", [0, 1, 2])
+    new = sky_island("new", [3, 4], builds_on=("old",))
+    document = lay_sky(old, new)
+    older, newer = (
+        sky_island_of(document, "old"),
+        sky_island_of(document, "new"),
+    )
+    assert newer["builds_on"] == ["old"]
+    assert newer["height"] > older["height"]
+    alone = sky_island_of(lay_sky(sky_island("new", [3, 4])), "new")
+    assert newer["center"] != alone["center"]
+    (bridge,) = document["bridges"]
+    assert (bridge["newer"], bridge["older"]) == ("new", "old")
+    assert (
+        math.dist(bridge["from"], newer["center"])
+        == pytest.approx(newer["radius"], abs=0.01)
+        or newer["center"] == older["center"]
+    )
+
+
+def test_building_on_a_cycle_does_not_loop() -> None:
+    first = sky_island("a", [0, 1], builds_on=("b",))
+    second = sky_island("b", [2, 3], builds_on=("c",))
+    third = sky_island("c", [4, 5], builds_on=("a", "missing", "c"))
+    document = lay_sky(first, second, third)
+    assert [i["code"] for i in document["islands"]] == ["a", "b", "c"]
+    assert dump_layout(document) == dump_layout(lay_sky(first, second, third))
+
+
+def test_sky_is_deterministic() -> None:
+    islands = (
+        sky_island("a", [0, 1, 2], revisions=(revision("2026-11-10", [9]),)),
+        sky_island("b", [3, 4], builds_on=("a",)),
+    )
+    first = dump_layout(lay_sky(*islands))
+    assert first == dump_layout(lay_sky(*reversed(islands)))
+    assert first == dump_layout(lay_sky(*islands))
+    assert first.endswith("\n")
+
+
+def test_sky_has_no_titles_or_other_text() -> None:
+    document = lay_sky(sky_island("a", [0, 1]))
+    assert "Title" not in dump_layout(document)
+    assert {i["code"] for i in document["islands"]} == {"a"}
+
+
+def sky_schema() -> dict[str, Any]:
+    from csarc_skypiea.sky import schema_text as sky_schema_text
+
+    return json.loads(sky_schema_text())
+
+
+def test_sky_matches_its_schema() -> None:
+    land = sky_land()
+    del land[SKY_CARDS[2].id]
+    document = lay_sky(
+        sky_island("a", [0, 1, 2], revisions=(revision("2026-11-10", [9]),)),
+        sky_island("b", [3], builds_on=("a",)),
+        land=land,
+        as_of=AsOf("a", 1, "2026-11-10"),
+    )
+    schema = sky_schema()
+    assert valid(document, schema, schema)
+    assert schema["properties"]["schema"]["const"] == document["schema"] == 3
+    assert not valid({**document, "extra": 1}, schema, schema)
+    assert valid(lay_sky(sky_island("a", [0])), schema, schema)
+    assert keywords(schema) <= VALIDATOR_KEYWORDS | ANNOTATIONS
+
+
+@pytest.fixture
+def sky_notes(workspace: Path, notes: Path) -> Path:
+    data = yaml.safe_load((notes / "islands/pi/island.yaml").read_text())
+    data["revisions"] = [
+        {
+            "date": "2026-12-10",
+            "added": [{"id": "v:beta-2023@published"}],
+        },
+        {
+            "date": "2026-12-12",
+            "removed": [{"id": "v:alpha-2024@published"}],
+        },
+    ]
+    write_island(notes, "pi", data)
+    data = yaml.safe_load((notes / "islands/jb/island.yaml").read_text())
+    data["builds-on"] = ["pi"]
+    write_island(notes, "jb", data)
+    return notes
+
+
+def test_sky_command_prints_a_version_3_document(
+    cli: Run, sky_notes: Path
+) -> None:
+    status, out, err = cli("layout", "--sky")
+    assert status == 0, err
+    document = json.loads(out)
+    assert document["schema"] == 3 and document["kind"] == "sky"
+    assert document["as_of"] is None
+    assert {i["code"] for i in document["islands"]} == {"jb", "old", "pi"}
+    assert [(b["newer"], b["older"]) for b in document["bridges"]] == [
+        ("jb", "pi")
+    ]
+    assert valid(document, sky_schema(), sky_schema())
+    assert dump_layout(document) == out
+    assert out == cli("layout", "--sky")[1]
+    # The other documents keep their own versions.
+    assert json.loads(cli("layout")[1])["schema"] == 1
+    assert json.loads(cli("layout", "--land")[1])["schema"] == 2
+
+
+def test_sky_command_replays_an_island_by_revision(
+    cli: Run, sky_notes: Path
+) -> None:
+    land = cli("layout", "--land")[1]
+    ids = {}
+    for number in ("0", "1", "2"):
+        status, out, err = cli("layout", "--as-of", f"pi@{number}")
+        assert status == 0, err
+        document = json.loads(out)
+        assert document["as_of"]["revision"] == int(number)
+        ids[number] = {
+            c["id"]
+            for c in next(i for i in document["islands"] if i["code"] == "pi")[
+                "cards"
+            ]
+        }
+    assert ids["0"] <= ids["1"] and "w:alpha-2024" in ids["1"]
+    assert "w:alpha-2024" not in ids["2"] and "w:beta-2023" in ids["2"]
+    # '--as-of' implies '--sky'; by date it is the same document.
+    assert (
+        cli("layout", "--as-of", "pi@2026-12-12")[1]
+        == cli("layout", "--sky", "--as-of", "pi@2")[1]
+    )
+    # The land does not move.
+    assert cli("layout", "--land")[1] == land
+    # One island and the islands it builds on.
+    only = json.loads(cli("layout", "--sky", "--island", "jb")[1])
+    assert {i["code"] for i in only["islands"]} == {"jb", "pi"}
+
+
+def test_sky_command_refuses_bad_options(cli: Run, sky_notes: Path) -> None:
+    for argv, message in (
+        (["--sky", "--land"], "not both"),
+        (["--sky", "--all"], "does not take"),
+        (["--sky", "--max-level", "personal"], "does not take"),
+        (["--sky", "--upto", "2"], "does not take"),
+        (["--as-of", "pi@9"], "does not exist"),
+        (["--as-of", "pi"], "is not valid"),
+        (["--as-of", "nope@1"], "was not found"),
+        (["--sky", "--island", "nope"], "was not found"),
+    ):
+        status, _, err = cli("layout", *argv)
+        assert status == 1 and message in err, (argv, err)
+
+
+def test_readme_documents_the_sky_layout() -> None:
+    text = README.read_text(encoding="utf-8")
+    for usage in ("layout --sky", "--as-of", "sky.schema.json"):
+        assert usage in text
+
+
+def test_sky_module_states_its_own_design() -> None:
+    import csarc_skypiea.sky as module
+
+    doc = module.__doc__ or ""
+    assert "no code, format, algorithm, or number" in doc
+    assert "No coordinate is stored" in doc

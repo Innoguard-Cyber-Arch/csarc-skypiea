@@ -1074,35 +1074,59 @@ def stronger_suite(first: str, second: str) -> str:
     return max((first, second), key=SUITE_RANK.__getitem__)
 
 
+# Issue #2122: a release-only pull request (`release/v<version>`) always
+# needs the full suite.
+RELEASE_ONLY_HEAD = re.compile(r"release/v\d+\.\d+\.\d+")
+
+
 def channel_floor(
-    base_ref: str, labels: set[str], level: str | None = None
+    base_ref: str,
+    labels: set[str],
+    level: str | None = None,
+    head_ref: str | None = None,
 ) -> tuple[str, str]:
     """Return the release channel and verification floor for one base.
 
     Delivery branches carry beta work (fast floor). Every other base, which
     covers standalone work, hotfixes, and release recovery on `main`, is a
     stable route that needs full evidence; so do the tier labels. Issue
-    #1601: a docs-level change into `main` needs fast only. The trusted base
-    computes `level`; an unknown level keeps the full floor.
+    #1601: a docs-level change into `main` needs fast only. Issue #2122: so
+    does a normal-level change from a known head that is not a release-only
+    branch, so the path tier decides its suite. The trusted base computes
+    `level`; an unknown level or head keeps the full floor.
     """
     base = base_ref.removeprefix("refs/heads/").removeprefix("origin/")
     if labels & FULL_FLOOR_LABELS:
         return "stable", "full"
     if DELIVERY_BASE.fullmatch(base) is not None:
         return "beta", "fast"
-    if base == "main" and level == LEVEL_DOCS:
+    if base != "main":
+        return "stable", "full"
+    head = (head_ref or "").removeprefix("refs/heads/")
+    if RELEASE_ONLY_HEAD.fullmatch(head):
+        return "stable", "full"
+    if level == LEVEL_DOCS or (level == LEVEL_NORMAL and head):
         return "stable", "fast"
     return "stable", "full"
 
 
-def floor_line(base_ref: str, labels: set[str], level: str | None) -> str:
+def floor_line(
+    base_ref: str,
+    labels: set[str],
+    level: str | None,
+    head_ref: str | None = None,
+) -> str:
     """Return the one line that names the floor and why (Issue #1601)."""
-    channel, floor = channel_floor(base_ref, labels, level)
+    channel, floor = channel_floor(base_ref, labels, level, head_ref)
     base = base_ref.removeprefix("refs/heads/").removeprefix("origin/")
     if tier_labels := sorted(labels & FULL_FLOOR_LABELS):
         why = "label " + ", ".join(tier_labels)
     elif channel == "beta":
         why = f"delivery branch {base}"
+    elif RELEASE_ONLY_HEAD.fullmatch(
+        (head_ref or "").removeprefix("refs/heads/")
+    ):
+        why = f"release-only branch {head_ref} into {base}"
     else:
         why = f"{level or 'unknown'} level into {base}"
     # Issue #1918: the internal `beta` channel is shown as `milestone`.
@@ -1434,8 +1458,10 @@ def _floor_command(args: argparse.Namespace) -> int:
         # message-pattern: allow X1 NOTICE level line built by level_line
         sys.stderr.write(decision.level_line() + "\n")
     # message-pattern: allow X1 stdout carries the key=value plan
-    sys.stderr.write(floor_line(args.base, labels, change_level) + "\n")
-    level, floor = channel_floor(args.base, labels, change_level)
+    sys.stderr.write(
+        floor_line(args.base, labels, change_level, args.head) + "\n"
+    )
+    level, floor = channel_floor(args.base, labels, change_level, args.head)
     try:
         suite = stronger_suite(floor, args.path_tier)
     except ValueError as error:
@@ -1536,6 +1562,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     floor.add_argument("--base", required=True)
     floor.add_argument("--labels", default="")
+    floor.add_argument("--head", default=None)
     floor.add_argument("--path-tier", default="fast")
     # Issue #1601: with the changed paths, the docs level can lower the
     # floor; without them the floor ignores the level.

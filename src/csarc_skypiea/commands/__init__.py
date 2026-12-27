@@ -9,10 +9,12 @@ from csarc_skypiea.commands import (
     islands,
     layout,
     notes,
+    public,
     rag,
     sources,
     store,
     text,
+    topics,
     workspace,
 )
 from csarc_skypiea.commands.base import Command, Context, common_options
@@ -26,13 +28,16 @@ COMMANDS: tuple[Command, ...] = (
     sources.QUEUE,
     sources.MARK_MANUAL,
     sources.SCAN,
+    sources.SOURCE,
     notes.CHECK,
     notes.INVENTORY,
     notes.EXTRACT,
     text.COMMAND,
     islands.COMMAND,
     layout.COMMAND,
+    topics.COMMAND,
     rag.COMMAND,
+    public.COMMAND,
     gui.COMMAND,
 )
 

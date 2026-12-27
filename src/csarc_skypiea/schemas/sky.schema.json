@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/blob/main/src/csarc_skypiea/schemas/sky.schema.json",
+  "title": "csarc-skypiea sky layout",
+  "description": "The output of 'csarc-skypiea layout --sky': where the research islands float over the land, from the cards and notes they cite and the islands they build on. A front end draws it over the land document of 'layout --land', which it does not change; a cited card is found there by its ID. The document has no titles or other text. Positions are in scene units on the ground plane (x, z); 'height' is above the ground. Nothing stores a coordinate: the same input gives a byte-identical document. With 'as_of' the document shows the sky at the date of one revision of one island.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "workspace",
+    "as_of",
+    "islands",
+    "bridges"
+  ],
+  "properties": {
+    "schema": {
+      "description": "The layout format version. The island layout of 'layout' is version 1, the land version 2.",
+      "const": 3
+    },
+    "kind": {
+      "const": "sky"
+    },
+    "workspace": {
+      "type": "string",
+      "minLength": 1
+    },
+    "as_of": {
+      "description": "The revision that was asked for with '--as-of', or null for the latest state of every island.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "island",
+            "revision",
+            "date"
+          ],
+          "properties": {
+            "island": {
+              "$ref": "#/$defs/island_code"
+            },
+            "revision": {
+              "$ref": "#/$defs/count"
+            },
+            "date": {
+              "$ref": "#/$defs/date"
+            }
+          }
+        }
+      ]
+    },
+    "islands": {
+      "description": "The islands that existed at that time, sorted by code.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/island"
+      }
+    },
+    "bridges": {
+      "description": "One bridge from each island to each island it builds on, sorted by the newer island, then the order of builds-on.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/bridge"
+      }
+    }
+  },
+  "$defs": {
+    "point": {
+      "description": "A position [x, z].",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number"
+      }
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "card_id": {
+      "type": "string",
+      "pattern": "^w:[a-z0-9][a-z0-9._-]{0,119}$"
+    },
+    "island_code": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "island": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "kind",
+        "status",
+        "revision",
+        "revisions",
+        "date",
+        "anchored",
+        "center",
+        "radius",
+        "height",
+        "builds_on",
+        "notes",
+        "cards"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/island_code"
+        },
+        "kind": {
+          "enum": [
+            "once",
+            "long"
+          ]
+        },
+        "status": {
+          "enum": [
+            "active",
+            "concluded",
+            "archived"
+          ]
+        },
+        "revision": {
+          "description": "The state that is drawn: 0 before any revision, n after the n-th revision.",
+          "$ref": "#/$defs/count"
+        },
+        "revisions": {
+          "description": "The number of revisions that the island has in all.",
+          "$ref": "#/$defs/count"
+        },
+        "date": {
+          "description": "The date of the drawn state: the day the island was created, or the date of its revision.",
+          "$ref": "#/$defs/date"
+        },
+        "anchored": {
+          "description": "False when no cited card has a place on the land and no older island pulls: the island is then at the origin.",
+          "type": "boolean"
+        },
+        "center": {
+          "description": "The center of the island over the land.",
+          "$ref": "#/$defs/point"
+        },
+        "radius": {
+          "description": "The size of the island: the distance to the farthest placed card, at least 2.",
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "description": "The height of the island. Each island floats one layer above the highest island that it builds on.",
+          "type": "number",
+          "minimum": 0
+        },
+        "builds_on": {
+          "description": "The older islands, in the order of 'builds-on', that existed at this date.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/island_code"
+          }
+        },
+        "notes": {
+          "description": "The number of notes of the island.",
+          "$ref": "#/$defs/count"
+        },
+        "cards": {
+          "description": "The cards cited at this state, sorted by ID. A missing card is a grey empty slot.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cited"
+          }
+        }
+      }
+    },
+    "cited": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "weight",
+        "missing"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/card_id"
+        },
+        "weight": {
+          "description": "One for the citation, plus one for each note of the island that cites the card.",
+          "$ref": "#/$defs/count"
+        },
+        "missing": {
+          "description": "The land has no valid card with this ID, so the card does not pull the island.",
+          "type": "boolean"
+        }
+      }
+    },
+    "bridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "newer",
+        "older",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "newer": {
+          "$ref": "#/$defs/island_code"
+        },
+        "older": {
+          "$ref": "#/$defs/island_code"
+        },
+        "from": {
+          "description": "Where the bridge leaves the newer island.",
+          "$ref": "#/$defs/point"
+        },
+        "to": {
+          "description": "Where the bridge reaches the older island.",
+          "$ref": "#/$defs/point"
+        }
+      }
+    }
+  }
+}

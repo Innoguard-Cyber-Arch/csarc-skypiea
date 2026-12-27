@@ -35,7 +35,7 @@ TRUSTED_CHECK_PRODUCERS: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "verify": (
         ".github/workflows/ci.yml",
-        frozenset({"merge_group", "pull_request_target"}),
+        frozenset({"merge_group", "pull_request", "pull_request_target"}),
     ),
     "review": (
         ".github/workflows/pr-review.yml",
@@ -155,7 +155,7 @@ def trusted_check_run_matches_context(
         and item.get("external_id") == f"csarc-review:{run_id}:{head_sha}"
         and item.get("details_url") == run.get("html_url")
     )
-    return (
+    matched = (
         type(run.get("id")) is int
         and run["id"] == run_id
         and (suite_matches or published_review_matches)
@@ -166,6 +166,55 @@ def trusted_check_run_matches_context(
         and run.get("event") in trusted_events
         and (pull_base is None or run_targets_base(run, pull_base))
     )
+    if matched and run.get("event") == "pull_request":
+        require_unchanged_producers(github, repo, head_sha, run, pull_base)
+    return matched
+
+
+def require_unchanged_producers(
+    github: GitHub,
+    repo: str,
+    head_sha: str,
+    run: dict[str, Any],
+    pull_base: dict[str, Any] | None,
+) -> None:
+    """Refuse a pull_request producer whose workflows differ from the base."""
+    # Issue #2162: a `pull_request` run loads its workflow YAML from the pull
+    # request, so every workflow file the table names must be the same blob
+    # at the head and at the base branch tip.
+    base_ref = (pull_base or {}).get("ref")
+    if not base_ref:
+        pulls = run.get("pull_requests")
+        refs = (
+            {
+                str(((item or {}).get("base") or {}).get("ref") or "")
+                for item in pulls
+                if isinstance(item, dict)
+            }
+            if isinstance(pulls, list)
+            else set()
+        )
+        base_ref = next(iter(refs)) if len(refs) == 1 else ""
+    if not base_ref:
+        raise RuntimeError(
+            "Verify check: pull_request run has no single base branch. "
+            "Rerun verify on the pull request."
+        )
+    base = urllib.parse.quote(str(base_ref), safe="/")
+    for path in sorted(
+        {workflow for workflow, _ in TRUSTED_CHECK_PRODUCERS.values()}
+    ):
+        blobs = []
+        for ref in (head_sha, base):
+            payload = github.get(repo, f"contents/{path}?ref={ref}")
+            blob = payload.get("sha") if isinstance(payload, dict) else None
+            blobs.append(blob if isinstance(blob, str) and blob else None)
+        if blobs[0] is None or blobs[0] != blobs[1]:
+            raise RuntimeError(
+                f"Verify check: {path} on the pull request differs from "
+                f"{base_ref}, so a pull_request run is not trusted. Land the "
+                "workflow change on the base first, then rerun verify."
+            )
 
 
 def run_targets_base(run: dict[str, Any], pull_base: dict[str, Any]) -> bool:
