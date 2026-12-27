@@ -24,6 +24,7 @@ const state = {
   islands: null, // island list --all --json
   layout: null, // layout --all
   land: null, // layout --land
+  sky: null, // layout --sky; null if the server has none
   views: new Map(), // island show --json, by code
   check: null, // check --json
   island: null,
@@ -82,13 +83,14 @@ async function saved(doc) {
   notice.hidden = false;
   state.views.clear();
   state.check = null;
-  const [islands, layout, topics, land] = await Promise.all([
+  const [islands, layout, topics, land, sky] = await Promise.all([
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
     getJson('/api/land'),
+    getJson('/api/sky').catch(() => null),
   ]);
-  Object.assign(state, { islands, layout, topics, land });
+  Object.assign(state, { islands, layout, topics, land, sky });
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   if (state.makeScene) {
     state.scene?.dispose();
@@ -206,11 +208,21 @@ async function replay(code, date) {
     if (state.island !== code || state.replay !== date) return;
     state.replayLayout = response.ok ? await response.json() : null;
   }
+  await showSky(date === null ? null : `${code}@${date}`);
   await drawTownHall();
+}
+
+// Show the sky at one revision, or the latest sky. The land does not change;
+// only the islands, links, and marked houses are replaced.
+async function showSky(asOf) {
+  const query = asOf === null ? '' : `?as_of=${encodeURIComponent(asOf)}`;
+  const response = await fetch(`/api/sky${query}`, { credentials: 'same-origin' });
+  if (response.ok) state.scene?.setSky(await response.json());
 }
 
 async function selectIsland(code, { fly = true } = {}) {
   if (state.island !== code) {
+    if (state.replay !== null) showSky(null).catch(showError);
     state.replay = null;
     state.replayLayout = undefined;
     state.island = code;
@@ -310,14 +322,17 @@ async function landText(id) {
 }
 
 async function main() {
-  const [workspaceDoc, islands, layout, topics, land] = await Promise.all([
+  const [workspaceDoc, islands, layout, topics, land, sky] = await Promise.all([
     getJson('/api/workspace'),
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
     getJson('/api/land'),
+    getJson('/api/sky').catch(() => null),
   ]);
-  Object.assign(state, { islands, layout, topics, land, workspace: workspaceDoc.workspace || null });
+  Object.assign(state, {
+    islands, layout, topics, land, sky, workspace: workspaceDoc.workspace || null,
+  });
   renderWorkspace(workspaceDoc);
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
@@ -343,6 +358,11 @@ async function main() {
     },
     onSelectIsland: (code) => selectIsland(code).catch(showError),
     onSelectHouse: (code, id) => selectHouse(code, id).catch(showError),
+    onSelectSkyIsland(code) {
+      selectIsland(code, { fly: false })
+        .then(() => state.scene?.showSkyIsland(code))
+        .catch(showError);
+    },
     onHoverLand(id, x, y) {
       const ticket = ++hovered;
       landText(id).then((text) => {
@@ -352,7 +372,7 @@ async function main() {
     onSelectLandHouse(id) {
       selectLandHouse(id, { land: state.land, scene: state.scene }).catch(showError);
     },
-  }, landDoc);
+  }, landDoc, state.sky);
   state.scene = state.makeScene(layout, land);
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {

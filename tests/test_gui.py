@@ -1733,6 +1733,286 @@ def test_report_front_end_adds_no_dependency(report_server: GuiServer) -> None:
     assert not re.search(rb"https?://", body)
 
 
+# Issue #162 (floating islands in the 3D scene): the sky input runs in node
+# without WebGL; scene.js and app.js need a browser, so the wiring is checked
+# by reading their text.
+
+SKY_INPUT = STATIC / "sky_input.js"
+
+
+def run_sky(body: str, payload: Any) -> Any:  # noqa: ANN401
+    """Run ``body`` as a module that imports sky_input.js; return its JSON."""
+    script = (
+        f"import * as m from {json.dumps(SKY_INPUT.as_uri())};\n"
+        "import { readFileSync } from 'node:fs';\n"
+        "const data = JSON.parse(readFileSync(0, 'utf8'));\n"
+        f"const out = await (async () => {{ {body} }})();\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [
+            cast("str", shutil.which("node")),
+            "--input-type=module",
+            "-e",
+            script,
+        ],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-800:]
+    return json.loads(done.stdout)
+
+
+def sky_doc(count: int, links: int = 3, label: str = "") -> dict[str, Any]:
+    """A sky document of ``count`` islands over ``land_doc``, fake data."""
+    islands = []
+    for n in range(count):
+        islands.append(
+            {
+                "code": f"isle-{n}{label}",
+                "kind": "once",
+                "status": "active",
+                "revision": 0,
+                "revisions": 0,
+                "date": "2026-12-01",
+                "anchored": True,
+                "center": [float(n), float(-n)],
+                "radius": 3.0,
+                "height": 4.0 + 3.0 * (n % 2),
+                "builds_on": [f"isle-{n - 1}{label}"] if n else [],
+                "notes": 0,
+                "cards": [
+                    {
+                        "id": f"w:card-{(n + k) % 40}",
+                        "weight": 1,
+                        "missing": False,
+                    }
+                    for k in range(links)
+                ]
+                + [{"id": "w:gone", "weight": 1, "missing": True}],
+            }
+        )
+    bridges = [
+        {
+            "newer": f"isle-{n}{label}",
+            "older": f"isle-{n - 1}{label}",
+            "from": [float(n), float(-n)],
+            "to": [float(n - 1), float(1 - n)],
+        }
+        for n in range(1, count)
+    ]
+    return {
+        "schema": 3,
+        "kind": "sky",
+        "workspace": "solo",
+        "as_of": None,
+        "islands": islands,
+        "bridges": bridges,
+    }
+
+
+@needs_node
+def test_island_scene_maps_islands_links_and_bridges() -> None:
+    land = land_doc(40)
+    out = run_sky(
+        """
+        const i = m.skyInput(data.sky, data.land);
+        return { islands: i.islands, links: Array.from(i.links),
+          count: i.linkCount, bridges: i.bridges.length,
+          bridgeList: i.bridgeList,
+          cited: i.cited, missing: i.missing };
+        """,
+        {"sky": sky_doc(3), "land": land},
+    )
+    assert [i["code"] for i in out["islands"]] == ["isle-0", "isle-1", "isle-2"]
+    first = out["islands"][0]
+    assert (first["x"], first["y"], first["z"]) == (0.0, 4.0, -0.0)
+    assert out["islands"][1]["y"] == 7.0
+    # Each island links to each cited house at the position of the land.
+    assert out["count"] == 9
+    assert len(out["links"]) == 9 * 6
+    house = land["houses"][0]
+    assert out["links"][3] == pytest.approx(house["x"], rel=1e-6)
+    assert out["links"][5] == pytest.approx(house["z"], rel=1e-6)
+    assert out["links"][:3] == [0.0, 4.0, -0.0]
+    # A missing card does not draw a link; a bridge joins builds-on islands.
+    assert out["missing"] == 3
+    assert out["bridgeList"] == [
+        {"newer": "isle-1", "older": "isle-0"},
+        {"newer": "isle-2", "older": "isle-1"},
+    ]
+    assert out["bridges"] == 2 * 18
+
+
+@needs_node
+def test_island_links_are_one_buffer() -> None:
+    out = run_sky(
+        """
+        const i = m.skyInput(data.sky, data.land);
+        return [i.links.constructor.name, i.bridges.constructor.name,
+          i.links.length % 6, i.bridges.length % 18];
+        """,
+        {"sky": sky_doc(5), "land": land_doc(40)},
+    )
+    assert out == ["Float32Array", "Float32Array", 0, 0]
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    assert scene.count("new THREE.LineSegments(") == 1
+    assert "input.links" in scene
+    assert "input.bridges" in scene
+
+
+@needs_node
+def test_island_scene_input_is_bounded() -> None:
+    out = run_sky(
+        """
+        const i = m.skyInput(data.sky, data.land);
+        return { islands: i.islands.length, links: i.linkCount,
+          bridges: i.bridges.length / 18,
+          limits: [m.MAX_ISLANDS, m.MAX_LINKS] };
+        """,
+        {"sky": sky_doc(2000, links=60), "land": land_doc(40)},
+    )
+    max_islands, max_links = out["limits"]
+    assert out["islands"] == max_islands <= 500
+    assert out["links"] == max_links <= 20000
+    assert out["bridges"] <= max_islands - 1
+
+
+@needs_node
+def test_island_scene_input_is_deterministic_and_old_data_is_none() -> None:
+    body = (
+        "const i = m.skyInput(data.sky, data.land);"
+        "return i && [i.islands, Array.from(i.links), Array.from(i.bridges)];"
+    )
+    payload = {"sky": sky_doc(8), "land": land_doc(40)}
+    assert run_sky(body, payload) == run_sky(body, payload)
+    old = {"sky": {"schema": 1, "islands": [], "bridges": []}, "land": None}
+    assert run_sky(body, old) is None
+
+
+@needs_node
+def test_island_labels_are_text() -> None:
+    evil = "<script>alert(1)</script>"
+    out = run_sky(
+        """
+        const touched = [];
+        const create = (tag) => new Proxy({ tag, children: [] }, {
+          set(target, key, value) {
+            touched.push(String(key));
+            target[key] = value;
+            return true;
+          },
+        });
+        const input = m.skyInput(data.sky, data.land);
+        input.islands[0].label = data.evil;
+        const nodes = m.islandLabelNodes(input.islands, create);
+        return {
+          touched: [...new Set(touched)].sort(),
+          texts: nodes.map((n) => n.textContent),
+          tags: nodes.map((n) => n.tag),
+        };
+        """,
+        {"sky": sky_doc(2), "land": land_doc(5), "evil": evil},
+    )
+    assert out["texts"][0] == evil
+    assert set(out["tags"]) == {"span"}
+    assert "innerHTML" not in out["touched"]
+    assert "textContent" in out["touched"]
+    for name in ("scene.js", "sky_input.js", "app.js"):
+        text = (STATIC / name).read_text(encoding="utf-8")
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML", text)
+
+
+def test_island_front_end_adds_no_build_step_or_dependency() -> None:
+    for name in ("sky_input.js", "scene.js", "app.js"):
+        text = (STATIC / name).read_text(encoding="utf-8")
+        assert not re.search(r"https?://|require\(", text)
+    assert not re.search(
+        r"^import .* from '(?!\.|three)",
+        (STATIC / "scene.js").read_text(),
+        re.M,
+    )
+
+
+def test_island_click_opens_the_report_panel() -> None:
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "handlers.onSelectSkyIsland(skyCode)" in scene
+    # The click selects the island with the existing report panel, then flies.
+    handler = app.split("onSelectSkyIsland(code) {", 1)[1].split("},", 1)[0]
+    assert "selectIsland(code, { fly: false })" in handler
+    assert "showSkyIsland(code)" in handler
+
+
+def test_api_sky_equals_cli_json(
+    report_server: GuiServer, report_notes: Path
+) -> None:
+    cookie = session_cookie(report_server)
+    gui = api_json(report_server, cookie, "/api/sky")
+    cli = cli_json(report_notes, "layout", "--sky")
+    assert_same_fields(gui, cli)
+    assert gui["kind"] == "sky"
+    assert [i["code"] for i in gui["islands"]] == sorted(
+        i["code"] for i in gui["islands"]
+    )
+
+
+def test_api_sky_as_of_equals_cli_json_and_land_is_unchanged(
+    report_server: GuiServer, report_notes: Path
+) -> None:
+    cookie = session_cookie(report_server)
+    land_before = api_json(report_server, cookie, "/api/land")
+    latest = api_json(report_server, cookie, "/api/sky")
+    early = api_json(report_server, cookie, "/api/sky?as_of=rp%402026-12-10")
+    cli = cli_json(report_notes, "layout", "--as-of", "rp@2026-12-10")
+    assert_same_fields(early, cli)
+    assert early["as_of"]["island"] == "rp"
+    # The sky replaces the cited cards; the land does not move.
+    cards = lambda doc: {  # noqa: E731
+        c["id"] for i in doc["islands"] if i["code"] == "rp" for c in i["cards"]
+    }
+    assert cards(early) != cards(latest)
+    assert api_json(report_server, cookie, "/api/land") == land_before
+
+
+@needs_node
+def test_island_replay_marks_cited_houses_and_land_input_is_unchanged(
+    report_server: GuiServer,
+) -> None:
+    cookie = session_cookie(report_server)
+    land = api_json(report_server, cookie, "/api/land")
+    latest = api_json(report_server, cookie, "/api/sky")
+    early = api_json(report_server, cookie, "/api/sky?as_of=rp%402026-12-10")
+    for doc in (latest, early):
+        doc["islands"] = [i for i in doc["islands"] if i["code"] == "rp"]
+    out = run_sky(
+        """
+        const a = m.skyInput(data.latest, data.land);
+        const b = m.skyInput(data.early, data.land);
+        return { latest: a.cited, early: b.cited, asOf: b.asOf };
+        """,
+        {"latest": latest, "early": early, "land": land},
+    )
+    assert out["latest"] != out["early"]
+    assert out["asOf"]["island"] == "rp"
+    # Every marked house is a house of the land, at its own place.
+    ids = {h["id"] for h in land["houses"]}
+    assert set(out["early"]) <= ids
+    assert api_json(report_server, cookie, "/api/land") == land
+
+
+def test_api_sky_unknown_revision_is_not_found(
+    report_server: GuiServer,
+) -> None:
+    cookie = session_cookie(report_server)
+    for query in ("nowhere%401", "rp%40nope", "bad"):
+        response, _ = get_body(report_server, f"/api/sky?as_of={query}", cookie)
+        assert response.status == 404
+
+
 # #156: edit topics, revisions, and claims from the GUI panels.
 
 JS_FIND = """
