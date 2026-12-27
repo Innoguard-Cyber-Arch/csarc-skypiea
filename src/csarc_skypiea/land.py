@@ -66,6 +66,7 @@ from csarc_skypiea.store import ContentStore
 from csarc_skypiea.topics import (
     Topic,
     TopicTree,
+    UsesResolver,
     load_topics,
     resolve_topics,
 )
@@ -132,6 +133,7 @@ def workspace_land(
     *,
     max_level: str | None = None,
     upto: int | None = None,
+    resolver: UsesResolver | None = None,
 ) -> dict[str, Any]:
     """Read the notes repository at ``root`` and return its land layout.
 
@@ -141,6 +143,8 @@ def workspace_land(
         stores: The stores to look for files in.
         max_level: Leave out cards above this level of the workspace.
         upto: Draw only the first ``upto`` cards by arrival.
+        resolver: Reads the tree of the ``uses`` workspace; without it only
+            this workspace's own tree is drawn.
 
     Raises:
         TopicsError: ``topics.yaml`` is not valid.
@@ -163,7 +167,7 @@ def workspace_land(
     return build_land(
         cards,
         notes,
-        None if tree is None else resolve_topics(tree, None),
+        None if tree is None else resolve_topics(tree, resolver),
         workspace=workspace.name,
         levels=workspace.classification,
         stored=stored_lookup(stores),
