@@ -5,6 +5,7 @@
 
 import { claimAddForm, claimControls, reviseForm } from './edit.js';
 import { el } from './panels.js';
+import { staleCount, staleEvidence, staleLabel } from './stale.js';
 
 const CLAIM_LABELS = { supported: '有支持', contested: '有爭議', open: '未決' };
 const STANCE_LABELS = { for: '支持', against: '反對' };
@@ -116,7 +117,7 @@ export function revisionsTab(ctx) {
       changes ? el('p', { className: 'meta', text: `主張：${changes}` }) : null);
     if (selected) box.append(replayBox(ctx, evidenceAfter(island, index)));
   });
-  if (ctx.edit) box.append(reviseForm(ctx.edit, island.code));
+  if (ctx.edit) box.append(reviseForm(ctx.edit, island.code, ctx.draft ?? []));
   return box;
 }
 
@@ -168,4 +169,40 @@ export function claimsTab(ctx) {
   }
   if (ctx.edit) box.append(claimAddForm(ctx.edit, ctx.view.island.code, ctx.view.island.claims ?? []));
   return box;
+}
+
+// The marker on the town hall: the count, the list of new cards, and the
+// button. `ctx.onNewRevision(lines)` opens the revision form with the lines.
+export function staleBox(row, ctx) {
+  if (staleCount(row) === 0) return null;
+  const list = el('ul', { className: 'stale-list', hidden: true },
+    ...row.cards.map((card) => el('li', { className: 'line' },
+      el('button', {
+        type: 'button',
+        className: 'link',
+        'data-stale-card': card.id,
+        onclick: () => ctx.onSelectHouse(card.id),
+        text: `${card.id} ${card.title}`,
+      }),
+      el('span', { className: 'meta', text: ` ${card.added}` }))));
+  const toggle = el('button', {
+    type: 'button',
+    className: 'badge stale-badge',
+    'data-stale': String(staleCount(row)),
+    'aria-expanded': 'false',
+    onclick: () => {
+      list.hidden = !list.hidden;
+      toggle.setAttribute('aria-expanded', String(!list.hidden));
+    },
+    text: `● ${staleLabel(row)}`,
+  });
+  const start = el('button', {
+    type: 'button',
+    'data-new-revision': row.code,
+    disabled: !ctx.edit?.canWrite,
+    title: ctx.edit?.canWrite ? undefined : '沒有指定工作區，不能儲存',
+    onclick: () => ctx.onNewRevision(staleEvidence(row)),
+    text: '開新一版',
+  });
+  return el('div', { className: 'stale', 'data-stale-island': row.code }, toggle, start, list);
 }

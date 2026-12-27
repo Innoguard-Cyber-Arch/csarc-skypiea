@@ -8,6 +8,7 @@ data, then prints it. ``list`` and ``show`` print what
 
 import argparse
 from datetime import date
+from pathlib import Path
 
 from csarc_skypiea.cards import CardRepository
 from csarc_skypiea.collect import utc_now
@@ -51,7 +52,9 @@ from csarc_skypiea.islands import (
     show_island,
 )
 from csarc_skypiea.notes import load_notes
+from csarc_skypiea.stale import IslandStaleness, StaleList, stale_islands
 from csarc_skypiea.store import StoreUnavailableError, open_store
+from csarc_skypiea.topics import load_topics, resolve_topics
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -62,7 +65,11 @@ def configure(parser: argparse.ArgumentParser) -> None:
         sub = actions.add_parser(
             name, parents=[common_options()], help=help_text
         )
-        if name != "list":
+        if name == "stale":
+            sub.add_argument(
+                "code", nargs="?", help="island code; default: every island"
+            )
+        elif name != "list":
             sub.add_argument("code", help="island code (a short code)")
         return sub
 
@@ -132,6 +139,8 @@ def configure(parser: argparse.ArgumentParser) -> None:
         "--all", action="store_true", help="also list archived islands"
     )
     add_json_option(listing)
+    stale = action("stale", "list new cards under the topics of islands")
+    add_json_option(stale)
     show = action("show", "show cards, queue, citations, and progress")
     show.add_argument(
         "--skip-store",
@@ -216,6 +225,8 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
         return run_list(ctx, repository, args.all, json=args.json)
     if args.action == "new":
         return run_new(ctx, repository, args)
+    if args.action == "stale":
+        return run_stale(ctx, repository, args.code, json=args.json)
     if args.action == "show":
         return run_show(
             ctx, repository, args.code, args.skip_store, json=args.json
@@ -450,6 +461,60 @@ def run_list(
             "them."
         )
     return 0
+
+
+def stale_document(
+    repository: IslandRepository, root: Path, code: str | None
+) -> StaleList:
+    """Return what ``island stale`` reports for the notes at ``root``."""
+    if code is not None:
+        repository.load(code)
+    islands, _ = repository.load_valid()
+    cards = CardRepository(root).load_valid()[0]
+    tree = load_topics(root)
+    return stale_islands(
+        islands,
+        cards,
+        None if tree is None else resolve_topics(tree, None),
+        code,
+    )
+
+
+def run_stale(
+    ctx: Context,
+    repository: IslandRepository,
+    code: str | None,
+    *,
+    json: bool = False,
+) -> int:
+    """Print the new cards of each active island, and those with none."""
+    result = stale_document(repository, ctx.notes, code)
+    if json:
+        ctx.json(result)
+        return 0
+    if not result.islands:
+        ctx.out("NOTICE: No active islands to check.")
+        return 0
+    for row in result.islands:
+        print_stale(ctx, row)
+    return 0
+
+
+def stale_line(row: IslandStaleness) -> str:
+    """Return the one-line summary of an island's new cards."""
+    count = len(row.cards)
+    if count == 0:
+        return f"{row.code}  r{row.revision}  as of {row.as_of}  no new cards"
+    noun = "card" if count == 1 else "cards"
+    return f"{row.code}  r{row.revision}  as of {row.as_of}  {count} new {noun}"
+
+
+def print_stale(ctx: Context, row: IslandStaleness) -> None:
+    """Print one island row, then its new cards."""
+    # message-pattern: allow X5 one row of the stale list
+    ctx.out(stale_line(row))
+    for card in row.cards:
+        ctx.out(f"  {card.id}  {card.added}  {card.title}")
 
 
 def run_show(

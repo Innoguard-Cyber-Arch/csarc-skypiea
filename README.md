@@ -249,6 +249,7 @@ csarc-skypiea island cite pi notes/injection-overview.md
 ```
 
 - `island show` 算出這座島的來源卡、主題、待人工下載的佇列、島上筆記的引用和進度：卡數、已存檔、已抽全文、被島上筆記引用的卡、沒有引用的段落數，長期島另外列檢視週期。這些都是算出來的，不寫回 `island.yaml`。`--skip-store` 不讀 store，已存檔和已抽全文顯示 `not checked`。
+- `island stale [<島代號>]` 列出每座 `active` 島自最近一次修訂（`as_of`，沒有修訂時是建立日）以來的新文獻：卡 ID、標題、到達日期（`added`），沒有新文獻的島也列一行。新文獻是「歸入島所引用主題（含子主題）、不在島的 `sources` 裡、`added` 晚於 `as_of`」的卡；島引用的主題是 `topics.yaml` 裡島上卡所歸入的主題，加上島自己的主題路徑裡和 `topics.yaml` 的主題 ID 同名的主題。沒有 `topics.yaml` 時每座島都沒有新文獻。已歸檔與已結案的島不列出。只讀：不寫檔案、不呼叫語言模型、不改主張；輸出不含本機路徑。加 `--json` 時鍵見下面的「JSON 輸出」。要開新一版，把清單裡的版本用 `island revise --add` 寫進去，再自己改主張。
 - `inventory --island` 和 `queue --island` 只列這座島的卡。`island list`、`island show` 加 `--json` 時印成一份 JSON，鍵見下面的「JSON 輸出」。
 
 `island.yaml` 的欄位：
@@ -408,6 +409,7 @@ csarc-skypiea fetch --json
   - `inventory`：`cards`；每張卡有 `id`、`status`、`classification`、`versions`、`files`、`files_in_store`。加 `--skip-store` 時 `files_in_store` 是 `null`。
   - `queue`：`groups` 和 `blocked`。每組有 `reason`、`description`、`cards`，卡有 `id`、`file_name`、`link`、`title`、`note`；`blocked` 的每個版本有 `id`、`file_name`、`link`、`title`、`fetch_status`、`description`。沒有連結或說明時是 `null`。`--json` 不能和 `--markdown` 一起用。
   - `check`：`ok`、`cards`、`notes`、`islands`（檢查了幾張卡、幾則筆記、幾座格式正確的島）、`errors`、`warnings`。結束碼和文字輸出相同，有錯時是 1。錯誤和警告只放在 JSON 裡，不另外印到 stderr；store 無法使用的警告照樣印到 stderr。
+  - `island stale`：`islands`，每座 active 島有 `code`、`title`、`revision`（修訂數）、`as_of`、`topics`（島引用的主題 ID，含子主題）和 `cards`（新文獻，每張有 `id`、`title`、`added`、`evidence`：開新一版預填的版本 ID，沒有版本時是 `null`）。
   - `island list`：`islands` 和 `archived_hidden`（沒列出的封存島數）。每座島有 `code`、`title`、`kind`、`status`、`cards`、`review_due`，依島代號排序。
   - `island show`：`island`（`code`、`title`、`question`、`kind`、`status`、`created`、`review_every`、`last_reviewed`、`conclusion`，`conclusion` 是相對於筆記 repo 的路徑）、`progress`、`cards`、`topics`、`queue`、`citations`。卡和進度裡的 `stored`、`extracted` 在加 `--skip-store` 時是 `null`；找不到來源卡的卡 `missing` 是 `true`。
   - `topics`：`uses`（引用的工作區，沒有時是 `null`）、`topics`（樹；每個主題有 `id`、`name`、`cards`、`children`）、`unclassified`（沒歸類的卡）。
@@ -491,6 +493,7 @@ csarc-skypiea --notes path/to/notes gui --port 8765 --no-browser
 - 右欄是選中那張卡的書目、版本、檔案（含 sha256）和引用它的筆記。PDF 用瀏覽器內建的檢視器在新分頁打開，支援 Range；筆記裡的 `p.N` 直接跳到那一頁。其他類型的檔案只能下載，不在瀏覽器裡打開。
 - 可以重複 `--workspace`（或用設定檔的 `default_workspaces`）一次掛載多個工作區，各自讀自己的 `path`。左欄「掛載的工作區」列出它們，選一個就讓所有讀取都來自那個工作區，每份資料都標明它的工作區（`/api/...?workspace=<名稱>`）。「主題樹」列出每個有 `topics.yaml` 的工作區；選一棵，`/api/land?tree=<名稱>` 就回那棵樹的 `layout --land`，畫面固定顯示目前的樹名。樹有 `uses` 時，必須兩邊的政策都允許讀、而且那個工作區也掛載了才顯示，否則拒絕並說明原因（預設拒絕，和命令列用同一個檢查）。掛載多個工作區時要先選「寫入目標」，沒選就不能寫入；選擇只存在這個分頁，伺服器不記。
 - 編輯：右欄的卡有「主題」下拉選單（選項來自 `topics.yaml` 的主題樹，選「未歸類」就移除）和「新增子主題」；島的「修訂」分頁可新增修訂（日期是儲存當天，由伺服器記錄；增減的證據一行一筆，格式 `v:作者年份@標籤#頁碼`），「主張」分頁可新增主張、改狀態、附支持或反對的證據（卡版本與頁碼）、撤回；頁首可選一座舊島設定疊建，成環時顯示錯誤。每個表單送一個 `POST /api/write/<端點>`（見下方安全設計），沒有工作區名稱時按鈕是灰的。每次儲存後頁面列出改了哪些檔案，並提醒用 git 提交再開 PR；畫面沒有提交、推送或開 PR 的按鈕。寫入失敗時顯示伺服器給的原因，畫面資料不變。`topics.yaml` 裡的 YAML 註解會保留；改不動又不想弄丟註解時，會拒絕寫入並請你手改。
+- 過時的島：島的市政廳頁首在島有新文獻時多一個黃色標記「自 r<N> 以來有 <M> 張新文獻」，點開看清單（點卡名在右欄看那張卡）；左欄的島名旁和場景裡浮島的名字前也有 ● 與張數。「開新一版」按鈕切到「修訂」分頁，把新文獻的版本 ID 預先填進「增加的證據」，按「儲存修訂」才寫入，走和一般修訂相同的 `island-revise`（同一個 `question`、新增一筆修訂、`as_of` 更新）；不會自動改主張，也不呼叫任何語言模型。資料來自 `/api/stale`。
 - 瀏覽器不支援 WebGL 時只顯示清單；場景裡能做的事，在清單裡都能做。
 - 伺服器只用 Python 標準庫，前端是 ES module 加 import map，不需要建置，也不加新的依賴。
 
@@ -502,6 +505,13 @@ csarc-skypiea --notes path/to/notes gui --port 8765 --no-browser
 4. 卡名或主題名含 `<script>` 這類文字時，畫面上原樣顯示為文字，不會執行。
 5. 1000 張卡的工作區可以順暢捲動與旋轉。
 6. 舊的島仍在大地旁邊，點島與點島上的房子照舊。
+
+手動驗證過時的島（還沒有在瀏覽器裡測過，請在真實筆記 repo 上看一次）：
+
+1. 在真實筆記 repo 再加一張歸入 `prompt-isolation` 的卡，`csarc-skypiea island stale` 列出 `pi-defense` 有 1 張新文獻。
+2. 開 GUI：左欄 `pi-defense` 旁有 ● 與「1 張新文獻」，場景裡浮島名字前有 ●，市政廳頁首有黃色標記，點開看到那張卡。
+3. 按「開新一版」：切到「修訂」分頁，「增加的證據」已填好那張卡的版本；儲存後 `as_of` 更新、標記消失、主張沒有變。
+4. 已歸檔的島沒有標記；卡名含 `<script>` 這類文字時原樣顯示為文字。
 
 手動驗證換主題樹後的重排（開真實筆記 repo 的 GUI，至少掛載兩個有 `topics.yaml` 的工作區；尚未用瀏覽器實測）：
 
@@ -516,6 +526,7 @@ GUI 的資料和 CLI 相同：每個 API 呼叫的都是 CLI 用的同一個函�
 | --- | --- |
 | `/api/workspace` | `workspace --json` |
 | `/api/islands` | `island list --all --json` |
+| `/api/stale` | `island stale --json` |
 | `/api/island/<島代號>` | `island show <島代號> --json` |
 | `/api/inventory[?island=<島代號>]` | `inventory [--island <島代號>] --json` |
 | `/api/queue[?island=<島代號>]` | `queue [--island <島代號>] --json` |

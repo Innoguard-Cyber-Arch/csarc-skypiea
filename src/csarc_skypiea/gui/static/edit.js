@@ -150,7 +150,7 @@ const EVIDENCE_HINT = '每行一筆：v:作者年份@標籤#頁碼';
 
 // 修訂 tab: add a revision. The date is the day of the save, set by the
 // server; evidence is added and removed by version ID and page.
-export function reviseForm(edit, code) {
+export function reviseForm(edit, code, prefill = []) {
   return editForm(edit, {
     endpoint: 'island-revise',
     title: '新增修訂',
@@ -158,7 +158,7 @@ export function reviseForm(edit, code) {
     className: 'revise-form',
     fields: [
       { name: 'date', label: '日期（儲存當天，由伺服器記錄）', value: new Date().toISOString().slice(0, 10), readonly: true },
-      { name: 'add', label: '增加的證據', rows: 3, placeholder: EVIDENCE_HINT },
+      { name: 'add', label: '增加的證據', rows: 3, placeholder: EVIDENCE_HINT, value: prefill.join('\n') },
       { name: 'remove', label: '移除的證據', rows: 2, placeholder: EVIDENCE_HINT },
     ],
     build: ({ add, remove }) => ({ code, add: lines(add), remove: lines(remove) }),
