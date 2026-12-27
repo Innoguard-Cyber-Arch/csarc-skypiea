@@ -24,6 +24,12 @@ from csarc_skypiea.islands import (
 )
 from csarc_skypiea.notes import Note
 from csarc_skypiea.store import ContentStore
+from csarc_skypiea.topics import (
+    TOPICS_FILE,
+    TopicTree,
+    UsesResolver,
+    validate_topics,
+)
 
 STORE_MODES = ("error", "warn", "skip")
 UNLABELED_TLP = "TLP:RED"
@@ -64,6 +70,8 @@ def check(
     problems: Sequence[str] = (),
     warn_uncited: bool = False,
     islands: Sequence[Island] = (),
+    topics: TopicTree | None = None,
+    uses_resolver: UsesResolver | None = None,
 ) -> Report:
     """Check cards, notes, citations, labels, and stored files.
 
@@ -77,12 +85,18 @@ def check(
         problems: Problems already found while loading cards and notes.
         warn_uncited: Warn about each paragraph that has no citation.
         islands: The valid research islands. Their notes are in ``notes``.
+        topics: The topic tree of the workspace, or None without a
+            ``topics.yaml``.
+        uses_resolver: Returns the tree of the workspace that ``uses``
+            names; without it, ``uses`` is reported as a warning.
     """
     report = Report(errors=list(problems))
     _check_cards(cards, levels, report)
     _check_duplicates(cards, report)
     _check_notes(cards, notes, levels, stores, report)
     _check_islands(cards, notes, islands, report)
+    if topics is not None:
+        _check_topics(cards, topics, uses_resolver, report)
     page_stores = () if store_mode == "skip" else stores
     _check_island_reports(cards, islands, page_stores, report)
     if store_mode != "skip":
@@ -94,6 +108,22 @@ def check(
             for line in note.uncited
         )
     return report
+
+
+def _check_topics(
+    cards: Sequence[SourceCard],
+    topics: TopicTree,
+    resolver: UsesResolver | None,
+    report: Report,
+) -> None:
+    report.errors.extend(
+        validate_topics(topics, {card.id for card in cards}, resolver)
+    )
+    if topics.uses is not None and resolver is None:
+        report.warnings.append(
+            f"{TOPICS_FILE}: uses: workspace '{topics.uses}' is not read "
+            "here, so topic IDs from it are not checked"
+        )
 
 
 def _check_cards(
