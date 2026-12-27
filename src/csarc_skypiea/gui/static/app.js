@@ -2,6 +2,7 @@
 // scene when the browser has WebGL. Every action in the scene also works
 // from the lists, so the page is usable without WebGL.
 
+import { savedNotice } from './edit.js';
 import {
   el,
   markCurrent,
@@ -32,6 +33,9 @@ const state = {
   replay: null, // the revision date being looked at, or null
   replayLayout: undefined, // layout --as-of document; null if not available
   scene: null,
+  workspace: null, // the one write target, from /api/workspace
+  topics: null, // topics --json
+  makeScene: null,
 };
 const panel = () => document.getElementById('panel');
 
@@ -42,6 +46,65 @@ async function getJson(path) {
   }
   return response.json();
 }
+
+// One write request. The body names the one workspace of this page; the
+// cookie goes with it. A refusal throws the reason the server gave.
+async function writeRequest(endpoint, body) {
+  const response = await fetch(`/api/write/${endpoint}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, workspace: state.workspace }),
+  });
+  const text = await response.text();
+  let doc = null;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    doc = null;
+  }
+  if (!response.ok) {
+    const error = new Error(doc?.error ?? `HTTP ${response.status} ${text.trim()}`);
+    error.problems = doc?.problems ?? [];
+    throw error;
+  }
+  return doc;
+}
+
+// After a save: show the files, then read everything again, so the lists,
+// the panels and the scene follow the files.
+async function saved(doc) {
+  const notice = document.getElementById('save-notice');
+  notice.replaceChildren(savedNotice(doc));
+  notice.hidden = false;
+  state.views.clear();
+  state.check = null;
+  const [islands, layout, topics] = await Promise.all([
+    getJson('/api/islands'),
+    getJson('/api/layout'),
+    getJson('/api/topics'),
+  ]);
+  Object.assign(state, { islands, layout, topics });
+  renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
+  if (state.makeScene) {
+    state.scene?.dispose();
+    state.scene = state.makeScene(layout);
+  }
+  if (state.island) {
+    markCurrent('#islands [data-island]', 'data-island', state.island);
+    await drawTownHall();
+    if (state.house) await refreshDetail(state.island, state.house);
+  } else if (document.getElementById('view-title').textContent === '群島') {
+    showArchipelago();
+  }
+}
+
+const edit = {
+  get canWrite() { return Boolean(state.workspace); },
+  write: writeRequest,
+  onSaved: saved,
+};
+const editing = () => ({ edit, topics: state.topics });
 
 function hasWebGL() {
   try {
@@ -106,6 +169,8 @@ async function drawTownHall() {
     queue: state.queue,
     inventory: state.inventory,
     check: checkDoc,
+    edit,
+    islands: state.islands.islands,
     tab: state.tab,
     house: state.house,
     replay: state.replay,
@@ -173,6 +238,10 @@ async function selectHouse(code, id) {
   state.house = id;
   markCurrent('#panel [data-house]', 'data-house', id);
   state.scene?.showHouse(code, id);
+  await refreshDetail(code, id);
+}
+
+async function refreshDetail(code, id) {
   const house = houses(code).get(id) ?? null;
   const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
   if (state.house !== id) return;
@@ -181,7 +250,7 @@ async function selectHouse(code, id) {
     return;
   }
   if (!response.ok) throw new Error(`card ${id}: HTTP ${response.status}`);
-  renderDetail(await response.json(), house, null);
+  renderDetail(await response.json(), house, null, editing());
 }
 
 async function showWorkspaceView(kind) {
@@ -205,7 +274,7 @@ async function showWorkspaceView(kind) {
 async function showCard(id) {
   const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
   if (response.status === 404) renderDetail(null, null, id);
-  else if (response.ok) renderDetail(await response.json(), null, null);
+  else if (response.ok) renderDetail(await response.json(), null, null, editing());
 }
 
 function setListOnly(listOnly) {
@@ -224,12 +293,13 @@ async function hoverText(code, house) {
 }
 
 async function main() {
-  const [workspaceDoc, islands, layout] = await Promise.all([
+  const [workspaceDoc, islands, layout, topics] = await Promise.all([
     getJson('/api/workspace'),
     getJson('/api/islands'),
     getJson('/api/layout'),
+    getJson('/api/topics'),
   ]);
-  Object.assign(state, { islands, layout });
+  Object.assign(state, { islands, layout, topics, workspace: workspaceDoc.workspace || null });
   renderWorkspace(workspaceDoc);
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
@@ -246,7 +316,7 @@ async function main() {
   }
   const { createScene } = await import('./scene.js');
   let hovered = 0;
-  state.scene = createScene(document.getElementById('scene'), layout, {
+  state.makeScene = (doc) => createScene(document.getElementById('scene'), doc, {
     onHover(code, house, x, y) {
       const ticket = ++hovered;
       hoverText(code, house).then((text) => {
@@ -256,6 +326,7 @@ async function main() {
     onSelectIsland: (code) => selectIsland(code).catch(showError),
     onSelectHouse: (code, id) => selectHouse(code, id).catch(showError),
   });
+  state.scene = state.makeScene(layout);
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {
     listOnly = !listOnly;

@@ -7,6 +7,7 @@ Each method returns the document that a CLI command prints with
 Method                 Same document as
 =====================  ==================================================
 ``workspace()``        ``workspace --json``
+``topics()``           ``topics --json``
 ``islands()``          ``island list --all --json``
 ``island(code)``       ``island show CODE --json``
 ``inventory(code)``    ``inventory [--island CODE] --json``
@@ -52,6 +53,7 @@ from csarc_skypiea.store import (
 )
 from csarc_skypiea.store.addressing import parse_digest
 from csarc_skypiea.store.cache import BlobCache, local_copy
+from csarc_skypiea.topics import load_topics, resolve_topics, topics_view
 
 PDF = "application/pdf"
 
@@ -175,6 +177,16 @@ class GuiData:
     def workspace_doc(self) -> dict[str, Any]:
         """Return the document of ``workspace --json``."""
         return self._document(workspace_info(self.config, self.workspace))
+
+    def topics(self) -> dict[str, Any]:
+        """Return the document of ``topics --json``."""
+        tree = load_topics(self.notes)
+        cards = CardRepository(self.notes).load_valid()[0]
+        view = topics_view(
+            None if tree is None else resolve_topics(tree, None),
+            [card.id for card in cards],
+        )
+        return self._document(view)
 
     def islands(self) -> dict[str, Any]:
         """Return the document of ``island list --all --json``."""

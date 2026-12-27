@@ -14,6 +14,8 @@ from csarc_skypiea.topics import (
     TOPICS_FILE,
     TopicsError,
     TopicTree,
+    add_topic,
+    assign_card,
     load_topics,
     parse_topics,
     resolve_topics,
@@ -304,3 +306,93 @@ def test_readme_documents_topics() -> None:
     assert "csarc-skypiea topics" in text
     assert "uses:" in text
     assert "6 層" in text
+
+
+# #156: assign and add keep the comments of the file.
+
+COMMENTED = """\
+# Team tree: edit with care.
+topics:
+  - id: attacks  # the attacks
+    name: Attacks
+    children:
+      - id: injection
+        name: Injection
+  # defenses come last
+  - id: defenses
+    name: Defenses
+assign:
+  # classified by hand
+  w:a: [injection]  # first card
+  w:b: [attacks, defenses]
+"""
+
+
+def test_assign_keeps_comments(tmp_path: Path) -> None:
+    (tmp_path / TOPICS_FILE).write_text(COMMENTED, encoding="utf-8")
+    assert assign_card(tmp_path, "w:a", ["defenses"], CARDS) is not None
+    text = (tmp_path / TOPICS_FILE).read_text(encoding="utf-8")
+    expected = COMMENTED.replace(
+        "w:a: [injection]  # first card", "w:a: [defenses]  # first card"
+    )
+    assert text == expected
+    assert assign_card(tmp_path, "w:c", ["attacks"], CARDS) is not None
+    assign_card(tmp_path, "w:b", [], CARDS)
+    text = (tmp_path / TOPICS_FILE).read_text(encoding="utf-8")
+    assert "# Team tree: edit with care." in text
+    assert "# defenses come last" in text
+    assert "# classified by hand" in text
+    assert "# first card" in text
+    assert "w:b" not in text
+    assert "w:c: [attacks]" in text
+    tree = load_topics(tmp_path)
+    assert tree is not None
+    assert dict(tree.assign) == {"w:a": ("defenses",), "w:c": ("attacks",)}
+
+
+def test_assign_refuses_to_drop_comments(tmp_path: Path) -> None:
+    block = COMMENTED.replace(
+        "  w:b: [attacks, defenses]\n", "  w:b:\n    - attacks\n"
+    )
+    (tmp_path / TOPICS_FILE).write_text(block, encoding="utf-8")
+    with pytest.raises(TopicsError, match="has comments"):
+        assign_card(tmp_path, "w:b", ["defenses"], CARDS)
+    assert (tmp_path / TOPICS_FILE).read_text(encoding="utf-8") == block
+
+
+def test_assign_without_comments_still_writes(tmp_path: Path) -> None:
+    (tmp_path / TOPICS_FILE).write_text(TREE, encoding="utf-8")
+    assign_card(tmp_path, "w:c", ["defenses"], CARDS)
+    tree = load_topics(tmp_path)
+    assert tree is not None
+    assert tree.assign["w:c"] == ("defenses",)
+
+
+def test_add_topic_keeps_comments(tmp_path: Path) -> None:
+    (tmp_path / TOPICS_FILE).write_text(COMMENTED, encoding="utf-8")
+    add_topic(tmp_path, "attacks", "jailbreak", "Jailbreak", CARDS)
+    add_topic(tmp_path, "defenses", "filters", "Filters", CARDS)
+    add_topic(tmp_path, None, "misc", "Misc", CARDS)
+    text = (tmp_path / TOPICS_FILE).read_text(encoding="utf-8")
+    for note in ("# Team tree", "# the attacks", "# defenses come last"):
+        assert note in text
+    tree = load_topics(tmp_path)
+    assert tree is not None
+    by_id = {t.id: t for t in tree.topics}
+    assert [c.id for c in by_id["attacks"].children] == [
+        "injection",
+        "jailbreak",
+    ]
+    assert [c.id for c in by_id["defenses"].children] == ["filters"]
+    assert "misc" in by_id
+
+
+def test_add_topic_refuses_bad_input(tmp_path: Path) -> None:
+    (tmp_path / TOPICS_FILE).write_text(COMMENTED, encoding="utf-8")
+    with pytest.raises(TopicsError) as used:
+        add_topic(tmp_path, None, "attacks", "Again", CARDS)
+    assert "more than once" in " ".join(used.value.problems)
+    with pytest.raises(TopicsError) as missing:
+        add_topic(tmp_path, "nope", "x", "X", CARDS)
+    assert "not a topic" in " ".join(missing.value.problems)
+    assert (tmp_path / TOPICS_FILE).read_text(encoding="utf-8") == COMMENTED
