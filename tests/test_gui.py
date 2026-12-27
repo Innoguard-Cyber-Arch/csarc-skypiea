@@ -1095,7 +1095,9 @@ def land_doc(count: int, title_marker: str = "") -> dict[str, Any]:
                 "queue": None,
                 "warnings": 0,
                 "citing_notes": n % 9,
-                "rooms": [{"id": f"v:card-{n}@a", "state": "stored", "reason": None}],
+                "rooms": [
+                    {"id": f"v:card-{n}@a", "state": "stored", "reason": None}
+                ],
                 "order": n,
             }
         )
@@ -1209,11 +1211,18 @@ def test_scene_labels_are_text() -> None:
         """
         const touched = [];
         const create = (tag) => new Proxy({ tag, children: [] }, {
-          set(target, key, value) { touched.push(String(key)); target[key] = value; return true; },
+          set(target, key, value) {
+            touched.push(String(key));
+            target[key] = value;
+            return true;
+          },
         });
         const nodes = m.labelNodes(m.landInput(data).labels, create);
-        return { touched: [...new Set(touched)].sort(),
-                 texts: nodes.map((n) => n.textContent), tags: nodes.map((n) => n.tag) };
+        return {
+          touched: [...new Set(touched)].sort(),
+          texts: nodes.map((n) => n.textContent),
+          tags: nodes.map((n) => n.tag),
+        };
         """,
         doc,
     )
