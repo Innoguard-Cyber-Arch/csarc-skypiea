@@ -6,14 +6,18 @@ hosted-service-and-public-demo ADR). It never decides what is allowed.
 
 What it writes, under the output folder:
 
-* the front-end files of the GUI, copied as they are;
+* the read-only front end: the small bundle in ``gui/public`` (a page, a
+  script and a style). It is not the GUI: it has no write control and no
+  call to a server, and it reads only the JSON below. The GUI files are never
+  copied. The export checks the bundle again, before and after writing;
 * ``data/land.json`` and ``data/sky.json``: the full land and sky layouts
   with every rejected item cut out. A house keeps its place; nothing is laid
   out again. What the layouts derive from the whole land (the order number,
   the length of a road, the radius, the name of the workspace and of its
   levels) is reduced to what the allowed houses alone give;
-* ``data/index.json``, ``data/cards/``, ``data/notes/``, ``data/islands/``:
-  the allowed cards, notes and islands;
+* ``data/index.json`` (with the date the data was generated),
+  ``data/cards/``, ``data/notes/``, ``data/islands/``: the allowed cards,
+  notes and islands;
 * ``export-manifest.json``: what was allowed and why, and the SHA-256 of
   each other file. ``--replace`` removes exactly the files it lists.
 
@@ -34,8 +38,8 @@ import shutil
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from datetime import date
 from importlib.resources import files
-from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +98,7 @@ def export_public(
     *,
     replace: bool = False,
     local_paths: Iterable[str] = (),
+    generated: str | None = None,
 ) -> list[str]:
     """Write the public tier of the notes repository at ``root`` to ``out``.
 
@@ -105,6 +110,8 @@ def export_public(
             manifest, then write again.
         local_paths: Local paths that must not appear in the output, such as
             store folders, besides ``root`` and the home folder.
+        generated: The date to show as the data generation date, as
+            ``YYYY-MM-DD``; today when missing.
 
     Returns:
         The relative paths written, sorted, the manifest last.
@@ -119,8 +126,17 @@ def export_public(
     notes, _ = load_notes(root)
     islands, _ = IslandRepository(root).load_valid()
     boundary = build_boundary(result, cards, islands, root, local_paths)
-    content = build_files(root, workspace, result, cards, notes, islands)
+    content = build_files(
+        root,
+        workspace,
+        result,
+        cards,
+        notes,
+        islands,
+        generated or date.today().isoformat(),
+    )
     shell = front_end()
+    check_read_only(shell)
     content.update(shell)
     content[MANIFEST] = manifest_bytes(result, content)
     prepare(out, replace, content)
@@ -134,6 +150,7 @@ def export_public(
             target.write_bytes(content[name])
             written.append(target)
         check_boundary(out, sorted(content), boundary, skip=set(shell))
+        check_read_only({n: (out / n).read_bytes() for n in shell})
     except BaseException:
         discard(out, written, created)
         raise
@@ -150,6 +167,7 @@ def build_files(
     cards: Sequence[SourceCard],
     notes: Sequence[Note],
     islands: Sequence[Island],
+    generated: str,
 ) -> dict[str, bytes]:
     """Return the data files of the allowed items, by relative path."""
     allowed = {(d.kind, d.id) for d in result.allowed}
@@ -179,6 +197,7 @@ def build_files(
         {
             "schema": MANIFEST_SCHEMA,
             "workspace": PUBLIC_NAME,
+            "generated": generated,
             "cards": sorted(c.id for c in ok_cards),
             "notes": sorted(n.path for n in ok_notes),
             "islands": [
@@ -439,20 +458,51 @@ def island_data(island: Island, notes: Sequence[Note]) -> dict[str, Any]:
 
 
 def front_end() -> dict[str, bytes]:
-    """Return the front-end files of the GUI, by relative path."""
+    """Return the read-only front-end bundle, by relative path."""
     found: dict[str, bytes] = {}
-
-    def walk(folder: Traversable, prefix: str) -> None:
-        for entry in sorted(folder.iterdir(), key=lambda e: e.name):
-            if entry.name.startswith(".") or entry.name == "__pycache__":
-                continue
-            if entry.is_dir():
-                walk(entry, f"{prefix}{entry.name}/")
-            else:
-                found[f"{prefix}{entry.name}"] = entry.read_bytes()
-
-    walk(files("csarc_skypiea").joinpath("gui", "static"), "")
+    folder = files("csarc_skypiea").joinpath("gui", "public")
+    for entry in sorted(folder.iterdir(), key=lambda e: e.name):
+        if entry.is_file() and not entry.name.startswith("."):
+            found[entry.name] = entry.read_bytes()
     return found
+
+
+# What the read-only front end must never hold: a call to a server, a way to
+# write, or a way to turn data into markup.
+FORBIDDEN = (
+    (re.compile(r"/api/"), "a server endpoint"),
+    (
+        re.compile(r"\bPOST\b|\bPUT\b|\bDELETE\b|\bPATCH\b", re.I),
+        "a write call",
+    ),
+    (
+        re.compile(r"XMLHttpRequest|sendBeacon|WebSocket|EventSource"),
+        "a server call",
+    ),
+    (
+        re.compile(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write"),
+        "markup from data",
+    ),
+    (re.compile(r"\beval\s*\(|new\s+Function"), "code from data"),
+    (re.compile(r"<(form|input|textarea|select)\b", re.I), "a write control"),
+    (re.compile(r"contenteditable", re.I), "a write control"),
+)
+
+
+def check_read_only(shell: Mapping[str, bytes]) -> None:
+    """Fail when the front-end bundle has a write control or a server call.
+
+    Raises:
+        BoundaryError: A file of the bundle matches :data:`FORBIDDEN`.
+    """
+    for name, data in sorted(shell.items()):
+        body = data.decode("utf-8", errors="replace")
+        for pattern, what in FORBIDDEN:
+            if pattern.search(body):
+                raise BoundaryError(
+                    f"ERROR: The front end '{name}' holds {what}. The public "
+                    "front end must be read-only. Nothing was kept."
+                )
 
 
 # The manifest.
