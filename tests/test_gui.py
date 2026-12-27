@@ -2146,7 +2146,6 @@ def test_smoke_replay_only_cited_at_that_revision(
     assert out["early"] == cited(early)
     assert out["latest"] == cited(latest)
     assert out["early"] != out["latest"]
-    assert set(out["early"]) != set(out["latest"]) - set(out["early"])
 
 
 @needs_node
