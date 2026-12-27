@@ -52,6 +52,14 @@ const state = {
 const panel = () => document.getElementById('panel');
 
 // The land of the chosen topic tree; the tree is the owner's choice.
+// The sky floats over the land of the chosen tree, so it is asked with it.
+function skyPath(asOf = null) {
+  const parts = [];
+  if (state.tree) parts.push(`tree=${encodeURIComponent(state.tree)}`);
+  if (asOf !== null) parts.push(`as_of=${encodeURIComponent(asOf)}`);
+  return `/api/sky${parts.length ? `?${parts.join('&')}` : ''}`;
+}
+
 function landPath() {
   return state.tree ? `/api/land?tree=${encodeURIComponent(state.tree)}` : '/api/land';
 }
@@ -108,7 +116,7 @@ async function saved(doc) {
     getJson('/api/layout'),
     getJson('/api/topics'),
     getJson(landPath()),
-    getJson('/api/sky').catch(() => null),
+    getJson(skyPath()).catch(() => null),
     getJson('/api/stale').catch(() => null),
   ]);
   Object.assign(state, { islands, layout, topics, land, sky, stale, draft: [] });
@@ -243,8 +251,7 @@ async function replay(code, date) {
 // Show the sky at one revision, or the latest sky. The land does not change;
 // only the islands, links, and marked houses are replaced.
 async function showSky(asOf) {
-  const query = asOf === null ? '' : `?as_of=${encodeURIComponent(asOf)}`;
-  const response = await fetch(api(`/api/sky${query}`), { credentials: 'same-origin' });
+  const response = await fetch(api(skyPath(asOf)), { credentials: 'same-origin' });
   if (response.ok) {
     state.sky = await response.json();
     drawSky();
@@ -400,7 +407,9 @@ async function changeTree() {
   if (!state.makeScene) return;
   state.scene?.dispose();
   state.scene = state.makeScene(state.layout, state.land);
-  drawSky();
+  // The islands are placed over the land: ask for the sky of the new tree.
+  state.replay = null;
+  await showSky(null);
   if (state.island) state.scene.showIsland(state.island);
 }
 
@@ -454,7 +463,7 @@ async function main() {
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
-    getJson('/api/sky').catch(() => null),
+    getJson(skyPath()).catch(() => null),
     getJson('/api/stale').catch(() => null),
   ]);
   const land = state.land;

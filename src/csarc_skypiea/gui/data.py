@@ -26,7 +26,7 @@ git.
 """
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -269,15 +269,20 @@ class GuiData:
         """Return the document of ``layout --land``."""
         return workspace_land(self.notes, self.workspace, self.stores)
 
-    def sky(self, as_of: str | None = None) -> dict[str, Any]:
+    def sky(
+        self, as_of: str | None = None, land: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Return the document of ``layout --sky [--as-of ...]``.
+
+        ``land`` is the land of another topic tree, so that the islands float
+        over the land that is drawn.
 
         Raises:
             NotFoundError: ``as_of`` does not name a revision of an island.
         """
         try:
             return workspace_sky(
-                self.notes, self.workspace, self.stores, as_of=as_of
+                self.notes, self.workspace, self.stores, as_of=as_of, land=land
             )
         except ValueError as error:
             raise NotFoundError(as_of or "") from error
