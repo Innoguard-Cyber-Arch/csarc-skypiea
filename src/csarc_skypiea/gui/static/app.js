@@ -16,10 +16,12 @@ import {
   showTooltip,
   STATE_LABELS,
 } from './panels.js';
+import { selectLandHouse } from './land_click.js';
 
 const state = {
   islands: null, // island list --all --json
   layout: null, // layout --all
+  land: null, // layout --land
   views: new Map(), // island show --json, by code
   check: null, // check --json
   island: null,
@@ -29,6 +31,8 @@ const state = {
   stateFilter: '',
   queue: null,
   inventory: null,
+  replay: null, // the revision date being looked at, or null
+  replayLayout: undefined, // layout --as-of document; null if not available
   scene: null,
 };
 const panel = () => document.getElementById('panel');
@@ -106,6 +110,11 @@ async function drawTownHall() {
     check: checkDoc,
     tab: state.tab,
     house: state.house,
+    replay: state.replay,
+    replayLayout: state.replayLayout,
+    knownIslands: new Set(state.islands.islands.map((i) => i.code)),
+    onSelectIsland: (target) => selectIsland(target).catch(showError),
+    onReplay: (date) => replay(code, date).catch(showError),
     set filter(value) { state.filter = value; },
     get filter() { return state.filter; },
     set stateFilter(value) { state.stateFilter = value; },
@@ -118,8 +127,25 @@ async function drawTownHall() {
   });
 }
 
+// Look back at one revision. The layout of that revision comes from
+// /api/layout?as_of=; until the server has it, the panel says so.
+async function replay(code, date) {
+  state.replay = date;
+  state.replayLayout = undefined;
+  if (date !== null) {
+    const response = await fetch(`/api/layout?as_of=${encodeURIComponent(`${code}@${date}`)}`, {
+      credentials: 'same-origin',
+    });
+    if (state.island !== code || state.replay !== date) return;
+    state.replayLayout = response.ok ? await response.json() : null;
+  }
+  await drawTownHall();
+}
+
 async function selectIsland(code, { fly = true } = {}) {
   if (state.island !== code) {
+    state.replay = null;
+    state.replayLayout = undefined;
     state.island = code;
     state.house = null;
     state.queue = null;
@@ -199,13 +225,23 @@ async function hoverText(code, house) {
   return `${title}（${STATE_LABELS[house.state] ?? house.state}）`;
 }
 
+const landHouseState = (id) => state.land.houses.find((h) => h.id === id)?.state;
+
+async function landText(id) {
+  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const title = response.ok ? (await response.json()).title ?? id : id;
+  const label = STATE_LABELS[landHouseState(id)] ?? landHouseState(id) ?? '';
+  return label ? `${title}（${label}）` : title;
+}
+
 async function main() {
-  const [workspaceDoc, islands, layout] = await Promise.all([
+  const [workspaceDoc, islands, layout, land] = await Promise.all([
     getJson('/api/workspace'),
     getJson('/api/islands'),
     getJson('/api/layout'),
+    getJson('/api/land'),
   ]);
-  Object.assign(state, { islands, layout });
+  Object.assign(state, { islands, layout, land });
   renderWorkspace(workspaceDoc);
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
@@ -231,7 +267,16 @@ async function main() {
     },
     onSelectIsland: (code) => selectIsland(code).catch(showError),
     onSelectHouse: (code, id) => selectHouse(code, id).catch(showError),
-  });
+    onHoverLand(id, x, y) {
+      const ticket = ++hovered;
+      landText(id).then((text) => {
+        if (ticket === hovered) showTooltip(text, x, y);
+      }).catch(() => showTooltip('', 0, 0));
+    },
+    onSelectLandHouse(id) {
+      selectLandHouse(id, { land: state.land, scene: state.scene }).catch(showError);
+    },
+  }, land);
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {
     listOnly = !listOnly;

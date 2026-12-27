@@ -98,7 +98,7 @@ button.row[aria-current="true"] { background: #d7e6f7; }
   cursor: pointer;
 }
 
-.scene { flex: 1 1 55%; min-height: 0; }
+.scene { flex: 1 1 55%; min-height: 0; position: relative; overflow: hidden; }
 .scene canvas { display: block; width: 100%; height: 100%; }
 .panel {
   flex: 1 1 45%;
@@ -200,3 +200,21 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .empty { color: var(--muted); }
 
 [hidden] { display: none !important; }
+
+.scene-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.75);
+  color: #1d2b3a;
+  white-space: nowrap;
+}
+.report-line { margin: 2px 0 6px; }
+.claim { margin: 2px 0 4px; overflow-wrap: anywhere; }
+.claim-contested { border-left: 3px solid var(--warning); padding-left: 6px; }
+.claim-supported { border-left: 3px solid var(--stored); padding-left: 6px; }
+.claim-open { border-left: 3px solid var(--empty); padding-left: 6px; }

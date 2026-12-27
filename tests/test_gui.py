@@ -14,6 +14,7 @@ import http.client
 import io
 import json
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -599,6 +600,7 @@ PARITY = [
     ("/api/queue?island=old", ["queue", "--island", "old", "--json"]),
     ("/api/check", ["check", "--json"]),
     ("/api/layout", ["layout", "--all"]),
+    ("/api/land", ["layout", "--land"]),
 ]
 
 
@@ -1035,3 +1037,693 @@ def test_content_disposition_is_safe(
     assert pdf_digest() in disposition
     assert "Set-Cookie" not in response.headers
     assert not re.search(r'[\r\n]|x"', disposition)
+
+
+# Issue #161 (land in the 3D scene): the scene input and its labels run in
+# node without WebGL. The scene.js file itself needs a browser.
+
+needs_node = pytest.mark.skipif(
+    shutil.which("node") is None, reason="node is not installed"
+)
+
+SCENE_INPUT = STATIC / "scene_input.js"
+
+
+def run_node(body: str, payload: Any) -> Any:  # noqa: ANN401
+    """Run ``body`` as a module that imports scene_input.js; return its JSON."""
+    script = (
+        f"import * as m from {json.dumps(SCENE_INPUT.as_uri())};\n"
+        "import { readFileSync } from 'node:fs';\n"
+        "const data = JSON.parse(readFileSync(0, 'utf8'));\n"
+        f"const out = await (async () => {{ {body} }})();\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [
+            cast("str", shutil.which("node")),
+            "--input-type=module",
+            "-e",
+            script,
+        ],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-800:]
+    return json.loads(done.stdout)
+
+
+def land_doc(count: int, title_marker: str = "") -> dict[str, Any]:
+    """A land document of ``count`` houses on a spiral, with fake data."""
+    states = ["stored", "empty", "queued", "warning"]
+    houses = []
+    for n in range(count):
+        angle = n * 0.7
+        radius = 6 + n * 0.05
+        houses.append(
+            {
+                "id": f"w:card-{n}",
+                "topic": n % 12 if n % 5 else None,
+                "x": radius * 0.9 * (n % 7 + 1) / 7 + 0.123456789 * n,
+                "z": radius * (n % 3 - 1) + 0.987654321,
+                "angle": angle,
+                "level": "personal",
+                "state": states[n % 4],
+                "missing": False,
+                "files": 1,
+                "stored": 1,
+                "queue": None,
+                "warnings": 0,
+                "citing_notes": n % 9,
+                "rooms": [
+                    {"id": f"v:card-{n}@a", "state": "stored", "reason": None}
+                ],
+                "order": n,
+            }
+        )
+    topics = [
+        {"id": f"topic-{k}{title_marker}", "parent": None if k < 3 else k % 3}
+        for k in range(12)
+    ]
+    roads = [
+        {
+            "topic": k,
+            "parent": None,
+            "points": [[0.0, 0.0], [3.0 + k, 1.5], [6.0 + k, -2.25]],
+        }
+        for k in range(12)
+    ]
+    return {
+        "schema": 2,
+        "kind": "land",
+        "workspace": "solo",
+        "max_level": "personal",
+        "level": "personal",
+        "sizes": {"cell": 2.0, "house": 1.2, "road": 1.0, "town_hall": 2.0},
+        "radius": 80.0,
+        "ring_road": 5.0,
+        "topics": topics,
+        "roads": roads,
+        "houses": houses,
+    }
+
+
+@needs_node
+def test_land_scene_input_keeps_positions_exact() -> None:
+    doc = land_doc(40)
+    out = run_node(
+        """
+        const input = m.landInput(data);
+        return {
+          houses: input.houses.map((g) => ({
+            state: g.state, ids: g.ids,
+            x: Array.from(g.x), z: Array.from(g.z), angle: Array.from(g.angle),
+          })),
+          count: input.houseCount, radius: input.radius, ring: input.ringRoad,
+        };
+        """,
+        doc,
+    )
+    by_id = {h["id"]: h for h in doc["houses"]}
+    seen = 0
+    for group in out["houses"]:
+        for i, house_id in enumerate(group["ids"]):
+            house = by_id[house_id]
+            assert house["state"] == group["state"]
+            assert (house["x"], house["z"], house["angle"]) == (
+                group["x"][i],
+                group["z"][i],
+                group["angle"][i],
+            )
+            seen += 1
+    assert seen == out["count"] == 40
+    assert (out["radius"], out["ring"]) == (80, 5)
+
+
+@needs_node
+def test_scene_input_districts_roads_and_ring() -> None:
+    doc = land_doc(30)
+    out = run_node(
+        """
+        const input = m.landInput(data);
+        return {
+          roadVertices: input.roads.length / 2,
+          labels: input.labels,
+          ring: input.ringRoad,
+        };
+        """,
+        doc,
+    )
+    # Two triangles of three vertices per road segment, all in one buffer.
+    assert out["roadVertices"] == 12 * 2 * 6
+    assert [label["text"] for label in out["labels"]] == [
+        topic["id"] for topic in doc["topics"]
+    ]
+    last = doc["roads"][4]["points"][-1]
+    assert (out["labels"][4]["x"], out["labels"][4]["z"]) == tuple(last)
+    assert out["ring"] == doc["ring_road"]
+
+
+@needs_node
+def test_old_layout_data_has_no_land_input() -> None:
+    old = {"schema": 1, "islands": [], "bridges": []}
+    out = run_node("return [m.landInput(data), m.isLand(data)];", old)
+    assert out == [None, False]
+
+
+@needs_node
+def test_scene_input_is_deterministic() -> None:
+    doc = land_doc(60)
+    body = (
+        "const i = m.landInput(data);"
+        "return [i.houses.map((g) => [g.state, g.ids, Array.from(g.x)]),"
+        " Array.from(i.roads), Array.from(i.marks)];"
+    )
+    assert run_node(body, doc) == run_node(body, doc)
+
+
+@needs_node
+def test_scene_labels_are_text() -> None:
+    evil = "<script>alert(1)</script>"
+    doc = land_doc(3)
+    doc["topics"][0]["id"] = evil
+    out = run_node(
+        """
+        const touched = [];
+        const create = (tag) => new Proxy({ tag, children: [] }, {
+          set(target, key, value) {
+            touched.push(String(key));
+            target[key] = value;
+            return true;
+          },
+        });
+        const nodes = m.labelNodes(m.landInput(data).labels, create);
+        return {
+          touched: [...new Set(touched)].sort(),
+          texts: nodes.map((n) => n.textContent),
+          tags: nodes.map((n) => n.tag),
+        };
+        """,
+        doc,
+    )
+    assert out["texts"][0] == evil
+    assert set(out["tags"]) == {"span"}
+    assert "innerHTML" not in out["touched"]
+    assert "outerHTML" not in out["touched"]
+    assert "textContent" in out["touched"]
+    for name in ("scene.js", "scene_input.js"):
+        text = (STATIC / name).read_text(encoding="utf-8")
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML", text)
+
+
+@needs_node
+def test_large_workspace_scene_input_is_bounded() -> None:
+    doc = land_doc(1000)
+    out = run_node(
+        """
+        const t0 = performance.now();
+        const input = m.landInput(data);
+        const ms = performance.now() - t0;
+        return { ms, groups: input.houses.length,
+                 total: input.houses.reduce((n, g) => n + g.count, 0),
+                 labels: input.labels.length,
+                 roadBuffers: input.roads instanceof Float64Array ? 1 : 0 };
+        """,
+        doc,
+    )
+    # One instanced mesh per state, one road buffer, no work per house beyond
+    # filling the arrays.
+    assert out["groups"] <= 4
+    assert out["total"] == 1000
+    assert out["roadBuffers"] == 1
+    assert out["labels"] <= 200
+    assert out["ms"] < 1000
+
+
+def test_scene_draws_houses_as_instanced_meshes() -> None:
+    text = (STATIC / "scene.js").read_text(encoding="utf-8")
+    assert "landInput" in text
+    assert "InstancedMesh" in text
+
+
+@needs_node
+def test_house_click_opens_the_card() -> None:
+    """The real click path asks for the card and draws it with text nodes."""
+    doc = land_doc(3)
+    evil = "<img src=x onerror=alert(1)>"
+    card = {
+        "id": "w:card-1",
+        "title": evil,
+        "authors": ["A. Author"],
+        "year": 2024,
+        "status": "stored",
+        "classification": "personal",
+        "tlp": "clear",
+        "manual_reason": None,
+        "versions": [],
+        "cited_by": [
+            {
+                "note": "notes/a.md",
+                "line": 3,
+                "id": "w:card-1",
+                "first_page": 2,
+                "last_page": 2,
+            }
+        ],
+    }
+    click = json.dumps((STATIC / "land_click.js").as_uri())
+    script = f"""
+    globalThis.Node = class {{}};
+    class Page extends Node {{
+      constructor(tag) {{
+        super();
+        this.tag = tag; this.children = []; this.attrs = {{}}; this._text = '';
+      }}
+      set textContent(v) {{ this._text = String(v); this.children = []; }}
+      get textContent() {{ return this._text; }}
+      set innerHTML(v) {{ throw new Error('innerHTML used'); }}
+      append(...kids) {{ this.children.push(...kids); }}
+      replaceChildren(...kids) {{ this.children = kids; }}
+      setAttribute(k, v) {{ this.attrs[k] = v; }}
+      addEventListener() {{}}
+    }}
+    const page = (tag) => new Page(tag);
+    const pane = page('div');
+    globalThis.document = {{
+      createElement: page,
+      getElementById: () => pane,
+    }};
+    const seen = [];
+    const flown = [];
+    const {{ selectLandHouse }} = await import({click});
+    await selectLandHouse(data.land.houses[1].id, {{
+      land: data.land,
+      scene: {{ showLandHouse: (id) => flown.push(id) }},
+      fetchJson: async (url) => {{
+        seen.push(url);
+        return {{ ok: true, status: 200, json: async () => data.card }};
+      }},
+    }});
+    const texts = [];
+    const walk = (n) => {{
+      if (typeof n === 'string') {{ texts.push(n); return; }}
+      if (n._text) texts.push(n._text);
+      n.children.forEach(walk);
+    }};
+    walk(pane);
+    return {{ seen, flown, texts }};
+    """
+    out = run_node(
+        script.replace("return {", "return {", 1), {"land": doc, "card": card}
+    )
+    assert out["seen"] == ["/api/card/w%3Acard-1"]
+    assert out["flown"] == ["w:card-1"]
+    assert evil in out["texts"]
+    assert "A. Author" in " ".join(out["texts"])
+
+
+# #153: island reports, revisions, and claims (read only).
+
+XSS = "<script>alert(1)</script>"
+REPORT_ISLAND = ISLAND | {
+    "title": "Report island",
+    "sources": ["w:alpha-2024", "w:beta-2023"],
+    "as_of": "2026-12-20",
+    "builds-on": ["jb"],
+    "claims": [
+        {
+            "id": "c1",
+            "text": f"Retrieved text carries {XSS} commands.",
+            "status": "supported",
+            "evidence": [
+                {"id": "v:alpha-2024@published", "page": 2, "stance": "for"}
+            ],
+        },
+        {"id": "c2", "text": "Filters are enough.", "status": "contested"},
+    ],
+    "revisions": [
+        {
+            "date": "2026-12-10",
+            "added": [{"id": "v:alpha-2024@published", "page": 2}],
+            "claims": {"added": ["c1"]},
+        },
+        {
+            "date": "2026-12-20",
+            "added": [{"id": "v:beta-2023@published"}],
+            "removed": [{"id": "v:alpha-2024@published", "page": 2}],
+            "claims": {"added": ["c2"], "withdrawn": ["c0"]},
+        },
+    ],
+}
+
+
+@pytest.fixture
+def report_notes(notes: Path) -> Path:
+    write_island(notes, "rp", REPORT_ISLAND)
+    return notes
+
+
+@pytest.fixture
+def report_server(
+    example_config: Path, report_notes: Path
+) -> Iterator[GuiServer]:
+    config = load_config(example_config)
+    data = GuiData(
+        config, config.select_workspace(None), report_notes, lambda line: None
+    )
+    running = GuiServer(data, port=0)
+    thread = threading.Thread(target=running.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield running
+    finally:
+        running.shutdown()
+        running.server_close()
+        thread.join(timeout=5)
+
+
+HARNESS = """
+class FakeNode {
+  constructor(tag) {
+    this.tag = tag; this.attrs = {}; this.children = []; this.listeners = {};
+    this.text = '';
+  }
+  set className(v) { this.attrs.class = v; }
+  set textContent(v) { this.text = String(v); this.children = []; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  addEventListener(k, f) { this.listeners[k] = f; }
+  append(...items) {
+    for (const i of items) {
+      this.children.push(typeof i === 'string' ? { textNode: i } : i);
+    }
+  }
+  replaceChildren(...items) { this.children = []; this.append(...items); }
+  get value() { return this._value ?? this.attrs.value ?? ''; }
+  set value(v) { this._value = String(v); }
+}
+globalThis.Node = FakeNode;
+globalThis.document = { createElement: (tag) => new FakeNode(tag) };
+const dump = (n) => n.textNode !== undefined
+  ? { text: n.textNode }
+  : { tag: n.tag, attrs: n.attrs, text: n.text,
+      children: n.children.map(dump) };
+globalThis.dump = dump;
+globalThis.FakeNode = FakeNode;
+"""
+
+
+def run_js(body: str) -> Any:  # noqa: ANN401
+    """Run ``body`` in node against the static modules and parse its JSON."""
+    panels = json.dumps((STATIC / "panels.js").as_uri())
+    reports = json.dumps((STATIC / "reports.js").as_uri())
+    script = (
+        HARNESS
+        + f"const panels = await import({panels});\n"
+        + f"const reports = await import({reports});\n"
+        + body
+    )
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    done = subprocess.run(  # noqa: S603
+        [node, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+COOKIES: dict[GuiServer, str] = {}
+
+
+def session_cookie(server: GuiServer) -> str:
+    """Log in once per server: the token works once."""
+    if server not in COOKIES:
+        COOKIES[server] = login(server)
+    return COOKIES[server]
+
+
+def island_view(server: GuiServer, code: str) -> dict[str, Any]:
+    return api_json(server, session_cookie(server), f"/api/island/{code}")
+
+
+def walk(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield node
+    for child in node.get("children", []):
+        yield from walk(child)
+
+
+def all_text(node: dict[str, Any]) -> str:
+    return " ".join(
+        n.get("text", "") for n in walk(node) if n.get("text") is not None
+    )
+
+
+def render(view: dict[str, Any], tab: str, extra: str = "{}") -> dict[str, Any]:
+    """Draw the town hall of ``view`` on ``tab`` and return the tree."""
+    return run_js(
+        f"""
+        const panel = new FakeNode('section');
+        panels.renderTownHall(panel, Object.assign({{
+          view: {json.dumps(view)}, houses: new Map(), queue: null,
+          inventory: null, check: null, tab: {json.dumps(tab)}, house: null,
+          filter: '', stateFilter: '', replay: null, replayLayout: undefined,
+          knownIslands: new Set(['jb']), onTab() {{}}, onReplay() {{}},
+          onSelectHouse() {{}}, onSelectIsland() {{}},
+        }}, {extra}));
+        console.log(JSON.stringify(dump(panel)));
+        """
+    )
+
+
+def tab_labels(tree: dict[str, Any]) -> list[str]:
+    bar = next(
+        n for n in walk(tree) if n.get("attrs", {}).get("role") == "tablist"
+    )
+    return [c["text"] for c in bar["children"]]
+
+
+def test_report_api_equals_cli_json(
+    report_server: GuiServer, report_notes: Path
+) -> None:
+    cookie = session_cookie(report_server)
+    for path, argv in [
+        ("/api/island/rp", ["island", "show", "rp", "--json"]),
+        ("/api/islands", ["island", "list", "--all", "--json"]),
+        ("/api/layout", ["layout", "--all"]),
+        ("/api/check", ["check", "--json"]),
+    ]:
+        gui = api_json(report_server, cookie, path)
+        cli = cli_json(report_notes, *argv)
+        assert_same_fields(gui, cli, path)
+    island = api_json(report_server, cookie, "/api/island/rp")["island"]
+    assert island["as_of"] == "2026-12-20"
+    assert island["builds_on"] == ["jb"]
+    assert [c["id"] for c in island["claims"]] == ["c1", "c2"]
+    assert [r["date"] for r in island["revisions"]] == [
+        "2026-12-10",
+        "2026-12-20",
+    ]
+
+
+def test_header_shows_as_of_status_and_clickable_builds_on(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    tree = render(
+        view,
+        "sources",
+        "{ onSelectIsland: (c) => { globalThis.picked = c; } }",
+    )
+    text = all_text(tree)
+    assert "2026-12-20" in text
+    assert "進行中" in text
+    button = next(
+        n
+        for n in walk(tree)
+        if n.get("attrs", {}).get("data-builds-on") == "jb"
+    )
+    assert button["text"] == "jb"
+    assert "disabled" not in button["attrs"]
+
+
+def test_missing_builds_on_island_is_not_clickable(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    tree = render(view, "sources", "{ knownIslands: new Set() }")
+    button = next(
+        n
+        for n in walk(tree)
+        if n.get("attrs", {}).get("data-builds-on") == "jb"
+    )
+    assert "disabled" in button["attrs"]
+
+
+def test_revisions_tab_lists_changes_and_claim_ids(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    tree = render(view, "revisions")
+    assert tab_labels(tree) == [
+        "來源",
+        "筆記",
+        "佇列",
+        "引用",
+        "進度",
+        "修訂",
+        "主張",
+    ]
+    text = all_text(tree)
+    assert text.index("2026-12-10") < text.rindex("2026-12-20")
+    assert "v:alpha-2024@published p.2" in text
+    assert "v:beta-2023@published" in text
+    assert "新增 c1" in text
+    assert "新增 c2 · 撤回 c0" in text
+    pressed = [
+        n
+        for n in walk(tree)
+        if n.get("attrs", {}).get("data-revision") is not None
+    ]
+    assert [n["attrs"]["data-revision"] for n in pressed] == [
+        "2026-12-10",
+        "2026-12-20",
+    ]
+
+
+def test_revision_replay_shows_evidence_of_that_revision(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    first = render(view, "revisions", "{ replay: '2026-12-10' }")
+    box = next(n for n in walk(first) if n.get("attrs", {}).get("data-replay"))
+    assert "v:alpha-2024@published p.2" in all_text(box)
+    assert "v:beta-2023" not in all_text(box)
+    second = render(view, "revisions", "{ replay: '2026-12-20' }")
+    box = next(n for n in walk(second) if n.get("attrs", {}).get("data-replay"))
+    assert "v:beta-2023@published" in all_text(box)
+    assert "v:alpha-2024" not in all_text(box)
+
+
+def test_revision_replay_falls_back_without_layout_as_of(
+    report_server: GuiServer,
+) -> None:
+    cookie = session_cookie(report_server)
+    response, _ = get_body(
+        report_server, "/api/layout?as_of=rp%402026-12-10", cookie
+    )
+    assert response.status == 404
+    view = island_view(report_server, "rp")
+    tree = render(
+        view, "revisions", "{ replay: '2026-12-10', replayLayout: null }"
+    )
+    assert "還不能用" in all_text(tree)
+
+
+def test_claims_tab_lists_status_and_evidence_links(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    tree = render(
+        view,
+        "claims",
+        "{ onSelectHouse: (id) => { globalThis.opened = id; } }",
+    )
+    text = all_text(tree)
+    assert "c1 · 有支持" in text
+    assert "c2 · 有爭議" in text
+    link = next(
+        n
+        for n in walk(tree)
+        if n.get("tag") == "a" and n["attrs"]["href"].startswith("/cite?")
+    )
+    assert (
+        link["attrs"]["href"] == "/cite?ref=v%3Aalpha-2024%40published&page=2"
+    )
+    button = next(
+        n
+        for n in walk(tree)
+        if n.get("attrs", {}).get("data-evidence") == "v:alpha-2024@published"
+    )
+    assert "p.2" in button["text"]
+
+
+def test_claim_evidence_opens_the_card_in_the_right_column(
+    report_server: GuiServer,
+) -> None:
+    view = island_view(report_server, "rp")
+    opened = run_js(
+        f"""
+        const panel = new FakeNode('section');
+        let opened = null;
+        panels.renderTownHall(panel, {{
+          view: {json.dumps(view)}, houses: new Map(), tab: 'claims',
+          knownIslands: new Set(), onSelectHouse: (id) => {{ opened = id; }},
+          onTab() {{}}, onReplay() {{}}, onSelectIsland() {{}},
+        }});
+        const stack = [panel];
+        while (stack.length) {{
+          const n = stack.pop();
+          if (n.attrs?.['data-evidence']) {{ n.listeners.click(); break; }}
+          stack.push(...(n.children ?? []).filter((c) => c.tag));
+        }}
+        console.log(JSON.stringify(opened));
+        """
+    )
+    assert opened == "w:alpha-2024"
+    card = api_json(
+        report_server, session_cookie(report_server), "/api/card/w:alpha-2024"
+    )
+    assert card["versions"][0]["id"] == "v:alpha-2024@published"
+
+
+def test_claims_are_rendered_as_text(report_server: GuiServer) -> None:
+    view = island_view(report_server, "rp")
+    assert XSS in view["island"]["claims"][0]["text"]
+    for tab in ("claims", "revisions", "sources"):
+        tree = render(view, tab)
+        nodes = list(walk(tree))
+        assert not any(n.get("tag") in {"script", "img"} for n in nodes)
+        assert not any(
+            key.lower().startswith("on")
+            for n in nodes
+            for key in n.get("attrs", {})
+        )
+    claims = render(view, "claims")
+    assert XSS in all_text(claims)
+    for path in STATIC.glob("*.js"):
+        source = path.read_text(encoding="utf-8")
+        assert not re.search(
+            r"\.innerHTML|\.outerHTML|insertAdjacentHTML|document\.write",
+            source,
+        ), path
+
+
+def test_old_island_still_renders(report_server: GuiServer) -> None:
+    for code in ("pi", "jb", "old"):
+        view = island_view(report_server, code)
+        assert view["island"]["claims"] == []
+        assert view["island"]["revisions"] == []
+        assert view["island"]["as_of"] is None
+        # A tab picked on a report island falls back to the first tab.
+        for tab in ("sources", "revisions", "claims"):
+            tree = render(view, tab)
+            assert tab_labels(tree) == ["來源", "筆記", "佇列", "引用", "進度"]
+            assert "報告時間點" not in all_text(tree)
+            assert not any(
+                n.get("attrs", {}).get("data-builds-on") for n in walk(tree)
+            )
+
+
+def test_report_front_end_adds_no_dependency(report_server: GuiServer) -> None:
+    cookie = session_cookie(report_server)
+    response, body = get_body(report_server, "/static/reports.js", cookie)
+    assert response.status == 200
+    assert b"import { el } from './panels.js'" in body
+    assert not re.search(rb"https?://", body)
