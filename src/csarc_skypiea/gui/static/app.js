@@ -16,6 +16,7 @@ import {
   showTooltip,
   STATE_LABELS,
 } from './panels.js';
+import { selectLandHouse } from './land_click.js';
 
 const state = {
   islands: null, // island list --all --json
@@ -249,8 +250,7 @@ async function main() {
       }).catch(() => showTooltip('', 0, 0));
     },
     onSelectLandHouse(id) {
-      state.scene?.showLandHouse(id);
-      showCard(id).catch(showError);
+      selectLandHouse(id, { land: state.land, scene: state.scene }).catch(showError);
     },
   }, land);
   let listOnly = false;

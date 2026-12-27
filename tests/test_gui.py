@@ -1068,8 +1068,9 @@ def run_node(body: str, payload: Any) -> Any:  # noqa: ANN401
         capture_output=True,
         text=True,
         timeout=60,
-        check=True,
+        check=False,
     )
+    assert done.returncode == 0, done.stderr[-800:]
     return json.loads(done.stdout)
 
 
@@ -1264,3 +1265,79 @@ def test_scene_draws_houses_as_instanced_meshes() -> None:
     text = (STATIC / "scene.js").read_text(encoding="utf-8")
     assert "landInput" in text
     assert "InstancedMesh" in text
+
+
+@needs_node
+def test_house_click_opens_the_card() -> None:
+    """The real click path asks for the card and draws it with text nodes."""
+    doc = land_doc(3)
+    evil = "<img src=x onerror=alert(1)>"
+    card = {
+        "id": "w:card-1",
+        "title": evil,
+        "authors": ["A. Author"],
+        "year": 2024,
+        "status": "stored",
+        "classification": "personal",
+        "tlp": "clear",
+        "manual_reason": None,
+        "versions": [],
+        "cited_by": [
+            {
+                "note": "notes/a.md",
+                "line": 3,
+                "id": "w:card-1",
+                "first_page": 2,
+                "last_page": 2,
+            }
+        ],
+    }
+    click = json.dumps((STATIC / "land_click.js").as_uri())
+    script = f"""
+    globalThis.Node = class {{}};
+    class Page extends Node {{
+      constructor(tag) {{
+        super();
+        this.tag = tag; this.children = []; this.attrs = {{}}; this._text = '';
+      }}
+      set textContent(v) {{ this._text = String(v); this.children = []; }}
+      get textContent() {{ return this._text; }}
+      set innerHTML(v) {{ throw new Error('innerHTML used'); }}
+      append(...kids) {{ this.children.push(...kids); }}
+      replaceChildren(...kids) {{ this.children = kids; }}
+      setAttribute(k, v) {{ this.attrs[k] = v; }}
+      addEventListener() {{}}
+    }}
+    const page = (tag) => new Page(tag);
+    const pane = page('div');
+    globalThis.document = {{
+      createElement: page,
+      getElementById: () => pane,
+    }};
+    const seen = [];
+    const flown = [];
+    const {{ selectLandHouse }} = await import({click});
+    await selectLandHouse(data.land.houses[1].id, {{
+      land: data.land,
+      scene: {{ showLandHouse: (id) => flown.push(id) }},
+      fetchJson: async (url) => {{
+        seen.push(url);
+        return {{ ok: true, status: 200, json: async () => data.card }};
+      }},
+    }});
+    const texts = [];
+    const walk = (n) => {{
+      if (typeof n === 'string') {{ texts.push(n); return; }}
+      if (n._text) texts.push(n._text);
+      n.children.forEach(walk);
+    }};
+    walk(pane);
+    return {{ seen, flown, texts }};
+    """
+    out = run_node(
+        script.replace("return {", "return {", 1), {"land": doc, "card": card}
+    )
+    assert out["seen"] == ["/api/card/w%3Acard-1"]
+    assert out["flown"] == ["w:card-1"]
+    assert evil in out["texts"]
+    assert "A. Author" in " ".join(out["texts"])
