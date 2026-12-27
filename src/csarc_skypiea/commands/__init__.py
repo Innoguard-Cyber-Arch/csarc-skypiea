@@ -9,6 +9,7 @@ from csarc_skypiea.commands import (
     islands,
     layout,
     notes,
+    public,
     rag,
     sources,
     store,
@@ -36,6 +37,7 @@ COMMANDS: tuple[Command, ...] = (
     layout.COMMAND,
     topics.COMMAND,
     rag.COMMAND,
+    public.COMMAND,
     gui.COMMAND,
 )
 
