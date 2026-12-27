@@ -206,3 +206,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .claim-contested { border-left: 3px solid var(--warning); padding-left: 6px; }
 .claim-supported { border-left: 3px solid var(--stored); padding-left: 6px; }
 .claim-open { border-left: 3px solid var(--empty); padding-left: 6px; }
+
+.mount-list { list-style: none; margin: 0 0 0.5rem; padding: 0; }
+.mount-list .row[aria-pressed="true"] { font-weight: 700; }
+.mount-source, .active-tree, .write-state { margin: 0.25rem 0; }
+.write-state.blocked { color: #8a4b00; }

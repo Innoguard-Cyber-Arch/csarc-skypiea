@@ -18,7 +18,7 @@ import shutil
 import socket
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -29,7 +29,7 @@ from test_layout import make_card, write, write_island
 from csarc_skypiea.cards import CardRepository, FileRecord
 from csarc_skypiea.cli import main
 from csarc_skypiea.commands import gui as gui_command
-from csarc_skypiea.config import load_config
+from csarc_skypiea.config import CONFIG_ENV, load_config
 from csarc_skypiea.gui import data as gui_data
 from csarc_skypiea.gui import server as gui_server
 from csarc_skypiea.gui.data import FileRef, GuiData
@@ -1421,3 +1421,238 @@ def test_report_front_end_adds_no_dependency(report_server: GuiServer) -> None:
     assert response.status == 200
     assert b"import { el } from './panels.js'" in body
     assert not re.search(rb"https?://", body)
+
+
+# Issue #154: several workspaces and a topic tree in the GUI.
+
+TEAM_TOPICS = (
+    "topics:\n"
+    "  - id: attacks\n    name: Attacks\n"
+    "  - id: defenses\n    name: Defenses\n"
+    "assign:\n  w:team-one-2024: [attacks]\n"
+)
+ME_TOPICS = (
+    "uses: team\n"
+    "topics:\n  - id: mine\n    name: Mine\n"
+    "assign:\n  w:me-one-2024: [attacks]\n  w:me-two-2023: [mine]\n"
+)
+POLICY = (
+    '\n[policy.me.allow]\nread_manifest_from = ["team"]\n'
+    '\n[policy.team.allow]\nsend_manifest_to = ["me"]\n'
+)
+
+
+def mount_toml(root: Path, *, allowed: bool, extra: str = "") -> Path:
+    """Write a configuration that mounts 'me' and 'team'."""
+    path = root / "mount.toml"
+    path.write_text(
+        'default_workspaces = ["me", "team"]\n'
+        f"[workspaces.me]\nclassification = {list(LEVELS)!r}\n"
+        f'path = "{root / "me"}"\n'
+        f"[workspaces.team]\nclassification = {list(LEVELS)!r}\n"
+        f'path = "{root / "team"}"\n' + (POLICY if allowed else "") + extra,
+        encoding="utf-8",
+    )
+    return path
+
+
+def mount_notes(root: Path) -> None:
+    for name, topics, cards in (
+        ("me", ME_TOPICS, ("me-one-2024", "me-two-2023")),
+        ("team", TEAM_TOPICS, ("team-one-2024",)),
+    ):
+        folder = root / name
+        folder.mkdir()
+        for short in cards:
+            CardRepository(folder).save(make_card(short, short.title()))
+        write(folder, "topics.yaml", topics)
+    write_island(root / "me", "pi", ISLAND | {"sources": ["w:me-one-2024"]})
+
+
+@pytest.fixture
+def mounted_servers(
+    tmp_path: Path, isolated_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[[bool], GuiServer]]:
+    """Start a server over 'me' and 'team'; the flag sets the policy."""
+    del isolated_home
+    mount_notes(tmp_path)
+    running: list[GuiServer] = []
+
+    def start(allowed: bool) -> GuiServer:
+        path = mount_toml(tmp_path, allowed=allowed)
+        monkeypatch.setenv(CONFIG_ENV, str(path))
+        config = load_config(path)
+        me, team = config.select_workspaces(None)
+        data = [
+            GuiData(config, me, tmp_path / "me", lambda line: None),
+            GuiData(config, team, tmp_path / "team", lambda line: None),
+        ]
+        server = GuiServer(data[0], port=0, others=data[1:])
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        running.append(server)
+        return server
+
+    yield start
+    for server in running:
+        server.shutdown()
+        server.server_close()
+
+
+def test_mounted_workspaces_are_labelled(
+    mounted_servers: Callable[[bool], GuiServer],
+) -> None:
+    server = mounted_servers(True)
+    cookie = login(server)
+    doc = api_json(server, cookie, "/api/workspaces")
+    assert [w["name"] for w in doc["mounted"]] == ["me", "team"]
+    assert all("path" not in w for w in doc["mounted"])
+    assert api_json(server, cookie, "/api/islands")["workspace"] == "me"
+    team = api_json(server, cookie, "/api/islands?workspace=team")
+    assert team["workspace"] == "team"
+    assert team["islands"] == []
+    response, _ = get_body(server, "/api/islands?workspace=nope", cookie)
+    assert response.status == 404
+
+
+def test_switch_tree_reorders_the_land(
+    mounted_servers: Callable[[bool], GuiServer], tmp_path: Path
+) -> None:
+    server = mounted_servers(True)
+    cookie = login(server)
+    own = api_json(server, cookie, "/api/land?tree=team")
+    shared = api_json(server, cookie, "/api/land?tree=me")
+    assert own["workspace"] == "team"
+    assert shared["workspace"] == "me"
+    assert own != shared
+    topics = {t["id"] for t in shared["topics"]}
+    assert {"attacks", "defenses", "mine"} <= topics
+    cli = cli_json(tmp_path / "team", "--workspace", "team", "layout", "--land")
+    assert_same_fields(own, cli)
+    again = api_json(server, cookie, "/api/land?tree=team")
+    assert json.dumps(again, sort_keys=True) == json.dumps(own, sort_keys=True)
+
+
+def test_mount_denied_by_policy(
+    mounted_servers: Callable[[bool], GuiServer],
+) -> None:
+    server = mounted_servers(False)
+    cookie = login(server)
+    doc = api_json(server, cookie, "/api/workspaces")
+    options = {t["id"]: t for t in doc["trees"]}
+    assert options["team"]["allowed"] is True
+    assert options["me"]["allowed"] is False
+    assert "'team'" in options["me"]["reason"]
+    response, body = get_body(server, "/api/land?tree=me", cookie)
+    assert response.status == 403
+    assert json.loads(body)["error"] == options["me"]["reason"]
+    # The default tree is never a denied one.
+    assert doc["active_tree"]["id"] == "team"
+
+
+def test_mount_policy_needs_both_sides(
+    mounted_servers: Callable[[bool], GuiServer],
+) -> None:
+    server = mounted_servers(True)
+    config = server.data.config
+    assert config.allows_manifest_read("me", "team")
+    cookie = login(server)
+    options = api_json(server, cookie, "/api/workspaces")["trees"]
+    assert all(t["allowed"] for t in options)
+
+
+def test_mount_policy_one_side_is_not_enough(
+    tmp_path: Path, mounted_servers: Callable[[bool], GuiServer]
+) -> None:
+    server = mounted_servers(False)
+    path = tmp_path / "mount.toml"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + '\n[policy.me.allow]\nread_manifest_from = ["team"]\n',
+        encoding="utf-8",
+    )
+    config = load_config(path)
+    assert not config.allows_manifest_read("me", "team")
+    cookie = login(server)
+    response, _ = get_body(server, "/api/land?tree=me", cookie)
+    assert response.status == 403
+
+
+def test_active_tree_is_reported(
+    mounted_servers: Callable[[bool], GuiServer],
+) -> None:
+    server = mounted_servers(True)
+    cookie = login(server)
+    doc = api_json(server, cookie, "/api/workspaces")
+    active = doc["active_tree"]
+    assert (active["id"], active["uses"]) == ("me", "team")
+    assert active["name"] == "me + team"
+    picked = api_json(server, cookie, "/api/workspaces?tree=team")
+    assert picked["active_tree"]["id"] == "team"
+    assert picked["active_tree"]["name"] == "team"
+    missing, _ = get_body(server, "/api/workspaces?tree=nope", cookie)
+    assert missing.status == 404
+
+
+def test_write_target_must_be_chosen(
+    mounted_servers: Callable[[bool], GuiServer],
+) -> None:
+    server = mounted_servers(True)
+    cookie = login(server)
+    none = api_json(server, cookie, "/api/workspaces")["write"]
+    assert none["target"] is None
+    assert none["writable"] is False
+    assert "one of them" in none["reason"]
+    chosen = api_json(server, cookie, "/api/workspaces?write=team")["write"]
+    assert chosen == {"target": "team", "writable": True, "reason": None}
+    unknown = api_json(server, cookie, "/api/workspaces?write=nope")["write"]
+    assert unknown["writable"] is False
+
+
+def test_single_workspace_is_its_own_write_target(server: GuiServer) -> None:
+    cookie = login(server)
+    doc = api_json(server, cookie, "/api/workspaces")
+    assert doc["write"] == {"target": "solo", "writable": True, "reason": None}
+    assert [t["id"] for t in doc["trees"]] == []
+    assert doc["active_tree"] is None
+
+
+def test_gui_command_mounts_repeated_workspaces(
+    mounted_servers: Callable[[bool], GuiServer],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del mounted_servers  # only for the notes folders and the home
+    path = mount_toml(tmp_path, allowed=True)
+    seen: list[list[str]] = []
+
+    def serve(self: GuiServer, poll_interval: float = 0.5) -> None:
+        del poll_interval
+        seen.append([d.workspace.name for d in self.mounted])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(GuiServer, "serve_forever", serve)
+    monkeypatch.setattr(gui_command.webbrowser, "open", lambda url: True)
+    for argv in (
+        ["--config", str(path), "gui", "--no-browser"],
+        [
+            "--config",
+            str(path),
+            "--workspace",
+            "team",
+            "--workspace",
+            "me",
+            "gui",
+            "--no-browser",
+        ],
+    ):
+        out, err = io.StringIO(), io.StringIO()
+        assert main(argv, stdout=out, stderr=err) == 0, err.getvalue()
+        assert out.getvalue().splitlines()[0].startswith("workspaces: ")
+    assert seen == [["me", "team"], ["team", "me"]]
+
+
+def test_front_end_shows_mounts_as_text() -> None:
+    source = (STATIC / "workspaces.js").read_text(encoding="utf-8")
+    assert "innerHTML" not in source
+    index = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="mounts"' in index

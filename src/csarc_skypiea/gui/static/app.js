@@ -16,10 +16,12 @@ import {
   showTooltip,
   STATE_LABELS,
 } from './panels.js';
+import { readQuery, renderMounts, workspacesQuery } from './workspaces.js';
 
 const state = {
   islands: null, // island list --all --json
   layout: null, // layout --all
+  land: null, // layout --land of the chosen topic tree
   views: new Map(), // island show --json, by code
   check: null, // check --json
   island: null,
@@ -35,8 +37,15 @@ const state = {
 };
 const panel = () => document.getElementById('panel');
 
+// Reads carry the chosen workspace, so every document is from that one.
+function api(path) {
+  const query = readQuery();
+  if (!query) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}${query}`;
+}
+
 async function getJson(path) {
-  const response = await fetch(path, { credentials: 'same-origin' });
+  const response = await fetch(api(path), { credentials: 'same-origin' });
   if (!response.ok) {
     throw new Error(`${path}: HTTP ${response.status} ${(await response.text()).trim()}`);
   }
@@ -131,7 +140,7 @@ async function replay(code, date) {
   state.replay = date;
   state.replayLayout = undefined;
   if (date !== null) {
-    const response = await fetch(`/api/layout?as_of=${encodeURIComponent(`${code}@${date}`)}`, {
+    const response = await fetch(api(`/api/layout?as_of=${encodeURIComponent(`${code}@${date}`)}`), {
       credentials: 'same-origin',
     });
     if (state.island !== code || state.replay !== date) return;
@@ -174,7 +183,7 @@ async function selectHouse(code, id) {
   markCurrent('#panel [data-house]', 'data-house', id);
   state.scene?.showHouse(code, id);
   const house = houses(code).get(id) ?? null;
-  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const response = await fetch(api(`/api/card/${encodeURIComponent(id)}`), { credentials: 'same-origin' });
   if (state.house !== id) return;
   if (response.status === 404) {
     renderDetail(null, house, id);
@@ -203,7 +212,7 @@ async function showWorkspaceView(kind) {
 
 // A card outside the island view: show its detail only.
 async function showCard(id) {
-  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const response = await fetch(api(`/api/card/${encodeURIComponent(id)}`), { credentials: 'same-origin' });
   if (response.status === 404) renderDetail(null, null, id);
   else if (response.ok) renderDetail(await response.json(), null, null);
 }
@@ -223,7 +232,43 @@ async function hoverText(code, house) {
   return `${title}（${STATE_LABELS[house.state] ?? house.state}）`;
 }
 
+// The mounted workspaces and the topic tree. A change reloads the page, so
+// every panel and the scene start again from the chosen workspace; the
+// choice is kept for the tab, never on the server.
+async function showMounts() {
+  let treeError = '';
+  const land = async (tree) => {
+    const query = tree ? `?tree=${encodeURIComponent(tree)}` : '';
+    const response = await fetch(`/api/land${query}`, { credentials: 'same-origin' });
+    if (response.ok) {
+      state.land = await response.json();
+      return;
+    }
+    state.land = null;
+    treeError = response.status === 403
+      ? (await response.json()).error
+      : `主題樹讀取失敗：HTTP ${response.status}`;
+  };
+  const query = workspacesQuery();
+  let response = await fetch(`/api/workspaces${query ? `?${query}` : ''}`, { credentials: 'same-origin' });
+  if (!response.ok) {
+    // A refused tree: show why, then show the default tree.
+    treeError = response.status === 403 ? (await response.json()).error : '';
+    sessionStorage.removeItem('skypiea.tree');
+    response = await fetch(`/api/workspaces${choiceQuery()}`, { credentials: 'same-origin' });
+  }
+  const doc = await response.json();
+  await land(doc.active_tree?.id ?? null);
+  renderMounts(doc, { onChange: () => location.reload(), treeError });
+}
+
+function choiceQuery() {
+  const query = workspacesQuery();
+  return query ? `?${query}` : '';
+}
+
 async function main() {
+  await showMounts();
   const [workspaceDoc, islands, layout] = await Promise.all([
     getJson('/api/workspace'),
     getJson('/api/islands'),
