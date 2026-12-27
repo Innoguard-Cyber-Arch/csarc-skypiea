@@ -322,6 +322,23 @@ csarc-skypiea layout --land --max-level personal
 - 換成另一份 `topics.yaml` 會得到另一個版面；同一份分類每次輸出逐位元組相同。文件沒有標題或其他文字，主題用 `topics` 清單的編號。
 - 這個版面的 `--island`、`--all` 不適用；`--upto` 要和 `--land` 一起用。
 
+#### 空島的位置與回看修訂
+
+`layout --sky` 把島畫在大地上空，輸出 `schema` 3、`kind` 是 `sky` 的文件，JSON Schema 在 [`src/csarc_skypiea/schemas/sky.schema.json`](src/csarc_skypiea/schemas/sky.schema.json)。大地不在這份文件裡：前端先畫 `layout --land`，再用這份文件的卡 ID 在大地上找到房子。
+
+```bash
+csarc-skypiea layout --sky
+csarc-skypiea layout --sky --island prompt-injection
+csarc-skypiea layout --as-of prompt-injection@2
+csarc-skypiea layout --as-of prompt-injection@2026-12-20
+```
+
+- 島的位置由它引用的卡的位置推導，不存座標：中心是這些卡在大地上位置的加權平均，每張卡算 1，`notes:` 列出的筆記每引用它一次再加 1；島建在別的島之上（`builds-on`）時，舊島的中心再拉一次。島的大小跟著它引用的卡的散布，至少 2。新島比它建在其上的島高一層，兩座島之間有一座橋。`check` 擋下的 `builds-on` 成環，排版也只走一次，不會無窮迴圈。
+- 兩次修訂之間中心移動不到 1 個單位時，島留在原地，所以引用一兩張卡不會讓島跳來跳去。
+- 卡後來被刪除或不在大地上時，那張卡在 `cards` 裡標 `missing: true`（灰色空位），不報錯，也不拉島。
+- `--as-of <島>@<修訂>` 回看：修訂是數字（`0` 是第一次修訂之前，`n` 是第 n 次修訂之後），或日期（那天為止的最後一次修訂）。畫面是那次修訂那天的整片天空：每座島畫成它在那天的樣子，那天還沒建立的島不畫。大地不動，只換島引用的卡。`--as-of` 自動帶 `--sky`。筆記沒有日期，所以只會替已經引用的卡加權，不會新增卡。
+- `--sky` 不和 `--land`、`--all`、`--max-level`、`--upto` 一起用。`--island` 只畫那座島和它建在其上的島。文件沒有標題或其他文字；同一份資料每次輸出逐位元組相同。
+
 - 島變成城邦的比喻參考 bibliopolis-open（MIT，copper0722）的概念；版面引擎、格式和數值都是本套件自己設計的，沒有使用它的程式、格式或演算法。
 
 ## 主題樹

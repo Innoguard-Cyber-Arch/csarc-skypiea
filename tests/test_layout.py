@@ -17,7 +17,13 @@ from csarc_skypiea.cards import CardRepository, FileRecord, SourceCard, Version
 from csarc_skypiea.check import Report
 from csarc_skypiea.cli import main
 from csarc_skypiea.config import _LEVEL_NAME
-from csarc_skypiea.islands import CARD_ID, Island, IslandSource
+from csarc_skypiea.islands import (
+    CARD_ID,
+    Evidence,
+    Island,
+    IslandSource,
+    Revision,
+)
 from csarc_skypiea.land import build_land
 from csarc_skypiea.layout import (
     CELL,
@@ -31,6 +37,7 @@ from csarc_skypiea.layout import (
     schema_text,
 )
 from csarc_skypiea.notes import Citation, Note
+from csarc_skypiea.sky import MIN_MOVE, AsOf, build_sky, parse_as_of
 from csarc_skypiea.store import Classification, ContentStore, LocalBackend
 from csarc_skypiea.topics import Topic, TopicTree
 
@@ -1134,3 +1141,377 @@ def test_module_states_the_land_design() -> None:
     doc = module.__doc__ or ""
     assert "no code, format, algorithm, or number" in doc
     assert "arrived" in doc
+
+
+# Islands float over the land and replay by revision (Issue 152).
+
+SKY_CARDS = land_cards(40)
+SKY_TREE = land_tree(SKY_CARDS)
+
+
+def sky_land() -> dict[str, tuple[float, float]]:
+    return spots(lay_out_land(SKY_CARDS, SKY_TREE))
+
+
+def sky_island(
+    code: str,
+    cards: list[int],
+    *,
+    revisions: tuple[Revision, ...] = (),
+    builds_on: tuple[str, ...] = (),
+    created: str = "2026-11-01",
+) -> Island:
+    return Island(
+        code,
+        "T",
+        "Q",
+        "long",
+        "active",
+        created,
+        [IslandSource(SKY_CARDS[n].id) for n in cards],
+        None,
+        30,
+        builds_on=list(builds_on),
+        revisions=list(revisions),
+    )
+
+
+def revision(date: str, added: list[int], removed: list[int] = []) -> Revision:  # noqa: B006
+    return Revision(
+        date,
+        [Evidence(f"v:{SKY_CARDS[n].short}@published") for n in added],
+        [Evidence(f"v:{SKY_CARDS[n].short}@published") for n in removed],
+    )
+
+
+def lay_sky(
+    *islands: Island,
+    notes: list[Note] | None = None,
+    land: dict[str, tuple[float, float]] | None = None,
+    as_of: AsOf | None = None,
+) -> dict[str, Any]:
+    return build_sky(
+        islands,
+        notes or [],
+        sky_land() if land is None else land,
+        workspace="solo",
+        as_of=as_of,
+    )
+
+
+def sky_island_of(document: dict[str, Any], code: str) -> dict[str, Any]:
+    return next(i for i in document["islands"] if i["code"] == code)
+
+
+def test_island_floats_at_the_center_of_its_cards() -> None:
+    land = sky_land()
+    document = lay_sky(sky_island("a", [0, 1, 2, 3]))
+    drawn = sky_island_of(document, "a")
+    ids = [SKY_CARDS[n].id for n in range(4)]
+    cx = sum(land[i][0] for i in ids) / 4
+    cz = sum(land[i][1] for i in ids) / 4
+    assert drawn["center"] == [round(cx, 3) + 0.0, round(cz, 3) + 0.0]
+    assert drawn["anchored"] is True
+    assert drawn["radius"] >= max(
+        math.dist(drawn["center"], land[i]) for i in ids
+    )
+
+
+def test_island_moves_with_its_citations() -> None:
+    near = lay_sky(sky_island("a", [0, 1]))
+    far = lay_sky(sky_island("a", [0, 1, 30, 31, 35]))
+    assert (
+        sky_island_of(near, "a")["center"] != sky_island_of(far, "a")["center"]
+    )
+
+
+def test_island_moves_smoothly() -> None:
+    cards = list(range(12))
+    base = lay_sky(sky_island("a", cards))
+    plus = lay_sky(sky_island("a", [*cards, 13]))
+    step = math.dist(
+        sky_island_of(base, "a")["center"], sky_island_of(plus, "a")["center"]
+    )
+    spread = sky_island_of(plus, "a")["radius"]
+    # One more card of thirteen can move the center by about a thirteenth
+    # of the spread, not across the land.
+    assert step <= spread / 6
+    # Replay: a revision that moves the center by less than MIN_MOVE leaves
+    # the island where it was.
+    held = lay_sky(
+        sky_island("a", cards, revisions=(revision("2026-11-10", [13]),))
+    )
+    again = lay_sky(sky_island("a", cards))
+    assert (
+        sky_island_of(held, "a")["center"]
+        == sky_island_of(again, "a")["center"]
+    )
+    assert step < MIN_MOVE
+
+
+def test_missing_card_is_marked() -> None:
+    land = sky_land()
+    del land[SKY_CARDS[1].id]
+    document = lay_sky(sky_island("a", [0, 1, 2]), land=land)
+    drawn = sky_island_of(document, "a")
+    marks = {c["id"]: c["missing"] for c in drawn["cards"]}
+    assert marks == {
+        SKY_CARDS[0].id: False,
+        SKY_CARDS[1].id: True,
+        SKY_CARDS[2].id: False,
+    }
+    # No error, and the island does not pull towards the missing card.
+    whole = sky_island_of(lay_sky(sky_island("a", [0, 2]), land=land), "a")
+    assert drawn["center"] == whole["center"]
+    empty = lay_sky(sky_island("b", [1]), land=land)
+    assert sky_island_of(empty, "b")["anchored"] is False
+    assert sky_island_of(empty, "b")["center"] == [0.0, 0.0]
+
+
+def test_notes_add_weight_to_the_cards_they_cite() -> None:
+    island = sky_island("a", [0, 1])
+    island.notes = ["notes/x.md"]
+    note = Note(
+        "notes/x.md",
+        citations=[Citation(SKY_CARDS[1].id, 1), Citation(SKY_CARDS[5].id, 2)],
+    )
+    plain = sky_island_of(lay_sky(island), "a")
+    noted = sky_island_of(lay_sky(island, notes=[note]), "a")
+    weights = {c["id"]: c["weight"] for c in noted["cards"]}
+    assert weights == {SKY_CARDS[0].id: 1, SKY_CARDS[1].id: 2}
+    assert noted["notes"] == 1 and plain["notes"] == 0
+    assert plain["center"] != noted["center"]
+
+
+def test_as_of_replays_a_revision_and_the_land_stays() -> None:
+    revisions = (
+        revision("2026-11-10", [30, 31]),
+        revision("2026-11-20", [35], [0]),
+    )
+    island = sky_island("a", [0, 1, 2], revisions=revisions)
+    land = sky_land()
+    states = [
+        lay_sky(island, as_of=AsOf("a", n, states_of(island)[n]))
+        for n in range(3)
+    ]
+    cited = [[c["id"] for c in sky_island_of(s, "a")["cards"]] for s in states]
+    assert cited[0] == sorted(SKY_CARDS[n].id for n in (0, 1, 2))
+    assert cited[1] == sorted(SKY_CARDS[n].id for n in (0, 1, 2, 30, 31))
+    assert cited[2] == sorted(SKY_CARDS[n].id for n in (1, 2, 30, 31, 35))
+    latest = sky_island_of(lay_sky(island), "a")
+    assert latest["revision"] == 2 and latest == sky_island_of(states[2], "a")
+    assert len({tuple(sky_island_of(s, "a")["center"]) for s in states}) == 3
+    # The land is a separate document that does not take the sky as input.
+    assert sky_land() == land
+    assert states[1]["as_of"] == {
+        "island": "a",
+        "revision": 1,
+        "date": "2026-11-10",
+    }
+
+
+def states_of(island: Island) -> list[str]:
+    return [island.created, *(r.date for r in island.revisions)]
+
+
+def test_as_of_shows_the_other_islands_at_that_date() -> None:
+    old = sky_island("old", [0, 1], created="2026-11-01")
+    new = sky_island(
+        "new",
+        [5, 6],
+        created="2026-11-15",
+        revisions=(revision("2026-11-18", [7]),),
+    )
+    early = lay_sky(old, new, as_of=AsOf("old", 0, "2026-11-01"))
+    assert [i["code"] for i in early["islands"]] == ["old"]
+    mid = lay_sky(old, new, as_of=AsOf("new", 0, "2026-11-15"))
+    assert [i["code"] for i in mid["islands"]] == ["new", "old"]
+    assert sky_island_of(mid, "new")["revision"] == 0
+    late = lay_sky(old, new, as_of=AsOf("new", 1, "2026-11-18"))
+    assert sky_island_of(late, "new")["revision"] == 1
+
+
+def test_parse_as_of_reads_numbers_and_dates() -> None:
+    island = sky_island("a", [0], revisions=(revision("2026-11-10", [1]),))
+    assert parse_as_of("a@1", [island]) == AsOf("a", 1, "2026-11-10")
+    assert parse_as_of("a@0", [island]) == AsOf("a", 0, "2026-11-01")
+    assert parse_as_of("a@2026-11-30", [island]) == AsOf("a", 1, "2026-11-10")
+    assert parse_as_of("a@2026-11-05", [island]) == AsOf("a", 0, "2026-11-01")
+    for bad, message in (
+        ("a", "is not valid"),
+        ("zz@1", "was not found"),
+        ("a@5", "does not exist"),
+        ("a@x", "is not valid"),
+        ("a@2026-10-01", "did not exist"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            parse_as_of(bad, [island])
+
+
+def test_building_on_an_island_floats_above_it_with_a_bridge() -> None:
+    old = sky_island("old", [0, 1, 2])
+    new = sky_island("new", [3, 4], builds_on=("old",))
+    document = lay_sky(old, new)
+    older, newer = (
+        sky_island_of(document, "old"),
+        sky_island_of(document, "new"),
+    )
+    assert newer["builds_on"] == ["old"]
+    assert newer["height"] > older["height"]
+    alone = sky_island_of(lay_sky(sky_island("new", [3, 4])), "new")
+    assert newer["center"] != alone["center"]
+    (bridge,) = document["bridges"]
+    assert (bridge["newer"], bridge["older"]) == ("new", "old")
+    assert (
+        math.dist(bridge["from"], newer["center"])
+        == pytest.approx(newer["radius"], abs=0.01)
+        or newer["center"] == older["center"]
+    )
+
+
+def test_building_on_a_cycle_does_not_loop() -> None:
+    first = sky_island("a", [0, 1], builds_on=("b",))
+    second = sky_island("b", [2, 3], builds_on=("c",))
+    third = sky_island("c", [4, 5], builds_on=("a", "missing", "c"))
+    document = lay_sky(first, second, third)
+    assert [i["code"] for i in document["islands"]] == ["a", "b", "c"]
+    assert dump_layout(document) == dump_layout(lay_sky(first, second, third))
+
+
+def test_sky_is_deterministic() -> None:
+    islands = (
+        sky_island("a", [0, 1, 2], revisions=(revision("2026-11-10", [9]),)),
+        sky_island("b", [3, 4], builds_on=("a",)),
+    )
+    first = dump_layout(lay_sky(*islands))
+    assert first == dump_layout(lay_sky(*reversed(islands)))
+    assert first == dump_layout(lay_sky(*islands))
+    assert first.endswith("\n")
+
+
+def test_sky_has_no_titles_or_other_text() -> None:
+    document = lay_sky(sky_island("a", [0, 1]))
+    assert "Title" not in dump_layout(document)
+    assert {i["code"] for i in document["islands"]} == {"a"}
+
+
+def sky_schema() -> dict[str, Any]:
+    from csarc_skypiea.sky import schema_text as sky_schema_text
+
+    return json.loads(sky_schema_text())
+
+
+def test_sky_matches_its_schema() -> None:
+    land = sky_land()
+    del land[SKY_CARDS[2].id]
+    document = lay_sky(
+        sky_island("a", [0, 1, 2], revisions=(revision("2026-11-10", [9]),)),
+        sky_island("b", [3], builds_on=("a",)),
+        land=land,
+        as_of=AsOf("a", 1, "2026-11-10"),
+    )
+    schema = sky_schema()
+    assert valid(document, schema, schema)
+    assert schema["properties"]["schema"]["const"] == document["schema"] == 3
+    assert not valid({**document, "extra": 1}, schema, schema)
+    assert valid(lay_sky(sky_island("a", [0])), schema, schema)
+    assert keywords(schema) <= VALIDATOR_KEYWORDS | ANNOTATIONS
+
+
+@pytest.fixture
+def sky_notes(workspace: Path, notes: Path) -> Path:
+    data = yaml.safe_load((notes / "islands/pi/island.yaml").read_text())
+    data["revisions"] = [
+        {
+            "date": "2026-12-10",
+            "added": [{"id": "v:beta-2023@published"}],
+        },
+        {
+            "date": "2026-12-12",
+            "removed": [{"id": "v:alpha-2024@published"}],
+        },
+    ]
+    write_island(notes, "pi", data)
+    data = yaml.safe_load((notes / "islands/jb/island.yaml").read_text())
+    data["builds-on"] = ["pi"]
+    write_island(notes, "jb", data)
+    return notes
+
+
+def test_sky_command_prints_a_version_3_document(
+    cli: Run, sky_notes: Path
+) -> None:
+    status, out, err = cli("layout", "--sky")
+    assert status == 0, err
+    document = json.loads(out)
+    assert document["schema"] == 3 and document["kind"] == "sky"
+    assert document["as_of"] is None
+    assert {i["code"] for i in document["islands"]} == {"jb", "old", "pi"}
+    assert [(b["newer"], b["older"]) for b in document["bridges"]] == [
+        ("jb", "pi")
+    ]
+    assert valid(document, sky_schema(), sky_schema())
+    assert dump_layout(document) == out
+    assert out == cli("layout", "--sky")[1]
+    # The other documents keep their own versions.
+    assert json.loads(cli("layout")[1])["schema"] == 1
+    assert json.loads(cli("layout", "--land")[1])["schema"] == 2
+
+
+def test_sky_command_replays_an_island_by_revision(
+    cli: Run, sky_notes: Path
+) -> None:
+    land = cli("layout", "--land")[1]
+    ids = {}
+    for number in ("0", "1", "2"):
+        status, out, err = cli("layout", "--as-of", f"pi@{number}")
+        assert status == 0, err
+        document = json.loads(out)
+        assert document["as_of"]["revision"] == int(number)
+        ids[number] = {
+            c["id"]
+            for c in next(i for i in document["islands"] if i["code"] == "pi")[
+                "cards"
+            ]
+        }
+    assert ids["0"] <= ids["1"] and "w:alpha-2024" in ids["1"]
+    assert "w:alpha-2024" not in ids["2"] and "w:beta-2023" in ids["2"]
+    # '--as-of' implies '--sky'; by date it is the same document.
+    assert (
+        cli("layout", "--as-of", "pi@2026-12-12")[1]
+        == cli("layout", "--sky", "--as-of", "pi@2")[1]
+    )
+    # The land does not move.
+    assert cli("layout", "--land")[1] == land
+    # One island and the islands it builds on.
+    only = json.loads(cli("layout", "--sky", "--island", "jb")[1])
+    assert {i["code"] for i in only["islands"]} == {"jb", "pi"}
+
+
+def test_sky_command_refuses_bad_options(cli: Run, sky_notes: Path) -> None:
+    for argv, message in (
+        (["--sky", "--land"], "not both"),
+        (["--sky", "--all"], "does not take"),
+        (["--sky", "--max-level", "personal"], "does not take"),
+        (["--sky", "--upto", "2"], "does not take"),
+        (["--as-of", "pi@9"], "does not exist"),
+        (["--as-of", "pi"], "is not valid"),
+        (["--as-of", "nope@1"], "was not found"),
+        (["--sky", "--island", "nope"], "was not found"),
+    ):
+        status, _, err = cli("layout", *argv)
+        assert status == 1 and message in err, (argv, err)
+
+
+def test_readme_documents_the_sky_layout() -> None:
+    text = README.read_text(encoding="utf-8")
+    for usage in ("layout --sky", "--as-of", "sky.schema.json"):
+        assert usage in text
+
+
+def test_sky_module_states_its_own_design() -> None:
+    import csarc_skypiea.sky as module
+
+    doc = module.__doc__ or ""
+    assert "no code, format, algorithm, or number" in doc
+    assert "No coordinate is stored" in doc
