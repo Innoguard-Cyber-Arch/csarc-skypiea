@@ -307,6 +307,21 @@ csarc-skypiea layout --max-level personal
 - 版面 JSON 只有卡 ID、版本 ID、島代號、分級名稱、幾何和狀態，沒有標題、研究問題、主題名稱或其他文字。路和房子的主題寫成編號，就是 `island show` 列出的主題順序，從 0 開始。
 - 封存的島預設不畫，加 `--all` 才畫；`--island` 只畫那一座島，封存的也可以。`--max-level` 不畫高於這個等級的卡；版面標出它包含的卡中最高的等級，卡的等級不是工作區的等級、或卡不存在時，當成最高等級。
 - 輸出只有 JSON，加不加 `--json` 都一樣；和其他命令的 `--json` 一樣不印 `workspace:` 那一行，工作區寫在 JSON 的 `workspace`。同樣的輸入產生逐位元組相同的輸出。JSON Schema 在 [`src/csarc_skypiea/schemas/layout.schema.json`](src/csarc_skypiea/schemas/layout.schema.json)，`schema` 是格式版本，目前是 `1`。
+#### 大地的版面
+
+`layout --land` 不以島為中心，改以整個工作區的來源卡畫「大地」（決定 3a、3b）。輸出的 `schema` 是 `2`、`kind` 是 `land`，JSON Schema 在 [`src/csarc_skypiea/schemas/land.schema.json`](src/csarc_skypiea/schemas/land.schema.json)；不加 `--land` 的 `layout` 仍是 `schema` 1 的島版面，現有的 GUI 前端照舊可讀。
+
+```bash
+csarc-skypiea layout --land
+csarc-skypiea layout --land --upto 40
+csarc-skypiea layout --land --max-level personal
+```
+
+- 位置只由卡的到達順序（`added`，再依卡 ID）、分級和所在的主題推導，不存任何座標。加入新卡不會移動既有的房子；`--upto N` 只畫前 N 張，房子的位置和完整版面相同。`--max-level` 只拿掉較高等級的房子，其餘不動。
+- 依工作區根目錄的 `topics.yaml` 排主題街區：每個最上層的主題佔一個扇形，子主題各分一份。扇形的大小不看卡數，所以新卡只會填進同一扇形的下一個空位。沒有 `topics.yaml`，或卡沒歸類（或歸到不在樹裡的主題）時，卡放在環形大道內側，放不下再接到最後一個扇形。
+- 換成另一份 `topics.yaml` 會得到另一個版面；同一份分類每次輸出逐位元組相同。文件沒有標題或其他文字，主題用 `topics` 清單的編號。
+- 這個版面的 `--island`、`--all` 不適用；`--upto` 要和 `--land` 一起用。
+
 - 島變成城邦的比喻參考 bibliopolis-open（MIT，copper0722）的概念；版面引擎、格式和數值都是本套件自己設計的，沒有使用它的程式、格式或演算法。
 
 ## 主題樹

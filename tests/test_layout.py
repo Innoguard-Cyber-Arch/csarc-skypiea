@@ -4,6 +4,7 @@ import itertools
 import json
 import math
 import re
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from csarc_skypiea.check import Report
 from csarc_skypiea.cli import main
 from csarc_skypiea.config import _LEVEL_NAME
 from csarc_skypiea.islands import CARD_ID, Island, IslandSource
+from csarc_skypiea.land import build_land
 from csarc_skypiea.layout import (
     CELL,
     HOUSE,
@@ -30,6 +32,7 @@ from csarc_skypiea.layout import (
 )
 from csarc_skypiea.notes import Citation, Note
 from csarc_skypiea.store import Classification, ContentStore, LocalBackend
+from csarc_skypiea.topics import Topic, TopicTree
 
 Run = Callable[..., tuple[int, str, str]]
 LEVELS = ("public", "personal", "private", "secret")
@@ -845,3 +848,289 @@ def test_module_states_its_own_design() -> None:
     doc = module.__doc__ or ""
     assert "designed for this package" in doc
     assert "no code, format, algorithm, or number" in doc
+
+
+# The land layout of a workspace (Issue 151, decisions 3a and 3b).
+
+LAND_TREE = TopicTree(
+    (
+        Topic("attacks", "Attacks", (Topic("injection", "Injection"),)),
+        Topic("defenses", "Defenses"),
+        Topic("evaluation", "Evaluation"),
+    ),
+    {},
+)
+
+
+def land_cards(count: int, *, days: int = 28) -> list[SourceCard]:
+    """``count`` cards that arrive one after another, one per day or less."""
+    cards = []
+    for n in range(count):
+        card = make_card(f"c{n:04d}", "Title")
+        card.added = f"2026-11-{1 + n * days // max(count, 1):02d}"
+        cards.append(card)
+    return cards
+
+
+def land_tree(cards: list[SourceCard]) -> TopicTree:
+    """Put the cards in the topics of LAND_TREE; every sixth stays out."""
+    names = ("attacks", "injection", "defenses", "evaluation")
+    assign = {
+        card.id: (names[n % len(names)],)
+        for n, card in enumerate(cards)
+        if n % 6 != 5
+    }
+    return TopicTree(LAND_TREE.topics, assign)
+
+
+def lay_out_land(
+    cards: list[SourceCard],
+    tree: TopicTree | None,
+    *,
+    max_level: str | None = None,
+    upto: int | None = None,
+) -> dict[str, Any]:
+    return build_land(
+        cards,
+        [],
+        tree,
+        workspace="solo",
+        levels=LEVELS,
+        stored=lambda _: False,
+        marks={},
+        max_level=max_level,
+        upto=upto,
+    )
+
+
+def spots(document: dict[str, Any]) -> dict[str, tuple[float, float]]:
+    return {h["id"]: (h["x"], h["z"]) for h in document["houses"]}
+
+
+def test_adding_a_card_moves_nothing() -> None:
+    cards = land_cards(60)
+    tree = land_tree(cards)
+    before = spots(lay_out_land(cards[:40], tree))
+    after = spots(lay_out_land(cards, tree))
+    assert len(after) == 60
+    assert all(after[card] == place for card, place in before.items())
+
+
+def test_adding_a_card_to_a_copy_keeps_every_other_position() -> None:
+    cards = land_cards(30)
+    tree = land_tree(cards)
+    extra = make_card("c9999", "Late")
+    extra.added = "2026-12-20"
+    grown = TopicTree(
+        tree.topics, {**tree.assign, extra.id: ("injection",)}, tree.uses
+    )
+    before = spots(lay_out_land(cards, tree))
+    after = spots(lay_out_land([*cards, extra], grown))
+    assert after[extra.id] not in before.values()
+    assert {k: after[k] for k in before} == before
+
+
+def test_prefix_of_arrival_has_the_same_positions() -> None:
+    cards = land_cards(50)
+    tree = land_tree(cards)
+    full = lay_out_land(cards, tree)
+    for count in (0, 1, 7, 33):
+        part = lay_out_land(cards, tree, upto=count)
+        assert [h["id"] for h in part["houses"]] == [
+            h["id"] for h in full["houses"][:count]
+        ]
+        assert part["houses"] == full["houses"][:count]
+
+
+def test_arrival_order_is_date_added_then_id() -> None:
+    first, second, third = (make_card(s, s) for s in ("a", "b", "c"))
+    first.added, second.added, third.added = (
+        "2026-12-02",
+        "2026-12-01",
+        "2026-12-02",
+    )
+    document = lay_out_land([third, first, second], None)
+    assert [h["id"] for h in document["houses"]] == ["w:b", "w:a", "w:c"]
+    assert [h["order"] for h in document["houses"]] == [0, 1, 2]
+
+
+def test_level_filter_keeps_the_other_houses_in_place() -> None:
+    cards = land_cards(30)
+    for n in range(0, 30, 4):
+        cards[n].classification = "secret"
+    tree = land_tree(cards)
+    full = spots(lay_out_land(cards, tree))
+    low = lay_out_land(cards, tree, max_level="personal")
+    assert 0 < len(low["houses"]) < 30
+    assert {
+        h["id"]: (h["x"], h["z"]) for h in low["houses"]
+    }.items() <= full.items()
+    with pytest.raises(ValueError, match="Level 'top' is unknown"):
+        lay_out_land(cards, tree, max_level="top")
+
+
+def test_ring_road_holds_cards_without_topics_yaml() -> None:
+    cards = land_cards(25)
+    document = lay_out_land(cards, None)
+    ring = document["ring_road"]
+    assert document["topics"] == [] and document["roads"] == []
+    assert {h["topic"] for h in document["houses"]} == {None}
+    inside = [
+        h for h in document["houses"] if math.hypot(h["x"], h["z"]) < ring
+    ]
+    assert len(inside) == 25
+    assert all(math.hypot(h["x"], h["z"]) > TOWN_HALL for h in inside)
+
+
+def test_unclassified_cards_stay_on_the_ring_road_with_a_tree() -> None:
+    cards = land_cards(24)
+    tree = TopicTree(
+        LAND_TREE.topics, {cards[0].id: ("attacks",), cards[1].id: ("nowhere",)}
+    )
+    document = lay_out_land(cards, tree)
+    by_id = {h["id"]: h for h in document["houses"]}
+    assert by_id[cards[0].id]["topic"] == 0
+    assert by_id[cards[1].id]["topic"] is None
+    assert (
+        math.hypot(by_id[cards[1].id]["x"], by_id[cards[1].id]["z"])
+        < document["ring_road"]
+    )
+    assert [t["id"] for t in document["topics"]] == [
+        "attacks",
+        "injection",
+        "defenses",
+        "evaluation",
+    ]
+    assert document["topics"][1]["parent"] == 0
+
+
+def test_topic_streets_are_apart_from_each_other() -> None:
+    cards = land_cards(120)
+    document = lay_out_land(cards, land_tree(cards))
+    points = [(h["x"], h["z"]) for h in document["houses"]]
+    assert len(set(points)) == len(points)
+    for (ax, az), (bx, bz) in itertools.combinations(points, 2):
+        assert math.hypot(ax - bx, az - bz) >= HOUSE
+    assert max(math.hypot(*p) for p in points) < document["radius"]
+
+
+def test_another_topics_file_gives_another_layout() -> None:
+    cards = land_cards(40)
+    one = land_tree(cards)
+    other = TopicTree(
+        (Topic("x", "X"), Topic("y", "Y")),
+        {card.id: ("x" if n % 2 else "y",) for n, card in enumerate(cards)},
+    )
+    assert spots(lay_out_land(cards, one)) != spots(lay_out_land(cards, other))
+    assert dump_layout(lay_out_land(cards, one)) == dump_layout(
+        lay_out_land(list(reversed(cards)), land_tree(cards))
+    )
+
+
+def test_same_land_gives_the_same_bytes() -> None:
+    cards = land_cards(80)
+    tree = land_tree(cards)
+    first = dump_layout(lay_out_land(cards, tree))
+    again = dump_layout(lay_out_land(cards, tree))
+    assert first == again
+    assert (
+        hashlib.sha256(first.encode()).hexdigest()
+        == hashlib.sha256(again.encode()).hexdigest()
+    )
+
+
+def test_large_workspace_is_fast() -> None:
+    cards = land_cards(1000)
+    tree = land_tree(cards)
+    started = time.perf_counter()
+    document = lay_out_land(cards, tree)
+    assert time.perf_counter() - started < 2.0
+    assert len(document["houses"]) == 1000
+
+
+@pytest.mark.usefixtures("workspace")
+def test_land_command_prints_a_version_2_document(
+    cli: Run, notes: Path
+) -> None:
+    code, out, err = cli("layout", "--land")
+    assert code == 0, err
+    document = json.loads(out)
+    assert document["schema"] == 2 and document["kind"] == "land"
+    assert "islands" not in document
+    assert document["houses"]
+    assert valid(document, land_schema(), land_schema())
+    assert dump_layout(document) == out
+    # The island layout keeps its own version for the old front end.
+    _, old, _ = cli("layout")
+    assert json.loads(old)["schema"] == 1
+
+
+@pytest.mark.usefixtures("workspace")
+def test_land_command_reads_topics_yaml_and_upto(cli: Run, notes: Path) -> None:
+    _, plain, _ = cli("layout", "--land")
+    ids = [h["id"] for h in json.loads(plain)["houses"]]
+    write(
+        notes,
+        "topics.yaml",
+        yaml.safe_dump(
+            {
+                "topics": [{"id": "all", "name": "All"}],
+                "assign": {ids[0]: ["all"]},
+            }
+        ),
+    )
+    _, shown, _ = cli("layout", "--land")
+    document = json.loads(shown)
+    assert [t["id"] for t in document["topics"]] == ["all"]
+    assert shown != plain
+    _, part, _ = cli("layout", "--land", "--upto", "1")
+    assert [h["id"] for h in json.loads(part)["houses"]] == ids[:1]
+
+
+@pytest.mark.usefixtures("workspace")
+def test_land_command_refuses_island_options(cli: Run) -> None:
+    for extra in (["--island", "x"], ["--all"]):
+        code, _, err = cli("layout", "--land", *extra)
+        assert code == 1 and "drop '--island' and '--all'" in err
+    code, _, err = cli("layout", "--upto", "3")
+    assert code == 1 and "needs '--land'" in err
+    code, _, err = cli("layout", "--land", "--upto", "-1")
+    assert code == 1 and "must not be negative" in err
+
+
+def land_schema() -> dict[str, Any]:
+    from csarc_skypiea.land import schema_text as land_schema_text
+
+    return json.loads(land_schema_text())
+
+
+def test_land_schema_matches_the_code() -> None:
+    cards = land_cards(20)
+    cards[3].versions.append(
+        Version(
+            "v:c0003@preprint", "preprint", "preprint", fetch_status="paywall"
+        )
+    )
+    cards[3].status = "manual-download"
+    cards[3].manual_reason = "paywall"
+    document = lay_out_land(cards, land_tree(cards))
+    assert valid(document, land_schema(), land_schema())
+    assert land_schema()["properties"]["schema"]["const"] == document["schema"]
+    broken = {**document, "islands": []}
+    assert not valid(broken, land_schema(), land_schema())
+
+
+def test_land_has_no_titles_or_other_text() -> None:
+    card = make_card("secret", "Secret title of a card")
+    document = lay_out_land(
+        [card], TopicTree((Topic("t", "Secret topic name"),), {})
+    )
+    assert "Secret" not in dump_layout(document)
+
+
+def test_module_states_the_land_design() -> None:
+    import csarc_skypiea.land as module
+
+    doc = module.__doc__ or ""
+    assert "no code, format, algorithm, or number" in doc
+    assert "arrived" in doc

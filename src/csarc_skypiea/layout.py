@@ -257,7 +257,12 @@ def build_layout(
             h for h in houses if levels.index(h["level"]) <= levels.index(limit)
         ]
         for house in houses:
-            _set_state(house, by_id.get(house["id"]), stored, marks, island)
+            _set_state(
+                house,
+                by_id.get(house["id"]),
+                stored,
+                marks.get((island.code, house["id"]), 0),
+            )
         laid.append(_island(island, houses, levels))
     _place_islands(laid)
     return {
@@ -310,11 +315,9 @@ def _set_state(
     house: dict[str, Any],
     card: SourceCard | None,
     stored: Callable[[str], bool],
-    marks: Mapping[tuple[str, str], int],
-    island: Island,
+    warnings: int,
 ) -> None:
     """Add the files, rooms, queue reason, warnings, and state."""
-    warnings = marks.get((island.code, house["id"]), 0)
     rooms: list[dict[str, Any]] = []
     total = in_store = 0
     queue = None

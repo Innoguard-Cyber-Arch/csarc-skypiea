@@ -46,7 +46,7 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
 
 COMMAND = Command(
     name="gui",
-    help="browse the workspace in a read-only local web page",
+    help="browse the workspace in a local web page, with guarded writes",
     configure=configure,
     run=run,
 )

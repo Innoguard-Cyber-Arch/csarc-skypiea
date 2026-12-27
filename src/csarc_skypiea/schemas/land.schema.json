@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/blob/main/src/csarc_skypiea/schemas/land.schema.json",
+  "title": "csarc-skypiea land layout",
+  "description": "The output of 'csarc-skypiea layout --land': where the source cards of a workspace stand, by order of arrival and topic. A front end only draws it. The document has no titles or other text: only IDs, topic IDs, level names, geometry, and states. Positions are in scene units on the ground plane (x, z). Nothing stores a coordinate: the same cards and the same topics.yaml give a byte-identical document, a later card never moves an earlier house, and the first N cards stand where they stand in the full document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "workspace",
+    "max_level",
+    "level",
+    "sizes",
+    "radius",
+    "ring_road",
+    "topics",
+    "roads",
+    "houses"
+  ],
+  "properties": {
+    "schema": {
+      "description": "The layout format version. It changes when a key changes meaning or goes away. The island layout of 'layout' is version 1.",
+      "const": 2
+    },
+    "kind": {
+      "const": "land"
+    },
+    "workspace": {
+      "type": "string",
+      "minLength": 1
+    },
+    "max_level": {
+      "description": "Cards above this level of the workspace are left out.",
+      "$ref": "#/$defs/level"
+    },
+    "level": {
+      "description": "The highest level of a card in the document, or null when it has no house.",
+      "$ref": "#/$defs/level_or_null"
+    },
+    "sizes": {
+      "description": "Fixed sizes: the distance between neighbor houses and rows ('cell'), the side of a house footprint, the road width, and the town hall radius.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cell",
+        "house",
+        "road",
+        "town_hall"
+      ],
+      "properties": {
+        "cell": {
+          "type": "number",
+          "minimum": 0
+        },
+        "house": {
+          "type": "number",
+          "minimum": 0
+        },
+        "road": {
+          "type": "number",
+          "minimum": 0
+        },
+        "town_hall": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "radius": {
+      "description": "The edge of the land, measured from the town hall. Every road and house is inside it.",
+      "type": "number",
+      "minimum": 0
+    },
+    "ring_road": {
+      "description": "The radius of the ring road around the town hall. The first unclassified houses are inside it.",
+      "type": "number",
+      "minimum": 0
+    },
+    "topics": {
+      "description": "The topics of the tree, depth first; the index is the number that roads and houses use.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "parent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parent": {
+            "$ref": "#/$defs/topic_or_null"
+          }
+        }
+      }
+    },
+    "roads": {
+      "description": "One road per topic, sorted by topic.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/road"
+      }
+    },
+    "houses": {
+      "description": "One house per card, in order of arrival.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/house"
+      }
+    }
+  },
+  "$defs": {
+    "point": {
+      "description": "A position [x, z].",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number"
+      }
+    },
+    "level": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$"
+    },
+    "level_or_null": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/level"
+        }
+      ]
+    },
+    "card_id": {
+      "type": "string",
+      "pattern": "^w:[a-z0-9][a-z0-9._-]{0,119}$"
+    },
+    "version_id": {
+      "type": "string",
+      "pattern": "^v:[a-z0-9][a-z0-9._-]{0,119}@[a-z0-9][a-z0-9._-]{0,39}$"
+    },
+    "topic": {
+      "description": "The index of a topic in 'topics', starting at 0.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "topic_or_null": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/topic"
+        }
+      ]
+    },
+    "reason": {
+      "description": "Why a card or a version waits for a manual download.",
+      "enum": [
+        "paywall",
+        "login-required",
+        "not-found",
+        "fetch-blocked",
+        "unspecified"
+      ]
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "room": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "reason"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/version_id"
+        },
+        "state": {
+          "enum": [
+            "stored",
+            "empty",
+            "queued"
+          ]
+        },
+        "reason": {
+          "description": "Why fetch could not get the file of a queued version, or null.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/reason"
+            }
+          ]
+        }
+      }
+    },
+    "road": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "topic",
+        "parent",
+        "points"
+      ],
+      "properties": {
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "parent": {
+          "description": "The topic whose road this road forks from, or null for a road that leaves the town hall.",
+          "$ref": "#/$defs/topic_or_null"
+        },
+        "points": {
+          "description": "The center line of the road, from where it starts to where it ends.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/point"
+          }
+        }
+      }
+    },
+    "house": {
+      "description": "One source card of the land. 'state' is 'warning' when 'check' reports a problem about the card, else 'queued' when it waits for a manual download, else 'stored' when a store has one of its files, else 'empty'.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "topic",
+        "x",
+        "z",
+        "angle",
+        "level",
+        "state",
+        "missing",
+        "files",
+        "stored",
+        "queue",
+        "warnings",
+        "citing_notes",
+        "rooms",
+        "order"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/card_id"
+        },
+        "topic": {
+          "description": "The index in 'topics' of the topic that holds the house, or null for an unclassified card.",
+          "$ref": "#/$defs/topic_or_null"
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "angle": {
+          "description": "The direction from the town hall to the house, in radians.",
+          "type": "number"
+        },
+        "level": {
+          "$ref": "#/$defs/level"
+        },
+        "state": {
+          "enum": [
+            "stored",
+            "empty",
+            "queued",
+            "warning"
+          ]
+        },
+        "missing": {
+          "description": "Always false: the land holds only valid cards.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "The number of files that the card records.",
+          "$ref": "#/$defs/count"
+        },
+        "stored": {
+          "description": "The number of these files that a store has.",
+          "$ref": "#/$defs/count"
+        },
+        "queue": {
+          "description": "Why the card waits for a manual download, or null.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/reason"
+            }
+          ]
+        },
+        "warnings": {
+          "description": "The number of 'check' problems about the card.",
+          "$ref": "#/$defs/count"
+        },
+        "citing_notes": {
+          "description": "The number of notes that cite the card.",
+          "$ref": "#/$defs/count"
+        },
+        "rooms": {
+          "description": "One room per version, in the order of the card.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/room"
+          }
+        },
+        "order": {
+          "description": "The place of the card in the order of arrival (date added, then card ID), starting at 0. Houses are sorted by it.",
+          "$ref": "#/$defs/count"
+        }
+      }
+    }
+  }
+}
