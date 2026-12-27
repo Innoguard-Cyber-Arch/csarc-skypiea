@@ -145,6 +145,7 @@ csarc-skypiea source distribution w:<短碼> --version published
     decided_by: "Ada Example"
   ```
 - `source distribution <作品 ID> [--version <標記>]` 列出版本的值（沒設定的標示 `(default)`），加 `--json` 輸出 JSON。`--version <標記> --set <值>` 設定一個版本；`capture-public` 與 `open-license` 要同時給 `--url`、`--by`（`open-license` 還要 `--license`），`--date` 不給就用今天（UTC），缺少依據就拒絕、不改卡。設成 `note-only` 或 `none` 時，舊的依據一併移除。每設定一次，就在筆記 repo 的 `audit/distribution.jsonl` 加一行紀錄（時間、卡、版本、舊值、新值、依據），先寫紀錄再改卡；變更本身仍走 PR 審查。
+- `export-public --dry-run` 列出哪些內容可以進公開層、哪些不行，每一項附原因（[決定 3](docs/adr/hosted-service-and-public-demo.md)）；不寫任何檔案，輸出只有作品 ID、版本 ID、相對於筆記 repo 的筆記路徑與島代號，不含本機路徑；加 `--json` 輸出 JSON（`allowed`、`rejected`，各項有 `kind`、`id`、`reasons`）。沒加 `--dry-run` 會拒絕執行（匯出本身還沒有）。預設拒絕，只有同時滿足才放行：卡要 `classification: public`、`tlp: TLP:CLEAR`，而且沒有版本的 `distribution` 是 `none`；筆記要 `classification: public`、`tlp: TLP:CLEAR`，引用都找得到卡，而且沒有引用 `none` 的版本；島要自己標 `public: true`、列出的筆記與引用的卡全部放行、`builds-on` 的島也放行，任何一項不滿足就整座島拒絕；版本的原文只有 `open-license` 或 `capture-public`、`distribution_basis` 完整、而且卡本身放行時才放行。讀不了的卡與島、有問題的筆記一律列為拒絕。島的 `island.yaml` 可以加選填欄位 `public: true`，預設不公開。這個指令只是判斷，不能代替內容審查。
 - `scan` 讀資料夾裡的 PDF，先用檔名（`<短碼>.pdf` 或 `<短碼>@<版本標記>.pdf`）對卡，再用 PDF 的標題資訊或第一頁文字對卡。對不上或同時對到好幾張卡時，只列出來，不猜。
 - 卡的狀態有五種：`candidate`（候選）、`manual-download`（待人工下載）、`downloaded`（已下載）、`noted`（已寫筆記）、`rejected`（不採用）。
 - 對外請求只帶通用的 User-Agent，不送 email、帳號或 cookie。
