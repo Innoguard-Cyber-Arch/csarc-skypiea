@@ -159,6 +159,7 @@ csarc-skypiea check --store-check skip --levels public,personal,private,secret -
 - `<版本>` 用含 `--levels` 的版本，也就是 v0.2.0 之後的版本；actions 照慣例固定在完整的 commit SHA。
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
+- `text <卡 ID 或版本 ID> <頁碼>` 印出 `extract` 抽出的頁面文字；頁碼可寫 `3`，或範圍 `3-5`（頁序，從 1 開始）。檔案只依卡上記錄的雜湊定位，只讀目前工作區的 store。頁碼超出或尚未抽取時，訊息會指出該怎麼做（先跑 `extract`）。加 `--json` 輸出每頁的 `page` 與 `text`。
 
 ## 研究島
 

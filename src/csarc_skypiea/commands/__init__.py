@@ -12,6 +12,7 @@ from csarc_skypiea.commands import (
     rag,
     sources,
     store,
+    text,
     workspace,
 )
 from csarc_skypiea.commands.base import Command, Context, common_options
@@ -28,6 +29,7 @@ COMMANDS: tuple[Command, ...] = (
     notes.CHECK,
     notes.INVENTORY,
     notes.EXTRACT,
+    text.COMMAND,
     islands.COMMAND,
     layout.COMMAND,
     rag.COMMAND,
