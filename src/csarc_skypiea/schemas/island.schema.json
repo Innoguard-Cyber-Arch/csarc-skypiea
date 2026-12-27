@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/blob/main/src/csarc_skypiea/schemas/island.schema.json",
   "title": "csarc-skypiea research island",
-  "description": "The file 'islands/<code>/island.yaml' of a notes repository. One island is one research topic of a workspace. The folder name is the island code and follows the short-code rule of source cards. Source cards stay in 'sources/'; an island lists only their work IDs. 'check' also reports a card ID with no source card and a conclusion note that does not exist.",
+  "description": "The file 'islands/<code>/island.yaml' of a notes repository. One island is one research topic of a workspace. The folder name is the island code and follows the short-code rule of source cards. Source cards stay in 'sources/'; an island lists only their work IDs. 'check' also reports a card ID with no source card, a listed note that does not exist, and a conclusion note that does not exist.",
   "type": "object",
   "additionalProperties": false,
   "required": ["title", "question", "kind", "status", "created"],
@@ -38,9 +38,17 @@
     },
     "last_reviewed": {"$ref": "#/$defs/date"},
     "conclusion": {
-      "description": "The note with the answer, relative to the island folder.",
+      "description": "The note with the answer, relative to the notes repository. The old form, relative to the island folder, is still read for one more version and draws a warning from 'check'.",
       "type": "string",
       "pattern": "^[^./][^/]*(?:/[^./][^/]*)*\\.md$"
+    },
+    "notes": {
+      "description": "The notes of this island: paths under 'notes/' or 'projects/', relative to the notes repository. One note can be listed by several islands. 'check' refuses a path that does not exist. Notes inside the island folder are still read for one more version and draw a warning.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?:notes|projects)/[^./][^/]*(?:/[^./][^/]*)*\\.md$"
+      }
     },
     "as_of": {
       "description": "The date of the latest update of the report, the current time point of the island.",

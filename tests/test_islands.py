@@ -331,13 +331,16 @@ def test_conclude_archive_and_reopen(cli: Run, notes: Path) -> None:
     write_island(notes, "pi", BASE)
     status, _, err = cli("island", "conclude", "pi", "answer.md")
     assert status == 1
-    assert "note 'islands/pi/answer.md' does not exist" in err
-    write(notes, "islands/pi/answer.md", LABELS + "Answer.\n")
-    status, out, err = cli("island", "conclude", "pi", "answer.md")
+    assert "note 'answer.md' does not exist" in err
+    write(notes, "notes/answer.md", LABELS + "Answer.\n")
+    status, out, err = cli("island", "conclude", "pi", "notes/answer.md")
     assert status == 0, err
-    assert "OK: Concluded island 'pi' with 'islands/pi/answer.md'." in out
+    assert "OK: Concluded island 'pi' with 'notes/answer.md'." in out
     data = island_data(notes, "pi")
-    assert (data["status"], data["conclusion"]) == ("concluded", "answer.md")
+    assert (data["status"], data["conclusion"]) == (
+        "concluded",
+        "notes/answer.md",
+    )
     status, _, err = cli("island", "conclude", "pi", "answer.md")
     assert status == 1
     assert "its status is 'concluded', not 'active'" in err
@@ -345,7 +348,7 @@ def test_conclude_archive_and_reopen(cli: Run, notes: Path) -> None:
     assert status == 0
     assert "OK: Archived island 'pi'; its folder stays in place." in out
     assert island_data(notes, "pi")["status"] == "archived"
-    assert (notes / "islands/pi/answer.md").is_file()
+    assert (notes / "notes/answer.md").is_file()
     status, out, _ = cli("island", "archive", "pi")
     assert "NOTICE: Island 'pi' is already archived." in out
     status, out, _ = cli("island", "reopen", "pi")
@@ -357,7 +360,7 @@ def test_conclude_archive_and_reopen(cli: Run, notes: Path) -> None:
 
 
 @pytest.mark.parametrize("note", ["../escape.md", "/abs.md", "a.txt", ".x.md"])
-def test_conclude_refuses_a_path_outside_the_folder(
+def test_conclude_refuses_an_invalid_path(
     cli: Run, notes: Path, note: str
 ) -> None:
     write_island(notes, "pi", BASE)
@@ -546,6 +549,11 @@ def test_written_islands_match_the_schema(cli: Run, notes: Path) -> None:
         ({"created": "2026-13-40"}, "created: must be a date"),
         ({"conclusion": "../x.md"}, "conclusion: must be the path of a"),
         ({"color": "blue"}, "color: unknown field"),
+        ({"notes": "notes/a.md"}, "notes: must be a list"),
+        ({"notes": ["islands/pi/a.md"]}, "notes[0]: must be the path"),
+        ({"notes": ["../a.md"]}, "notes[0]: must be the path"),
+        ({"notes": ["notes/a.txt"]}, "notes[0]: must be the path"),
+        ({"notes": [3]}, "notes[0]: must be the path"),
     ],
 )
 def test_parser_and_schema_refuse_the_same_island(
@@ -613,8 +621,7 @@ def test_check_lists_every_island_problem(cli: Run, notes: Path) -> None:
         "'long'",
         "islands/ghosts/island.yaml: sources[1]: 'w:renamed-2024' has no "
         "source card; add the card or remove the ID",
-        "islands/gone/island.yaml: conclusion: note 'islands/gone/answer.md' "
-        "does not exist",
+        "islands/gone/island.yaml: conclusion: note 'answer.md' does not exist",
     ]
 
 
@@ -1370,3 +1377,216 @@ def test_readme_documents_the_new_island_fields() -> None:
     text = README.read_text(encoding="utf-8")
     for word in ("as_of", "revisions", "claims", "builds-on", "supported"):
         assert word in text
+
+
+# #139: notes stay in notes/ and the island lists them under `notes:`.
+
+
+def note_island(**extra: object) -> dict[str, Any]:
+    return BASE | {"sources": ["w:alpha-2024"]} | extra
+
+
+def test_notes_field_is_read_written_and_matches_the_schema(
+    cli: Run, notes: Path
+) -> None:
+    data = note_island(notes=["notes/a.md", "projects/b.md"])
+    assert valid(data, schema(), schema())
+    island = parse_island(yaml.safe_dump(data), "pi")
+    assert island.notes == ["notes/a.md", "projects/b.md"]
+    write_island(notes, "pi", data)
+    assert island_data(notes, "pi")["notes"] == ["notes/a.md", "projects/b.md"]
+    assert not valid(note_island(notes=["islands/pi/a.md"]), schema(), schema())
+
+
+def test_duplicate_listed_note_is_refused() -> None:
+    data = note_island(notes=["notes/a.md", "notes/a.md"])
+    with pytest.raises(IslandError) as raised:
+        parse_island(yaml.safe_dump(data), "pi")
+    assert any(
+        "notes[1]: 'notes/a.md' is listed twice" in p
+        for p in raised.value.problems
+    )
+
+
+def test_old_island_without_notes_field_still_valid() -> None:
+    island = parse_island(yaml.safe_dump(note_island()), "pi")
+    assert island.notes == []
+
+
+def test_check_refuses_a_listed_note_that_does_not_exist(
+    cli: Run, notes: Path
+) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write(notes, "notes/here.md", LABELS + "Claim [@w:alpha-2024].\n")
+    write_island(
+        notes, "pi", note_island(notes=["notes/here.md", "notes/gone.md"])
+    )
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/island.yaml: notes[1]: note 'notes/gone.md' does not "
+        "exist"
+    ) in err
+    assert not any("notes[0]" in line for line in err)
+
+
+def test_check_passes_when_listed_notes_exist(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write(notes, "notes/a.md", LABELS + "Claim [@w:alpha-2024].\n")
+    write(notes, "projects/b.md", LABELS + "Claim [@w:alpha-2024].\n")
+    write_island(
+        notes, "pi", note_island(notes=["notes/a.md", "projects/b.md"])
+    )
+    status, out, err = check_lines(cli)
+    assert (status, err) == (0, [])
+    assert out[1] == "OK: Checked 1 source card, 2 notes, and 1 island."
+
+
+def test_notes_field_keeps_citations(cli: Run, notes: Path) -> None:
+    """Moving a note out of the island folder keeps what the island shows."""
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    text = LABELS + "Claim [@w:alpha-2024, p.2].\n\nPlain.\n"
+    data = note_island(sources=["w:alpha-2024", "w:beta-2024"])
+    write_island(notes, "pi", data)
+    write(notes, "islands/pi/a.md", text)
+    before = cli("island", "show", "pi", "--skip-store", "--json")
+    assert before[0] == 0
+    assert cli("layout")[0] == 0
+    layout_before = json.loads(cli("layout")[1])
+
+    (notes / "islands/pi/a.md").unlink()
+    write(notes, "notes/a.md", text)
+    write_island(notes, "pi", data | {"notes": ["notes/a.md"]})
+    after = cli("island", "show", "pi", "--skip-store", "--json")
+    assert after[0] == 0
+    first = json.loads(before[1])
+    second = json.loads(after[1])
+    assert second["progress"] == first["progress"]
+    assert [c["id"] for c in second["cards"]] == [
+        c["id"] for c in first["cards"]
+    ]
+    assert second["progress"]["cited"] == 1
+    assert second["citations"][0]["note"] == "notes/a.md"
+    assert json.loads(cli("layout")[1]) == layout_before
+    status, _, err = check_lines(cli)
+    assert (status, err) == (0, [])
+
+
+def test_two_islands_cite_one_note(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    write(
+        notes,
+        "notes/shared.md",
+        LABELS + "Both [@w:alpha-2024].\n\nOnly one [@w:beta-2024].\n",
+    )
+    write_island(
+        notes,
+        "one",
+        note_island(sources=["w:alpha-2024"], notes=["notes/shared.md"]),
+    )
+    write_island(
+        notes,
+        "two",
+        note_island(
+            sources=["w:alpha-2024", "w:beta-2024"], notes=["notes/shared.md"]
+        ),
+    )
+    write_island(notes, "three", note_island(sources=["w:alpha-2024"]))
+    for code, cited in (("one", 1), ("two", 2), ("three", 0)):
+        status, out, err = cli("island", "show", code, "--skip-store", "--json")
+        assert status == 0, err
+        view = json.loads(out)
+        assert view["progress"]["cited"] == cited
+        assert view["progress"]["notes"] == (0 if code == "three" else 1)
+    layout = json.loads(cli("layout")[1])
+    counts = {
+        i["code"]: {h["id"]: h["citing_notes"] for h in i["houses"]}
+        for i in layout["islands"]
+    }
+    assert counts["one"]["w:alpha-2024"] == 1
+    assert counts["two"] == {"w:alpha-2024": 1, "w:beta-2024": 1}
+    assert counts["three"]["w:alpha-2024"] == 0
+    status, _, err = check_lines(cli)
+    assert (status, err) == (0, [])
+
+
+def test_legacy_location_warns(cli: Run, notes: Path) -> None:
+    """A note in the island folder is read and draws a warning."""
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(notes, "pi", note_island())
+    write(notes, "islands/pi/a.md", LABELS + "Claim [@w:alpha-2024].\n")
+    status, out, err = check_lines(cli)
+    assert status == 0
+    assert err == [
+        "WARNING: islands/pi/a.md: note is inside the island folder; move it "
+        "to 'notes/' and list it under 'notes:' in "
+        "islands/pi/island.yaml. This location is read for one more version."
+    ]
+    status, out, _ = cli("island", "show", "pi", "--skip-store", "--json")
+    view = json.loads(out)
+    assert view["progress"]["notes"] == 1
+    assert view["progress"]["cited"] == 1
+
+
+def test_legacy_note_is_still_checked_like_a_note(
+    cli: Run, notes: Path
+) -> None:
+    write_island(notes, "pi", note_island())
+    write(notes, "islands/pi/a.md", LABELS + "Claim [@w:missing-2024].\n")
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/a.md:5: 'w:missing-2024' has no source card or version"
+        in err
+    )
+
+
+def test_conclusion_new_form_is_repository_relative(
+    cli: Run, notes: Path
+) -> None:
+    write(notes, "notes/answer.md", LABELS + "Answer.\n")
+    write_island(
+        notes,
+        "pi",
+        note_island(status="concluded", conclusion="notes/answer.md"),
+    )
+    save_cards(notes, make_card("alpha-2024"))
+    status, _, err = check_lines(cli)
+    assert (status, err) == (0, [])
+    status, out, _ = cli("island", "show", "pi", "--skip-store", "--json")
+    assert json.loads(out)["island"]["conclusion"] == "notes/answer.md"
+
+
+def test_conclusion_old_form_is_read_and_warns(cli: Run, notes: Path) -> None:
+    write(notes, "islands/pi/answer.md", LABELS + "Answer.\n")
+    write_island(
+        notes, "pi", note_island(status="concluded", conclusion="answer.md")
+    )
+    save_cards(notes, make_card("alpha-2024"))
+    status, _, err = check_lines(cli)
+    assert status == 0
+    assert (
+        "WARNING: islands/pi/island.yaml: conclusion: 'answer.md' is "
+        "relative to the island folder; write 'islands/pi/answer.md', "
+        "relative to the notes repository. The old form is read for one "
+        "more version."
+    ) in err
+    status, out, _ = cli("island", "show", "pi", "--skip-store", "--json")
+    assert json.loads(out)["island"]["conclusion"] == "islands/pi/answer.md"
+
+
+def test_conclude_accepts_the_old_form_and_stores_the_new_one(
+    cli: Run, notes: Path
+) -> None:
+    write_island(notes, "pi", BASE)
+    write(notes, "islands/pi/answer.md", LABELS + "Answer.\n")
+    status, _, err = cli("island", "conclude", "pi", "answer.md")
+    assert status == 0, err
+    assert island_data(notes, "pi")["conclusion"] == "islands/pi/answer.md"
+
+
+def test_readme_documents_the_notes_field() -> None:
+    text = README.read_text(encoding="utf-8")
+    assert "`notes`" in text
+    assert "notes: [" in text
+    assert "過渡期" in text
