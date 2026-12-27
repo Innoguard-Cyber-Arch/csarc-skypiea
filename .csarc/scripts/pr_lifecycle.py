@@ -254,6 +254,10 @@ ACTIVITY_WINDOWS = ("day", "")
 ActivityAnswer = TypeVar("ActivityAnswer")
 MIN_OPERATION_SECONDS = 30
 MAINTAINER_ASSOCIATIONS = {"MEMBER", "OWNER"}
+# Issue #2018: the review states whose body is scanned for a
+# merge-blocker marker. CHANGES_REQUESTED already blocks through
+# `current_reviews`; DISMISSED is a withdrawn review.
+MARKER_REVIEW_STATES = {"APPROVED", "COMMENTED"}
 SHA = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 OWNER = re.compile(r"[A-Za-z0-9._/@:-]{1,200}")
@@ -342,7 +346,9 @@ REVIEWED_MERGE_BYPASS_ACTORS = [
 # (or any base other than `dev/m*`, Q28) only the first two self-merge.
 MERGE_ROLES = ("admins", "developers", "testers")
 MAIN_SELF_MERGE_ROLES = ("admins", "developers")
-SELF_MERGE_INTENTS = ("patch", "no-release")
+SELF_MERGE_INTENTS = ("patch", "minor", "no-release")
+# Issue #1656: a person's Dependabot merge keeps the narrower intents.
+DEPENDABOT_SELF_MERGE_INTENTS = ("patch", "no-release")
 # Issue #1655: who may be the second approver of each `main` row (Q13,
 # Q17, Q18), and the heads that are never a standalone change.
 SECOND_APPROVER_ROLES = {
@@ -354,7 +360,59 @@ NON_STANDALONE_HEADS = (
     "promote/m",
     "release-please--",
     "release/v",
-    "dependabot/",
+)
+# Issue #2128 (owner decision, EY item 455, 2026-12-26): a self-merge into
+# `main` is limited to low-risk paths and fails closed. A path is low risk
+# only when no high-risk token appears in it and it is a documentation,
+# test, product-source, or site file (or, for a person's Dependabot merge,
+# a dependency manifest or lockfile). Any other path, a path list that
+# could not be read, and an empty list are high risk. The tokens name
+# workflows, runner code and configs, release files, security files
+# (gates, audits, secrets, permissions, scans), and the merge rules.
+HIGH_RISK_PATH_TOKENS = (
+    ".github/",
+    ".githooks/",
+    ".csarc/",
+    "audit",
+    "authoriz",
+    "changelog",
+    "ci-policy",
+    "ci_policy",
+    "codeowners",
+    "gitleaks",
+    "lifecycle",
+    "merge",
+    "osv",
+    "permission",
+    "policies/",
+    "release",
+    "role",
+    "ruleset",
+    "runner",
+    "secret",
+    "security",
+    "self-hosted",
+    "self_hosted",
+    "trusted",
+    "verif",
+    "version",
+    "workflow",
+    "zizmor",
+)
+LOW_RISK_PREFIXES = ("docs/", "tests/", "src/", "site/")
+DEPENDENCY_FILES = frozenset(
+    {
+        "Cargo.lock",
+        "Cargo.toml",
+        "go.mod",
+        "go.sum",
+        "package-lock.json",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pyproject.toml",
+        "uv.lock",
+        "yarn.lock",
+    }
 )
 TITLE_TYPE = re.compile(
     r"(feat|fix|docs|refactor|test|build|ci|chore|revert)"
@@ -2865,6 +2923,46 @@ def release_intent(title: str, messages: list[str]) -> str:
     return rank[highest]
 
 
+def low_risk_path(path: str, dependency: bool) -> bool:
+    """Return True for a documentation, test, source, or site path."""
+    lowered = path.casefold()
+    if any(token in lowered for token in HIGH_RISK_PATH_TOKENS):
+        return False
+    if path.startswith(LOW_RISK_PREFIXES):
+        return True
+    if dependency and path.rsplit("/", 1)[-1] in DEPENDENCY_FILES:
+        return True
+    return "/" not in path and path.endswith(".md")
+
+
+def low_risk_paths(paths: list[str] | None, dependency: bool) -> bool:
+    """Return True only when every changed path is known and low risk."""
+    return bool(paths) and all(
+        low_risk_path(path, dependency) for path in paths or []
+    )
+
+
+def pull_paths(
+    github: GitHub, repo: str, pull: dict[str, Any]
+) -> list[str] | None:
+    """Return every changed path, or None when the list is not trustworthy."""
+    try:
+        files = github.pages(repo, f"pulls/{pull['number']}/files?per_page=100")
+    except (RuntimeError, OSError):
+        return None
+    # GitHub lists at most 3000 files; a full list may be a truncated one.
+    if not files or len(files) >= 3000:
+        return None
+    return sorted(
+        {
+            str(item[key])
+            for item in files
+            for key in ("filename", "previous_filename")
+            if item.get(key)
+        }
+    )
+
+
 def merge_rule(
     base_ref: str,
     head_ref: str,
@@ -2872,47 +2970,43 @@ def merge_rule(
     level: str,
     intent: str,
     update: str = "major",
+    paths: list[str] | None = None,
 ) -> tuple[str, str]:
     """Return the merge target and category of tracker #1636's table."""
-    # Issue #1653: every pull request into `dev/m*` is self-merged. Into
-    # `main` or any other base (Q28), admins and developers self-merge a
-    # standalone docs- or normal-level patch or no-release change.
-    # Issue #1655: every other row needs a second approver; a governance
-    # level, including a promotion diff the trusted base judges governance
-    # (Q18), needs an admins second approver. Admins may self-authorize
-    # either one.
+    # Issue #1653: every pull request into `dev/m*` is self-merged.
+    # Issue #2128 (owner decision, EY item 455, 2026-12-26): into `main`,
+    # admins and developers self-merge without an owner exact-head answer
+    # only a low-risk change: a docs- or normal-level patch, minor, or
+    # no-release change (documentation-only and tests-only changes are
+    # no-release) or a person's Dependabot minor or patch update, and only
+    # when every changed path is known and low risk. A major, a promotion
+    # or release head, a governance level, a title outside the commit
+    # convention, and any other or unknown path keep the Issue #1655 rows:
+    # every other row needs a second approver, and a governance level or a
+    # high-risk path needs an admins second approver. Admins may
+    # self-authorize either one. Testers never self-merge into `main`.
     if DELIVERY_BRANCH.fullmatch(base_ref):
         return "dev/m*", "self-merge"
-    if head_ref.startswith("dependabot/"):
-        # Issue #1656: admins and developers self-merge a minor or patch
-        # update; others need a second approver. The app keeps its review.
-        if role == "app":
-            return "main", "authorization"
-        if (
-            update in {"minor", "patch"}
-            and role in MAIN_SELF_MERGE_ROLES
-            and intent in SELF_MERGE_INTENTS
-        ):
-            return "main", "self-merge"
-        return "main", "second-approver"
+    dependabot = head_ref.startswith("dependabot/")
+    if dependabot and role == "app":
+        # Issue #1656: the app keeps its review.
+        return "main", "authorization"
+    safe = low_risk_paths(paths, dependabot)
     if (
-        not head_ref.startswith(NON_STANDALONE_HEADS)
-        and role in MAIN_SELF_MERGE_ROLES
-        and level in {"docs", "normal"}
-        and intent in SELF_MERGE_INTENTS
+        role in MAIN_SELF_MERGE_ROLES
+        and safe
+        and not head_ref.startswith(NON_STANDALONE_HEADS)
+        and (
+            (
+                update in {"minor", "patch"}
+                and intent in DEPENDABOT_SELF_MERGE_INTENTS
+            )
+            if dependabot
+            else level in {"docs", "normal"} and intent in SELF_MERGE_INTENTS
+        )
     ):
         return "main", "self-merge"
-    if (
-        # Issue #1806: developers also self-merge a standalone minor
-        # release; a major, a governance level, and testers keep a second
-        # approver, and admins keep their self-authorization.
-        not head_ref.startswith(NON_STANDALONE_HEADS)
-        and role == "developers"
-        and level in {"docs", "normal"}
-        and intent == "minor"
-    ):
-        return "main", "self-merge"
-    if level in {"docs", "normal"}:
+    if safe and (dependabot or level in {"docs", "normal"}):
         return "main", "second-approver"
     return "main", "admins-second-approver"
 
@@ -3870,6 +3964,7 @@ def verification_floor(
     lease: dict[str, Any],
     labels: set[str],
     self_hosted: bool,
+    head_ref: str | None = None,
 ) -> str:
     """Return the release floor that binds the evidence tier, and say why."""
     # Issue #1601: on the registered VM, a docs-level change into `main`
@@ -3879,11 +3974,11 @@ def verification_floor(
     channel, suite, source = release
     executor = trusted_executor_module()
     base, level = str(lease["base_ref"]), str(policy.get("level") or "")
-    if self_hosted and executor.channel_floor(base, labels, level) == (
-        "stable",
-        "fast",
-    ):
-        line, suite = executor.floor_line(base, labels, level), "fast"
+    if self_hosted and executor.channel_floor(
+        base, labels, level, head_ref
+    ) == ("stable", "fast"):
+        line = executor.floor_line(base, labels, level, head_ref)
+        suite = "fast"
     else:
         # Issue #1918: the internal `beta` level is shown as `milestone`.
         name = "milestone" if channel == "beta" else channel
@@ -3908,12 +4003,17 @@ def blocker_comments(
     comments: list[dict[str, Any]], reviews: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Return the comments and review bodies that can carry a marker."""
+    # Issue #2018: a review body counts when its state is COMMENTED or
+    # APPROVED. An APPROVED review that also writes a marker is a
+    # contradictory signal, and ignoring it let the pull request merge.
+    # CHANGES_REQUESTED already blocks through `current_reviews`, and a
+    # DISMISSED body must not bring a withdrawn blocker back.
     return [
         *comments,
         *(
             {**review, "created_at": review.get("submitted_at")}
             for review in reviews
-            if review.get("state") == "COMMENTED"
+            if review.get("state") in MARKER_REVIEW_STATES
             and review.get("submitted_at")
             and review.get("body")
         ),
@@ -4001,6 +4101,7 @@ def merge_snapshot(  # noqa: C901
         lease,
         label_names,
         self_hosted,
+        str((pull.get("head") or {}).get("ref") or ""),
     )
     comments, reviews = merge_conversation(github, repo, pr_number)
     blocker = unresolved_blocker(comments)
@@ -4060,6 +4161,7 @@ def merge_snapshot(  # noqa: C901
         str(policy.get("level") or "governance"),
         intent,
         update,
+        pull_paths(github, repo, pull),
     )
     # Issue #1655: set only when a second approver or an admins
     # self-authorization meets the row.
