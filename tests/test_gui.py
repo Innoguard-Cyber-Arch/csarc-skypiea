@@ -41,6 +41,7 @@ from csarc_skypiea.gui.server import (
     UnsatisfiableRangeError,
     byte_range,
 )
+from csarc_skypiea.sky import build_sky
 from csarc_skypiea.store import Classification, ContentStore, LocalBackend
 
 # Taken at import time, before the autouse fixture replaces them.
@@ -2839,3 +2840,90 @@ def test_land_can_zoom_and_filter_is_wired() -> None:
     root = Path(__file__).parents[1]
     readme = (root / "README.md").read_text(encoding="utf-8")
     assert "手動驗證大地的縮放、標籤與島的篩選" in readme
+
+
+# Issue #184: the sky islands must float over the land, not cover it. The data
+# is the real shape (three islands, eleven cards, one island builds on one),
+# with fake cards.
+
+
+def fixture_sky() -> tuple[
+    dict[str, Any], dict[str, tuple[float, float]], float
+]:
+    import test_layout as lay
+
+    layout = lay.lay_out_land(lay.SKY_CARDS, lay.SKY_TREE)
+    land = lay.spots(layout)
+    document = build_sky(
+        [
+            lay.sky_island("alpha", [0, 1, 2, 3]),
+            lay.sky_island("beta", [10, 11, 12, 13, 14]),
+            lay.sky_island("gamma", [20, 30], builds_on=("alpha",)),
+        ],
+        [],
+        land,
+        workspace="solo",
+        radius=layout["radius"],
+    )
+    return document, land, layout["radius"]
+
+
+def test_sky_islands_do_not_cover_the_land() -> None:
+    import math
+
+    document, land, edge = fixture_sky()
+    islands = document["islands"]
+    assert len(islands) == 3
+    for island in islands:
+        cx, cz = island["center"]
+        # Clearly smaller than the land, and high above it.
+        assert island["radius"] <= 0.4 * edge
+        assert island["height"] >= 8.0
+        # No house lies under the footprint of any island.
+        assert all(
+            math.hypot(x - cx, z - cz) > island["radius"]
+            for x, z in land.values()
+        )
+    # Together the islands cover a small part of the land's area.
+    area = sum(i["radius"] ** 2 for i in islands)
+    assert area <= 0.3 * edge**2
+    # Islands do not touch each other: they do not merge into one plate.
+    for n, one in enumerate(islands):
+        for other in islands[n + 1 :]:
+            gap = math.dist(one["center"], other["center"])
+            assert gap > one["radius"] + other["radius"]
+
+
+def test_sky_island_size_follows_the_cited_cards() -> None:
+    document, _, _ = fixture_sky()
+    size = {i["code"]: i["radius"] for i in document["islands"]}
+    assert size["beta"] > size["alpha"] > size["gamma"]
+    assert min(size.values()) >= 2.0
+
+
+def test_sky_bridge_joins_islands_that_are_apart() -> None:
+    import math
+
+    document, _, _ = fixture_sky()
+    (bridge,) = document["bridges"]
+    assert (bridge["newer"], bridge["older"]) == ("gamma", "alpha")
+    by_code = {i["code"]: i for i in document["islands"]}
+    # The bridge has a visible length, and the new island is higher.
+    assert math.dist(bridge["from"], bridge["to"]) > 1.0
+    assert by_code["gamma"]["height"] > by_code["alpha"]["height"]
+
+
+def test_scene_draws_no_old_document_islands_over_the_land() -> None:
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    body = scene.split("  if (!input) {\n    layout.islands.forEach", 1)[1]
+    assert "for (const link of layout.bridges)" in body.split("setSky(sky)")[0]
+    assert "oldIslands" not in scene
+
+
+def test_show_island_falls_back_to_the_sky_island() -> None:
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    body = scene.split("function showIsland(code) {", 1)[1].split(
+        "function showSkyIsland", 1
+    )[0]
+    # The old island is absent when a land is drawn: fly to the sky island.
+    assert "if (!built) {\n      showSkyIsland(code);\n      return;" in body
