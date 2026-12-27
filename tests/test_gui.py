@@ -3521,3 +3521,40 @@ def test_static_export_date_is_the_day_of_the_export(demo: Path) -> None:
         date.today().isoformat(),
         (date.today() - timedelta(days=1)).isoformat(),
     }
+
+
+@pytest.mark.usefixtures("example_config")
+def test_static_export_generated_date_flag(tmp_path: Path) -> None:
+    root = tmp_path / "notes-repo"
+    fill(root)
+    first, second = tmp_path / "one", tmp_path / "two"
+    for out in (first, second):
+        status, _, err = export_public_run(
+            root, out, "--generated-date", "2026-01-02"
+        )
+        assert status == 0, err
+    index = json.loads((first / "data" / "index.json").read_text("utf-8"))
+    assert index["generated"] == "2026-01-02"
+    # The same date gives byte-identical exports, manifest included.
+    names = sorted(
+        p.relative_to(first) for p in first.rglob("*") if p.is_file()
+    )
+    assert names == sorted(
+        p.relative_to(second) for p in second.rglob("*") if p.is_file()
+    )
+    for name in names:
+        assert (first / name).read_bytes() == (second / name).read_bytes()
+
+
+@pytest.mark.usefixtures("example_config")
+@pytest.mark.parametrize("bad", ["2026-1-2", "yesterday", "2026-02-30", ""])
+def test_static_export_generated_date_is_checked(
+    tmp_path: Path, bad: str
+) -> None:
+    root = tmp_path / "notes-repo"
+    fill(root)
+    out = tmp_path / "site"
+    status, _, err = export_public_run(root, out, "--generated-date", bad)
+    assert status == 1
+    assert "--generated-date" in err
+    assert not out.exists()
