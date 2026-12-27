@@ -62,19 +62,30 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read
     steps:
       - name: Check the Issue link and its acceptance criteria
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |
-          issue="$(printf '%s\n' "$PR_BODY" | grep -Eio '(closes|refs) #[1-9][0-9]*' | head -n 1 | grep -Eo '[0-9]+')" || true
+          # Read through the REST API with curl: the runner may not have the gh program.
+          api="${GITHUB_API_URL:-https://api.github.com}"
+          api_body() { curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$api/repos/$REPO/$1" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("body") or "")'; }
+          if ! pr_body="$(api_body "pulls/$PR")"; then
+            echo "ERROR: Cannot read pull request #$PR through the API." >&2
+            exit 1
+          fi
+          issue="$(printf '%s\n' "$pr_body" | grep -Eio '(closes|refs) #[1-9][0-9]*' | head -n 1 | grep -Eo '[0-9]+')" || true
           if [ -z "$issue" ]; then
             echo "ERROR: The pull request body has no Issue link. Add 'Closes #N' or 'Refs #N'." >&2
             exit 1
           fi
-          body="$(gh issue view "$issue" --repo "$REPO" --json body --jq .body)"
+          if ! body="$(api_body "issues/$issue")"; then
+            echo "ERROR: Cannot read Issue #$issue through the API." >&2
+            exit 1
+          fi
           if ! grep -Eq '^[[:space:]]*- \[[ xX]\] ' <<<"$body"; then
             echo "ERROR: Issue #$issue has no acceptance criteria. Add a checklist of '- [ ] ...' lines." >&2
             exit 1
@@ -110,27 +121,24 @@ jobs:
             inside && $1 == key ":" { gsub(/["'\'']/, "", $2); print $2; exit }'; }
           tag="$(pin merge_check tag)"
           sha="$(pin merge_check sha256)"
-          source_url="$(printf '%s\n' "$config" | sed -n 's/^_src_path: *//p' | tr -d "'\"")"
-          source_repo="$(printf '%s\n' "$source_url" | sed -E 's#^(gh:|.*github\.com[/:])##; s#\.git$##')"
-          if [ -z "$tag" ] || [ -z "$sha" ]; then
-            echo "ERROR: merge_check is not pinned in .csarc/config.yml on the target branch. Set its tag and sha256." >&2
+          path="$(pin merge_check path)"
+          if [ -z "$tag" ] || [ -z "$sha" ] || [ -z "$path" ]; then
+            echo "ERROR: merge_check is not pinned in .csarc/config.yml on the target branch. Set its tag, sha256 and path." >&2
             exit 1
           fi
-          if [[ ! "$source_repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-            echo "ERROR: Cannot tell which repository publishes the checker from _src_path: '$source_url'." >&2
+          if [[ ! "$path" =~ ^[A-Za-z0-9._/-]+$ || "$path" == /* || "$path" == *..* ]]; then
+            echo "ERROR: merge_check path '$path' is not a safe relative path." >&2
             exit 1
           fi
           dir="$RUNNER_TEMP/merge-check"
           mkdir -p "$dir"
-          gh release download "$tag" --repo "$source_repo" --pattern 'csarc-merge-check-v*.tar.gz' --dir "$dir"
-          tarballs=("$dir"/csarc-merge-check-v*.tar.gz)
-          tarball="${tarballs[0]}"
+          tarball="$dir/csarc-merge-check-$tag.tar.gz"
+          git show "$BASE_SHA:$path" > "$tarball"
           actual="$(sha256sum "$tarball" | cut -d' ' -f1)"
           if [ "$actual" != "$sha" ]; then
-            echo "ERROR: The checker tarball sha256 is '$actual', but .csarc/config.yml pins '$sha'. Re-pin to the previous tag if the release is wrong." >&2
+            echo "ERROR: The checker tarball sha256 is '$actual', but .csarc/config.yml pins '$sha'. Re-pin or restore the file if it is wrong." >&2
             exit 1
           fi
-          gh release verify "$tag" --repo "$source_repo"
           tar -xzf "$tarball" -C "$dir"
           roots=("$dir"/csarc-merge-check-v*/)
           root="${roots[0]}"
@@ -164,27 +172,24 @@ jobs:
             inside && $1 == key ":" { gsub(/["'\'']/, "", $2); print $2; exit }'; }
           tag="$(pin merge_check tag)"
           sha="$(pin merge_check sha256)"
-          source_url="$(printf '%s\n' "$config" | sed -n 's/^_src_path: *//p' | tr -d "'\"")"
-          source_repo="$(printf '%s\n' "$source_url" | sed -E 's#^(gh:|.*github\.com[/:])##; s#\.git$##')"
-          if [ -z "$tag" ] || [ -z "$sha" ]; then
-            echo "ERROR: merge_check is not pinned in .csarc/config.yml. Set its tag and sha256." >&2
+          path="$(pin merge_check path)"
+          if [ -z "$tag" ] || [ -z "$sha" ] || [ -z "$path" ]; then
+            echo "ERROR: merge_check is not pinned in .csarc/config.yml. Set its tag, sha256 and path." >&2
             exit 1
           fi
-          if [[ ! "$source_repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-            echo "ERROR: Cannot tell which repository publishes the checker from _src_path: '$source_url'." >&2
+          if [[ ! "$path" =~ ^[A-Za-z0-9._/-]+$ || "$path" == /* || "$path" == *..* ]]; then
+            echo "ERROR: merge_check path '$path' is not a safe relative path." >&2
             exit 1
           fi
           dir="$RUNNER_TEMP/merge-check"
           mkdir -p "$dir"
-          gh release download "$tag" --repo "$source_repo" --pattern 'csarc-merge-check-v*.tar.gz' --dir "$dir"
-          tarballs=("$dir"/csarc-merge-check-v*.tar.gz)
-          tarball="${tarballs[0]}"
+          tarball="$dir/csarc-merge-check-$tag.tar.gz"
+          git show "HEAD:$path" > "$tarball"
           actual="$(sha256sum "$tarball" | cut -d' ' -f1)"
           if [ "$actual" != "$sha" ]; then
             echo "ERROR: The checker tarball sha256 is '$actual', but .csarc/config.yml pins '$sha'." >&2
             exit 1
           fi
-          gh release verify "$tag" --repo "$source_repo"
           tar -xzf "$tarball" -C "$dir"
           roots=("$dir"/csarc-merge-check-v*/)
           root="${roots[0]}"
