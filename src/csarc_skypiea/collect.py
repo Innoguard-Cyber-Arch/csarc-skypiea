@@ -4,6 +4,7 @@ These functions hold the logic of the ``search``, ``intake``, ``fetch``,
 ``queue``, and ``scan`` commands, so that tests can call them directly.
 """
 
+import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -21,7 +22,7 @@ from csarc_skypiea.cards import (
     unique_short,
 )
 from csarc_skypiea.identifiers import Identifier
-from csarc_skypiea.net import MAX_BYTES, HttpClient, NetworkError
+from csarc_skypiea.net import MAX_BYTES, HttpClient, NetworkError, Response
 from csarc_skypiea.pdf import MEDIA_TYPE, is_pdf, title_candidates
 from csarc_skypiea.sources import Record, SourceError, VersionRecord
 from csarc_skypiea.sources.arxiv import INTERVAL_SECONDS, ArxivClient
@@ -235,6 +236,40 @@ class FetchResult:
     outcome: str  # "downloaded", "manual-download", or "retry"
     notes: list[str] = field(default_factory=list)
     stored: PutResult | None = None
+    # Set with the outcome "hash-changed": the recorded and the new files.
+    old_addresses: list[str] = field(default_factory=list)
+    new_address: str | None = None
+
+
+def _store_download(
+    card: SourceCard,
+    version: Version,
+    response: Response,
+    stores: Sequence[ContentStore],
+    notes: list[str],
+    now: datetime,
+    accept_new_hash: bool,
+) -> FetchResult:
+    address = f"sha256:{hashlib.sha256(response.body).hexdigest()}"
+    old = [f.sha256 for f in version.files]
+    changed = bool(old) and address not in old
+    if changed and not accept_new_hash:
+        notes.append(
+            f"'{response.url}' returned {address}, but the card records "
+            f"{', '.join(old)}. Nothing was changed. Check the file, then "
+            "run 'csarc-skypiea fetch --accept-new-hash' to accept it."
+        )
+        return FetchResult(card, "hash-changed", notes, None, old, address)
+    results = put_everywhere(stores, response.body, card.classification)
+    if changed:
+        version.files = []
+    attach_file(card, version, results[0], source=response.url, now=now)
+    if changed:
+        version.files[0].note = (
+            f"Replaced {', '.join(old)} on {timestamp(now)}: the file bytes "
+            "changed and a person accepted them with --accept-new-hash."
+        )
+    return FetchResult(card, "downloaded", notes, results[0])
 
 
 def fetch_card(
@@ -243,6 +278,7 @@ def fetch_card(
     stores: Sequence[ContentStore],
     *,
     now: datetime,
+    accept_new_hash: bool = False,
 ) -> FetchResult:
     """Download the first open PDF of ``card`` into ``stores``.
 
@@ -250,6 +286,11 @@ def fetch_card(
     version has an open PDF. A network failure leaves the status unchanged.
     Each version that the server refused gets a ``fetch_status``, also when
     fetch then stores a lower-priority version. The caller saves the card.
+
+    A version that already has files and now downloads with another
+    sha256 is not changed: the outcome is ``hash-changed``, with the old
+    and the new address. With ``accept_new_hash``, the new file replaces
+    the old records, and the new record says why.
     """
     notes: list[str] = []
     failed = False
@@ -276,15 +317,97 @@ def fetch_card(
             version.fetch_status = "fetch-blocked"
             notes.append(f"'{version.pdf_url}' did not return a PDF file.")
             continue
-        results = put_everywhere(stores, response.body, card.classification)
-        attach_file(card, version, results[0], source=response.url, now=now)
-        return FetchResult(card, "downloaded", notes, results[0])
+        return _store_download(
+            card, version, response, stores, notes, now, accept_new_hash
+        )
     if failed:
         return FetchResult(card, "retry", notes)
     card.status = "manual-download"
     if card.manual_reason is None:
         card.manual_reason = manual_reason(card, statuses)
     return FetchResult(card, "manual-download", notes)
+
+
+@dataclass
+class RestoreResult:
+    """The outcome of restoring the missing store files of one card."""
+
+    card: SourceCard
+    # "restored", "mismatch", "no-source", or "retry".
+    outcome: str
+    notes: list[str] = field(default_factory=list)
+    restored: list[str] = field(default_factory=list)
+
+
+def missing_files(
+    card: SourceCard, stores: Sequence[ContentStore]
+) -> list[tuple[Version, FileRecord, list[ContentStore]]]:
+    """Return each recorded file of ``card`` that some store lacks."""
+    found = []
+    for version in card.versions:
+        for record in version.files:
+            lacking = [s for s in stores if not s.has(record.sha256)]
+            if lacking:
+                found.append((version, record, lacking))
+    return found
+
+
+def _restore_url(version: Version, record: FileRecord) -> str | None:
+    if record.source.startswith(("https://", "http://")):
+        return record.source
+    return version.pdf_url
+
+
+def restore_card(
+    card: SourceCard,
+    pending: Sequence[tuple[Version, FileRecord, list[ContentStore]]],
+    http: HttpClient,
+) -> RestoreResult:
+    """Download the missing files of ``card`` and store the ones that match.
+
+    A download whose sha256 differs from the card record is never stored.
+    A file with no source URL is listed and not retried. The card is not
+    changed.
+    """
+    notes: list[str] = []
+    restored: list[str] = []
+    outcomes: set[str] = set()
+    for version, record, lacking in pending:
+        url = _restore_url(version, record)
+        if url is None:
+            outcomes.add("no-source")
+            notes.append(
+                f"'{record.sha256}' on '{version.id}' has no source URL "
+                "to download from. Store the file with 'csarc-skypiea scan'."
+            )
+            continue
+        try:
+            response = http.get(url, accept=MEDIA_TYPE)
+        except NetworkError as error:
+            outcomes.add("retry")
+            notes.append(str(error))
+            continue
+        if not response.ok:
+            outcomes.add("retry")
+            notes.append(f"'{url}' returned HTTP {response.status}.")
+            continue
+        actual = f"sha256:{hashlib.sha256(response.body).hexdigest()}"
+        if actual != record.sha256:
+            outcomes.add("mismatch")
+            notes.append(
+                f"'{url}' returned a file with {actual}, which does not "
+                f"match {record.sha256} on the card. Nothing was stored."
+            )
+            continue
+        for store in lacking:
+            store.put_bytes(
+                response.body, level=card.classification, sha256=actual
+            )
+        restored.append(actual)
+    for outcome in ("mismatch", "no-source", "retry"):
+        if outcome in outcomes:
+            return RestoreResult(card, outcome, notes, restored)
+    return RestoreResult(card, "restored", notes, restored)
 
 
 def fetch_status(status: int) -> str:
