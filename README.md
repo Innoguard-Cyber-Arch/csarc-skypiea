@@ -226,9 +226,37 @@ csarc-skypiea layout --max-level personal
 - 輸出只有 JSON，加不加 `--json` 都一樣；和其他命令的 `--json` 一樣不印 `workspace:` 那一行，工作區寫在 JSON 的 `workspace`。同樣的輸入產生逐位元組相同的輸出。JSON Schema 在 [`src/csarc_skypiea/schemas/layout.schema.json`](src/csarc_skypiea/schemas/layout.schema.json)，`schema` 是格式版本，目前是 `1`。
 - 島變成城邦的比喻參考 bibliopolis-open（MIT，copper0722）的概念；版面引擎、格式和數值都是本套件自己設計的，沒有使用它的程式、格式或演算法。
 
+## 主題樹
+
+主題的分類屬於擁有者：每個工作區用自己的 `topics.yaml` 把來源卡分類。檔案放在筆記 repo 的根目錄，和 `sources/` 同一層。島的 `topics` 和卡的 `topic`（`island.yaml`）不受影響。
+
+```yaml
+uses: team            # 選填：引用另一個工作區的主題樹，唯讀
+topics:
+  - id: attacks
+    name: 攻擊
+    children:
+      - id: injection
+        name: 注入
+assign:
+  w:<短碼>: [injection]
+```
+
+```bash
+csarc-skypiea topics
+csarc-skypiea topics --json
+csarc-skypiea check
+```
+
+- `topics:` 是樹：每個主題有 `id`、`name`，選填 `children`。`assign:` 把卡 ID 對到主題 `id` 的清單，一張卡可以在好幾個主題下。
+- 沒有被歸到任何主題的卡是未分類。沒有 `topics.yaml` 的工作區照常通過 `check`，所有卡都是未分類。
+- `topics` 列出樹和每個主題下的卡，最後列未分類的卡。`--json` 的鍵是 `uses`、`topics`（每個主題有 `id`、`name`、`cards`、`children`）和 `unclassified`，未分類的卡一併在內。
+- `check` 擋下這些錯誤：主題 `id` 重複、`assign:` 的卡不存在、`assign:` 的主題 `id` 不在任何樹裡、主題成環、樹超過 6 層（最上層算第 1 層）。`topics.yaml` 格式不符也是錯誤。
+- `uses: <工作區>` 引用那個工作區的主題樹；個人對它的歸類寫在自己的 `assign:`，不改對方的檔案。引用的樹只讀，不跟著它的 `uses`。目前還不能讀另一個工作區，`check` 對 `uses` 發出警告，不檢查來自它的主題 `id`；`topics` 只列自己的主題。
+
 ## JSON 輸出
 
-`workspace`、`inventory`、`queue`、`check`、`island list`、`island show`、`rag-manifest`、`store put|verify|get|link|range`、`intake`、`fetch`、`scan` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
+`workspace`、`inventory`、`queue`、`check`、`island list`、`island show`、`topics`、`rag-manifest`、`store put|verify|get|link|range`、`intake`、`fetch`、`scan` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
 
 ```bash
 csarc-skypiea workspace --json
@@ -253,6 +281,7 @@ csarc-skypiea fetch --json
   - `check`：`ok`、`cards`、`notes`、`islands`（檢查了幾張卡、幾則筆記、幾座格式正確的島）、`errors`、`warnings`。結束碼和文字輸出相同，有錯時是 1。錯誤和警告只放在 JSON 裡，不另外印到 stderr；store 無法使用的警告照樣印到 stderr。
   - `island list`：`islands` 和 `archived_hidden`（沒列出的封存島數）。每座島有 `code`、`title`、`kind`、`status`、`cards`、`review_due`，依島代號排序。
   - `island show`：`island`（`code`、`title`、`question`、`kind`、`status`、`created`、`review_every`、`last_reviewed`、`conclusion`，`conclusion` 是相對於筆記 repo 的路徑）、`progress`、`cards`、`topics`、`queue`、`citations`。卡和進度裡的 `stored`、`extracted` 在加 `--skip-store` 時是 `null`；找不到來源卡的卡 `missing` 是 `true`。
+  - `topics`：`uses`（引用的工作區，沒有時是 `null`）、`topics`（樹；每個主題有 `id`、`name`、`cards`、`children`）、`unclassified`（沒歸類的卡）。
   - `rag-manifest`：`written`、`output`、`collections`。每個知識庫有 `name`、`documents`、`add`、`update`、`delete`（數量）。工作區沒有 `rag` 設定時 `written` 是 `false`、`output` 是 `null`、`collections` 是空的。清單本身照樣寫到 `--output`。
   - `store put`：`stored`；每個主要 store 一筆，有 `store`、`address`、`created`（store 原本已有這份檔案時是 `false`）。
   - `store verify`：`address`、`stores`；每個查過的 store 有 `store`、`found`、`size`（沒有這份檔案時 `found` 是 `false`、`size` 是 `null`）。打不開的 store 不列，警告照樣印到 stderr。
