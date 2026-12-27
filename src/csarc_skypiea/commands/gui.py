@@ -1,4 +1,8 @@
-"""The ``gui`` command: browse the workspace in a local web page."""
+"""The ``gui`` command: browse the workspaces in a local web page.
+
+Several mounted workspaces (repeated ``--workspace``, or the
+``default_workspaces`` of the configuration) are all served by one page.
+"""
 
 import argparse
 import contextlib
@@ -26,8 +30,9 @@ def configure(parser: argparse.ArgumentParser) -> None:
 
 def run(ctx: Context, args: argparse.Namespace) -> int:
     """Serve the GUI of the notes repository until the user stops it."""
-    data = GuiData(ctx.config, ctx.workspace, ctx.notes, ctx.err)
-    server = GuiServer(data, port=args.port)
+    mounted = ctx.mounted or ((ctx.workspace, ctx.notes),)
+    data = [GuiData(ctx.config, w, folder, ctx.err) for w, folder in mounted]
+    server = GuiServer(data[0], port=args.port, others=data[1:])
     try:
         ctx.out(
             f"NOTICE: The GUI is at '{server.url}'. "
@@ -49,4 +54,5 @@ COMMAND = Command(
     help="browse the workspace in a local web page, with guarded writes",
     configure=configure,
     run=run,
+    serves_mounted=True,
 )

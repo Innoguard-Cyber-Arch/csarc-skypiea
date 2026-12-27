@@ -19,11 +19,13 @@ import {
 } from './panels.js';
 import { renderDocuments } from './documents.js';
 import { selectLandHouse } from './land_click.js';
+import { readQuery, renderMounts, workspacesQuery } from './workspaces.js';
 
 const state = {
   islands: null, // island list --all --json
   layout: null, // layout --all
-  land: null, // layout --land
+  land: null, // layout --land of the chosen topic tree
+  tree: null, // the id of the chosen topic tree, or null for the default
   sky: null, // layout --sky; null if the server has none
   views: new Map(), // island show --json, by code
   check: null, // check --json
@@ -43,8 +45,20 @@ const state = {
 };
 const panel = () => document.getElementById('panel');
 
+// The land of the chosen topic tree; the tree is the owner's choice.
+function landPath() {
+  return state.tree ? `/api/land?tree=${encodeURIComponent(state.tree)}` : '/api/land';
+}
+
+// Reads carry the chosen workspace, so every document is from that one.
+function api(path) {
+  const query = readQuery();
+  if (!query) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}${query}`;
+}
+
 async function getJson(path) {
-  const response = await fetch(path, { credentials: 'same-origin' });
+  const response = await fetch(api(path), { credentials: 'same-origin' });
   if (!response.ok) {
     throw new Error(`${path}: HTTP ${response.status} ${(await response.text()).trim()}`);
   }
@@ -87,7 +101,7 @@ async function saved(doc) {
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
-    getJson('/api/land'),
+    getJson(landPath()),
     getJson('/api/sky').catch(() => null),
   ]);
   Object.assign(state, { islands, layout, topics, land, sky });
@@ -202,7 +216,7 @@ async function replay(code, date) {
   state.replay = date;
   state.replayLayout = undefined;
   if (date !== null) {
-    const response = await fetch(`/api/layout?as_of=${encodeURIComponent(`${code}@${date}`)}`, {
+    const response = await fetch(api(`/api/layout?as_of=${encodeURIComponent(`${code}@${date}`)}`), {
       credentials: 'same-origin',
     });
     if (state.island !== code || state.replay !== date) return;
@@ -216,7 +230,7 @@ async function replay(code, date) {
 // only the islands, links, and marked houses are replaced.
 async function showSky(asOf) {
   const query = asOf === null ? '' : `?as_of=${encodeURIComponent(asOf)}`;
-  const response = await fetch(`/api/sky${query}`, { credentials: 'same-origin' });
+  const response = await fetch(api(`/api/sky${query}`), { credentials: 'same-origin' });
   if (response.ok) state.scene?.setSky(await response.json());
 }
 
@@ -259,7 +273,7 @@ async function selectHouse(code, id) {
 
 async function refreshDetail(code, id) {
   const house = houses(code).get(id) ?? null;
-  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const response = await fetch(api(`/api/card/${encodeURIComponent(id)}`), { credentials: 'same-origin' });
   if (state.house !== id) return;
   if (response.status === 404) {
     renderDetail(null, house, id);
@@ -292,7 +306,7 @@ async function showWorkspaceView(kind) {
 
 // A card outside the island view: show its detail only.
 async function showCard(id) {
-  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const response = await fetch(api(`/api/card/${encodeURIComponent(id)}`), { credentials: 'same-origin' });
   if (response.status === 404) renderDetail(null, null, id);
   else if (response.ok) renderDetail(await response.json(), null, null, editing());
 }
@@ -312,27 +326,68 @@ async function hoverText(code, house) {
   return `${title}（${STATE_LABELS[house.state] ?? house.state}）`;
 }
 
+// The mounted workspaces and the topic tree. A change reloads the page, so
+// every panel and the scene start again from the chosen workspace; the
+// choice is kept for the tab, never on the server.
+async function showMounts() {
+  let treeError = '';
+  const land = async (tree) => {
+    state.tree = tree;
+    const response = await fetch(landPath(), { credentials: 'same-origin' });
+    if (response.ok) {
+      state.land = await response.json();
+      return;
+    }
+    state.land = null;
+    treeError = response.status === 403
+      ? (await response.json()).error
+      : `主題樹讀取失敗：HTTP ${response.status}`;
+  };
+  const query = workspacesQuery();
+  let response = await fetch(`/api/workspaces${query ? `?${query}` : ''}`, { credentials: 'same-origin' });
+  if (!response.ok) {
+    // A refused tree: show why, then show the default tree.
+    treeError = response.status === 403 ? (await response.json()).error : '';
+    sessionStorage.removeItem('skypiea.tree');
+    response = await fetch(`/api/workspaces${choiceQuery()}`, { credentials: 'same-origin' });
+  }
+  const doc = await response.json();
+  await land(doc.active_tree?.id ?? null);
+  // A write goes to the one chosen workspace; none chosen, no write.
+  state.workspace = doc.write.writable ? doc.write.target : null;
+  renderMounts(doc, { onChange: () => location.reload(), treeError });
+}
+
+function choiceQuery() {
+  const query = workspacesQuery();
+  return query ? `?${query}` : '';
+}
+
+// The cards of the land belong to the workspace that owns the chosen tree.
+const landFetch = (path, options) => fetch(
+  `${path}?workspace=${encodeURIComponent(state.land.workspace)}`, options,
+);
+
 const landHouseState = (id) => state.land.houses.find((h) => h.id === id)?.state;
 
 async function landText(id) {
-  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const response = await landFetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
   const title = response.ok ? (await response.json()).title ?? id : id;
   const label = STATE_LABELS[landHouseState(id)] ?? landHouseState(id) ?? '';
   return label ? `${title}（${label}）` : title;
 }
 
 async function main() {
-  const [workspaceDoc, islands, layout, topics, land, sky] = await Promise.all([
+  await showMounts();
+  const [workspaceDoc, islands, layout, topics, sky] = await Promise.all([
     getJson('/api/workspace'),
     getJson('/api/islands'),
     getJson('/api/layout'),
     getJson('/api/topics'),
-    getJson('/api/land'),
     getJson('/api/sky').catch(() => null),
   ]);
-  Object.assign(state, {
-    islands, layout, topics, land, sky, workspace: workspaceDoc.workspace || null,
-  });
+  const land = state.land;
+  Object.assign(state, { islands, layout, topics, sky });
   renderWorkspace(workspaceDoc);
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
@@ -370,7 +425,7 @@ async function main() {
       }).catch(() => showTooltip('', 0, 0));
     },
     onSelectLandHouse(id) {
-      selectLandHouse(id, { land: state.land, scene: state.scene }).catch(showError);
+      selectLandHouse(id, { land: state.land, scene: state.scene, fetchJson: landFetch }).catch(showError);
     },
   }, landDoc, state.sky);
   state.scene = state.makeScene(layout, land);
