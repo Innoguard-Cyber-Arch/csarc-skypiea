@@ -58,7 +58,7 @@ csarc-skypiea --workspace me island list                     # 只掛載一個
 
 - 掛載多個工作區時，第一行是 `workspaces: me, team`，`island list` 與 `check` 的每一行輸出都以 `[<工作區>] ` 開頭，標明來自哪個工作區。加 `--json` 時輸出一份 JSON：`{"schema": 1, "workspaces": [...]}`，每個工作區一份文件，各有自己的 `workspace`。只掛載一個工作區時，輸出與以前位元組相同。
 - 掛載多個工作區時，每個工作區都要有 `path`，也不能用 `--notes`。
-- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`、`revise`、`claim add|set|retract`、`build-on`、`cite`。
+- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`source distribution --set`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`、`revise`、`claim add|set|retract`、`build-on`、`cite`。
 - `--target` 必須是已掛載的工作區之一，之後指令只作用在那一個工作區（第一行是 `workspace: <名稱>`）。其他不支援掛載多個工作區的讀取類指令也一樣要用 `--target`；只掛載一個工作區時，不需要也不改變輸出。
 
 ```bash
@@ -121,6 +121,7 @@ csarc-skypiea fetch
 csarc-skypiea queue --markdown manual-downloads.md
 csarc-skypiea mark-manual w:<短碼> --reason paywall --note "出版社付費"
 csarc-skypiea scan ~/Downloads/papers
+csarc-skypiea source distribution w:<短碼> --version published
 ```
 
 - `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
@@ -132,6 +133,18 @@ csarc-skypiea scan ~/Downloads/papers
 - `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。已經存了其他版本、但有版本記了 `fetch_status` 的作品，另列在 `blocked-version` 一組，建議檔名是 `<短碼>@<版本標記>.pdf`，`scan` 會把檔案存到那個版本。
 - 待人工下載的卡用 `manual_reason` 記原因，`manual_note` 記自由文字說明。原因只有四種：`paywall`（需要付費）、`login-required`（要登入或機構帳號）、`not-found`（找不到任何版本）、`fetch-blocked`（網站擋自動下載，人可以手動拿）。`fetch` 依結果自動填：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；完全沒有開放版本、但有 DOI 是 `paywall`；其他是 `not-found`。已經有原因的卡不會被覆蓋。
 - `mark-manual <作品 ID> --reason paywall --note "..."` 由人設定或修改原因。檔案存進 store 後，原因和說明會清掉。
+- 來源卡的每個版本有選填欄位 `distribution`，記公開層可以看到什麼（[hosted-service-and-public-demo](docs/adr/hosted-service-and-public-demo.md) 決定 2）。值只有四種：`note-only`（只有書目與筆記）、`capture-public`（網頁擷取，擁有者判斷可以展示）、`open-license`（原文有開放授權）、`none`（連書目都不公開）。沒有這個欄位等同 `note-only`，舊卡不用改，`check` 照常通過；其他的值，`check` 會拒絕，並指出卡與版本。這個欄位是擁有者的聲明，工具不查證，也不做任何匯出。
+- `capture-public` 與 `open-license` 要有 `distribution_basis`，否則 `check` 回報錯誤。內容是 `license`（授權名稱，`open-license` 必填）、`url`（依據網址）、`date`（判斷日期，`YYYY-MM-DD`）、`decided_by`（判斷者），例如：
+
+  ```yaml
+  distribution: "open-license"
+  distribution_basis:
+    license: "CC-BY-4.0"
+    url: "https://example.org/terms"
+    date: "2026-12-01"
+    decided_by: "Ada Example"
+  ```
+- `source distribution <作品 ID> [--version <標記>]` 列出版本的值（沒設定的標示 `(default)`），加 `--json` 輸出 JSON。`--version <標記> --set <值>` 設定一個版本；`capture-public` 與 `open-license` 要同時給 `--url`、`--by`（`open-license` 還要 `--license`），`--date` 不給就用今天（UTC），缺少依據就拒絕、不改卡。設成 `note-only` 或 `none` 時，舊的依據一併移除。每設定一次，就在筆記 repo 的 `audit/distribution.jsonl` 加一行紀錄（時間、卡、版本、舊值、新值、依據），先寫紀錄再改卡；變更本身仍走 PR 審查。
 - `scan` 讀資料夾裡的 PDF，先用檔名（`<短碼>.pdf` 或 `<短碼>@<版本標記>.pdf`）對卡，再用 PDF 的標題資訊或第一頁文字對卡。對不上或同時對到好幾張卡時，只列出來，不猜。
 - 卡的狀態有五種：`candidate`（候選）、`manual-download`（待人工下載）、`downloaded`（已下載）、`noted`（已寫筆記）、`rejected`（不採用）。
 - 對外請求只帶通用的 User-Agent，不送 email、帳號或 cookie。
@@ -489,6 +502,13 @@ csarc-skypiea --notes path/to/notes gui --port 8765 --no-browser
 5. 1000 張卡的工作區可以順暢捲動與旋轉。
 6. 舊的島仍在大地旁邊，點島與點島上的房子照舊。
 
+手動驗證換主題樹後的重排（開真實筆記 repo 的 GUI，至少掛載兩個有 `topics.yaml` 的工作區；尚未用瀏覽器實測）：
+
+1. 左欄選另一棵主題樹：頁面不重新載入，大地照新樹重排，畫面固定顯示新的樹名。
+2. 島到房子的每條線都落在新大地上那間房子的位置；新樹沒有的卡，線消失（同 `layout --sky` 的「找不到」計數）。
+3. 換回原本的樹：大地與連線回到和原本完全相同的位置（同樣輸入、同樣結果）。
+4. 被拒絕的主題樹顯示原因，畫面仍是原本的樹；換工作區或寫入目標時仍會重新載入頁面。
+
 GUI 的資料和 CLI 相同：每個 API 呼叫的都是 CLI 用的同一個函式，回傳的 JSON 和對應命令的 `--json` 逐欄相同，分級規則也一樣。
 
 | API | 等同的命令 |
@@ -516,7 +536,15 @@ GUI 的資料和 CLI 相同：每個 API 呼叫的都是 CLI 用的同一個函�
 4. 在「修訂」分頁按「回看這一版」：大地和房子的位置不動，島、連線和被引用的房子（金色圈）換成那一版的樣子；按「回到目前」或換島後還原。
 5. 島名或主張含 `<script>` 這類文字時，畫面原樣顯示為文字，不會執行。
 6. 舊格式的筆記 repo 照常開啟，沒有浮空島時場景只有大地與舊的島。
-7. 換主題樹讓大地重排、島跟著連線（#154 合併後）：這一版還沒有，見 Issue #162 的說明。
+7. 換主題樹讓大地重排、島跟著連線：見下方「手動驗證換主題樹後的重排」。
+
+手動驗證大地的縮放、標籤與島的篩選（開真實筆記 repo 的 GUI；這一版只跑過自動測試，還沒有在瀏覽器裡驗過）：
+
+1. 滾輪縮放大地：遠看只有街區名；拉近後每張卡的房子上方才出現「作者 年份 短標題」，標籤依距離淡入淡出，彼此不重疊，同時最多 40 個。
+2. 點房子標籤：右欄顯示那張卡。點街區名：鏡頭飛到那個街區，右欄顯示街區名與卡數。
+3. 左欄「篩選島」：取消「已封存」或「長期」，對應的島、它的連線與橋一起消失；大地的房子和街區不動。選一個主題只留下引用該主題的島。
+4. 卡名或作者含 `<script>` 這類文字時，標籤原樣顯示為文字，不會執行。
+5. 1000 張卡的工作區縮放仍然順暢：標籤只畫在視野內且近距離的房子。
 
 手動驗證清單（島的報告、修訂與主張）：
 

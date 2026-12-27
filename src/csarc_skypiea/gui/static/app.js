@@ -19,6 +19,8 @@ import {
 } from './panels.js';
 import { renderDocuments } from './documents.js';
 import { selectLandHouse } from './land_click.js';
+import { filterSky, filterTopics, houseLabelText, topicFocus } from './labels.js';
+import { mountIslandFilter } from './island_filter.js';
 import { readQuery, renderMounts, workspacesQuery } from './workspaces.js';
 
 const state = {
@@ -39,6 +41,7 @@ const state = {
   replay: null, // the revision date being looked at, or null
   replayLayout: undefined, // layout --as-of document; null if not available
   scene: null,
+  skyFilter: null, // the island filter of labels.js
   workspace: null, // the one write target, from /api/workspace
   topics: null, // topics --json
   makeScene: null,
@@ -231,7 +234,20 @@ async function replay(code, date) {
 async function showSky(asOf) {
   const query = asOf === null ? '' : `?as_of=${encodeURIComponent(asOf)}`;
   const response = await fetch(api(`/api/sky${query}`), { credentials: 'same-origin' });
-  if (response.ok) state.scene?.setSky(await response.json());
+  if (response.ok) {
+    state.sky = await response.json();
+    drawSky();
+  }
+}
+
+// The sky as the filter lets it be seen. A hidden island leaves the scene
+// whole (its links, rings and bridges too); the land does not change.
+function visibleSky(doc) {
+  return state.skyFilter ? filterSky(doc, state.skyFilter.filter, state.land) : doc;
+}
+function drawSky() {
+  state.skyFilter?.setTopics(filterTopics(state.sky, state.land));
+  state.scene?.setSky(visibleSky(state.sky));
 }
 
 async function selectIsland(code, { fly = true } = {}) {
@@ -355,7 +371,24 @@ async function showMounts() {
   await land(doc.active_tree?.id ?? null);
   // A write goes to the one chosen workspace; none chosen, no write.
   state.workspace = doc.write.writable ? doc.write.target : null;
-  renderMounts(doc, { onChange: () => location.reload(), treeError });
+  renderMounts(doc, {
+    onChange: () => location.reload(),
+    onTree: () => changeTree().catch(showError),
+    treeError,
+  });
+}
+
+// A new topic tree: read its land, build the scene again from it and draw the
+// sky over it, so the links end at the new places. Nothing is moved or kept:
+// every place comes from the data of the chosen tree.
+async function changeTree() {
+  await showMounts();
+  cardLabels.clear();
+  if (!state.makeScene) return;
+  state.scene?.dispose();
+  state.scene = state.makeScene(state.layout, state.land);
+  drawSky();
+  if (state.island) state.scene.showIsland(state.island);
 }
 
 function choiceQuery() {
@@ -377,6 +410,30 @@ async function landText(id) {
   return label ? `${title}（${label}）` : title;
 }
 
+// House labels come from the card API, one request per card, only for the
+// houses the scene asks about (near and in view). Returns null until known.
+const cardLabels = new Map();
+function cardLabel(id) {
+  if (cardLabels.has(id)) return cardLabels.get(id);
+  cardLabels.set(id, null);
+  landFetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((card) => cardLabels.set(id, houseLabelText(card, id)))
+    .catch(() => cardLabels.delete(id));
+  return null;
+}
+
+// A click on a district name: fly there and show the district on the right.
+function focusTopic(name) {
+  state.scene?.focusTopic(name);
+  const focus = state.land?.topics ? topicFocus(state.land, name) : null;
+  const pane = document.getElementById('detail');
+  pane.replaceChildren(
+    el('h2', { text: '詳細資料' }),
+    el('h3', { text: name }),
+    el('p', { text: focus ? `街區：${focus.houses} 張卡` : '街區' }));
+}
+
 async function main() {
   await showMounts();
   const [workspaceDoc, islands, layout, topics, sky] = await Promise.all([
@@ -389,6 +446,8 @@ async function main() {
   const land = state.land;
   Object.assign(state, { islands, layout, topics, sky });
   renderWorkspace(workspaceDoc);
+  state.skyFilter = mountIslandFilter(document.getElementById('island-filter'), drawSky);
+  state.skyFilter.setTopics(filterTopics(state.sky, state.land));
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
     button.addEventListener('click', () => showWorkspaceView(button.dataset.view).catch(showError));
@@ -424,10 +483,12 @@ async function main() {
         if (ticket === hovered) showTooltip(text, x, y);
       }).catch(() => showTooltip('', 0, 0));
     },
+    cardLabel: (id) => cardLabel(id),
+    onFocusTopic: (name) => focusTopic(name),
     onSelectLandHouse(id) {
       selectLandHouse(id, { land: state.land, scene: state.scene, fetchJson: landFetch }).catch(showError);
     },
-  }, landDoc, state.sky);
+  }, landDoc, visibleSky(state.sky));
   state.scene = state.makeScene(layout, land);
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {

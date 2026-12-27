@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { landInput, labelNodes } from './scene_input.js';
 import { skyInput, islandLabelNodes } from './sky_input.js';
+import { houseLabelText, planHouseLabels, topicFocus, MAX_HOUSE_LABELS, CHAR_WIDTH } from './labels.js';
 
 const SKY = 0xb9d4ee;
 const STATE_STYLE = {
@@ -267,6 +268,8 @@ export function createScene(container, layout, handlers, land = null, sky = null
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI * 0.48;
+  controls.minDistance = 2;
+  controls.maxDistance = 900;
   scene.add(new THREE.HemisphereLight(0xffffff, 0x55667a, 1.3));
   const sun = new THREE.DirectionalLight(0xffffff, 1.5);
   sun.position.set(60, 120, 40);
@@ -293,6 +296,9 @@ export function createScene(container, layout, handlers, land = null, sky = null
     dx = input.radius + 12 - (layout.islands.length ? left : 0);
     const nodes = labelNodes(input.labels, (tag) => document.createElement(tag));
     nodes.forEach((node, i) => {
+      const name = input.labels[i].text;
+      node.classList.add('scene-label-link');
+      node.addEventListener('click', () => handlers.onFocusTopic?.(name));
       labelLayer.append(node);
       labels.push({ node, at: new THREE.Vector3(input.labels[i].x, 1.5, input.labels[i].z) });
     });
@@ -399,6 +405,14 @@ export function createScene(container, layout, handlers, land = null, sky = null
     flyTo(new THREE.Vector3(at.x, at.y, at.z),
       new THREE.Vector3(0, at.radius * 1.3 + 3, at.radius * 1.7 + 4));
   }
+  // A click on a district name: fly to the middle of its houses.
+  function focusTopic(name) {
+    const focus = land ? topicFocus(land, name) : null;
+    if (!focus) return;
+    marker.visible = false;
+    flyTo(new THREE.Vector3(focus.x, 0, focus.z),
+      new THREE.Vector3(0, focus.radius * 1.2 + 6, focus.radius * 1.4 + 8));
+  }
   function showLandHouse(id) {
     const house = landHouses.get(id);
     if (!house) return;
@@ -472,9 +486,62 @@ export function createScene(container, layout, handlers, land = null, sky = null
 
   // District names: text nodes laid over the canvas, moved with the camera.
   const projected = new THREE.Vector3();
+  // House labels: a fixed pool of text nodes, filled each frame with the
+  // nearest houses in view, so a land of any size draws at most
+  // MAX_HOUSE_LABELS labels.
+  const pool = [];
+  const landList = input ? [...landHouses].map(([id, at]) => ({ id, ...at })) : [];
+  const texts = new Map();
+  function placeHouseLabels(w, h) {
+    if (landList.length === 0 || !handlers.cardLabel) return;
+    const project = (x, y, z) => {
+      projected.set(x, y, z).project(camera);
+      return {
+        visible: projected.z < 1 && Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1,
+        sx: ((projected.x + 1) / 2) * w,
+        sy: ((1 - projected.y) / 2) * h,
+      };
+    };
+    const width = (id) => ((texts.get(id) ?? id).length + 1) * CHAR_WIDTH;
+    const plan = planHouseLabels(landList, camera.position, project, { width });
+    for (let i = 0; i < MAX_HOUSE_LABELS; i++) {
+      if (!pool[i]) {
+        const node = document.createElement('span');
+        node.className = 'scene-label scene-label-link';
+        node.hidden = true;
+        node.addEventListener('click', () => {
+          if (node.dataset.id) handlers.onSelectLandHouse(node.dataset.id);
+        });
+        labelLayer.append(node);
+        pool[i] = node;
+      }
+      const node = pool[i];
+      const item = plan[i];
+      if (!item) {
+        node.hidden = true;
+        continue;
+      }
+      if (node.dataset.id !== item.id) {
+        node.dataset.id = item.id;
+        const known = handlers.cardLabel(item.id);
+        node.textContent = known ?? item.id;
+        if (known !== null) texts.set(item.id, known);
+      } else if (!texts.has(item.id)) {
+        const known = handlers.cardLabel(item.id);
+        if (known !== null) {
+          texts.set(item.id, known);
+          node.textContent = known;
+        }
+      }
+      node.hidden = false;
+      node.style.opacity = String(item.opacity);
+      node.style.transform = `translate(${item.sx}px, ${item.sy}px) translate(-50%, -100%)`;
+    }
+  }
   function placeLabels() {
-    if (labels.length === 0) return;
     const { clientWidth: w, clientHeight: h } = container;
+    placeHouseLabels(w, h);
+    if (labels.length === 0) return;
     for (const { node, at } of labels) {
       projected.copy(at).project(camera);
       const visible = projected.z < 1 && Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1;
@@ -526,6 +593,7 @@ export function createScene(container, layout, handlers, land = null, sky = null
       renderer.domElement.remove();
     },
     showLandHouse,
+    focusTopic,
     showSkyIsland,
     setSky,
   };

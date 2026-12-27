@@ -1,15 +1,19 @@
 """Commands that collect sources: search, intake, fetch, queue, and scan."""
 
 import argparse
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
 from csarc_skypiea.cards import (
+    DISTRIBUTIONS,
     FETCH_STATUSES,
     MANUAL_REASONS,
+    NEEDS_BASIS,
     CardRepository,
+    DistributionBasis,
     SourceCard,
     Version,
 )
@@ -31,6 +35,7 @@ from csarc_skypiea.commands.base import (
     Context,
     add_json_option,
     always,
+    common_options,
 )
 from csarc_skypiea.config import TLP_LABELS
 from csarc_skypiea.identifiers import (
@@ -896,4 +901,168 @@ SCAN = Command(
     configure_scan,
     run_scan,
     writes=always,
+)
+
+
+# source distribution.
+
+AUDIT_FILE = "audit/distribution.jsonl"
+
+
+@dataclass(frozen=True)
+class DistributionItem:
+    """The distribution of one version, as ``check`` reads it."""
+
+    version: str
+    distribution: str
+    declared: bool
+    basis: dict[str, str]
+
+
+@dataclass(frozen=True)
+class DistributionReport:
+    """The distribution of every version of one card, or of one version."""
+
+    card: str
+    versions: list[DistributionItem]
+
+
+def configure_source(parser: argparse.ArgumentParser) -> None:
+    """Add the source arguments."""
+    actions = parser.add_subparsers(dest="action", required=True)
+    sub = actions.add_parser(
+        "distribution",
+        parents=[common_options()],
+        help="read or set what the public layer may show of a version",
+    )
+    sub.add_argument("card", metavar="WORK_ID", help="card to read or change")
+    sub.add_argument("--version", help="version label; needed with --set")
+    sub.add_argument(
+        "--set",
+        dest="value",
+        choices=DISTRIBUTIONS,
+        help="set the value; without it the command only reads",
+    )
+    sub.add_argument("--license", help="license name; open-license needs it")
+    sub.add_argument("--url", help="where the ground can be read")
+    sub.add_argument("--date", help="judgement date, YYYY-MM-DD")
+    sub.add_argument("--by", help="who judged it")
+    add_json_option(sub)
+
+
+def _item(version: Version) -> DistributionItem:
+    basis = version.distribution_basis
+    return DistributionItem(
+        version.label,
+        version.effective_distribution,
+        version.distribution is not None,
+        {}
+        if basis is None
+        else {
+            key: value
+            for key in ("license", "url", "date", "decided_by")
+            if (value := getattr(basis, key))
+        },
+    )
+
+
+def _append_audit(ctx: Context, entry: dict[str, object]) -> None:
+    path = ctx.notes / AUDIT_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as out:
+        out.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _set_distribution(
+    ctx: Context,
+    repository: CardRepository,
+    card: SourceCard,
+    version: Version,
+    args: argparse.Namespace,
+) -> None:
+    value: str = args.value
+    given = {
+        "license": args.license,
+        "url": args.url,
+        "date": args.date or utc_now().strftime("%Y-%m-%d"),
+        "decided_by": args.by,
+    }
+    basis = DistributionBasis(**{k: v for k, v in given.items() if v})
+    if value in NEEDS_BASIS:
+        if missing := basis.missing(value):
+            flags = {
+                "license": "--license",
+                "url": "--url",
+                "decided_by": "--by",
+            }
+            names = ", ".join(flags.get(key, "--" + key) for key in missing)
+            raise SourceError(
+                f"Version '{version.label}' of '{card.id}' was not changed: "
+                f"'{value}' needs its ground. Pass {names}."
+            )
+    elif value in ("note-only", "none"):
+        # A value that shows less needs no ground, and an old one is dropped.
+        basis = DistributionBasis()
+    before = _item(version)
+    _append_audit(
+        ctx,
+        {
+            "time": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "card": card.id,
+            "version": version.label,
+            "from": before.distribution,
+            "to": value,
+            "basis": {k: v for k, v in vars(basis).items() if v},
+        },
+    )
+    version.distribution = value
+    version.distribution_basis = basis if any(vars(basis).values()) else None
+    repository.save(card)
+
+
+def run_source(ctx: Context, args: argparse.Namespace) -> int:
+    """Read the distribution of a card, or set it for one version."""
+    repository = CardRepository(ctx.notes)
+    (card,) = _select(repository.load_all(), [args.card])
+    chosen = card.versions
+    if args.version is not None:
+        found = card.version(args.version)
+        if found is None:
+            labels = ", ".join(f"'{v.label}'" for v in card.versions)
+            raise SourceError(
+                f"Card '{card.id}' has no version '{args.version}': "
+                f"its versions are {labels}. Use one of these labels."
+            )
+        chosen = [found]
+    if args.value is not None:
+        if args.version is None:
+            raise SourceError(
+                "No version was changed: '--set' acts on one version. "
+                "Pass '--version' with a version label."
+            )
+        _set_distribution(ctx, repository, card, chosen[0], args)
+    elif any((args.license, args.url, args.date, args.by)):
+        raise SourceError(
+            "Nothing was changed: the ground options need '--set'. "
+            "Pass '--set' with a value."
+        )
+    report = DistributionReport(card.id, [_item(v) for v in chosen])
+    if args.json:
+        ctx.json(report)
+        return 0
+    for item in report.versions:
+        note = "" if item.declared else " (default)"
+        ctx.out(f"{card.id}@{item.version}: {item.distribution}{note}")
+        for key, value in item.basis.items():
+            ctx.out(f"  {key}: {value}")
+    return 0
+
+
+SOURCE = Command(
+    "source",
+    "read or set the distribution of a source version",
+    configure_source,
+    run_source,
+    reads_mounted=lambda args: args.value is None,
+    writes=lambda args: args.value is not None,
 )
