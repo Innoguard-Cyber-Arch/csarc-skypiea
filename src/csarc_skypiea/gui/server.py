@@ -443,6 +443,7 @@ class GuiHandler(BaseHTTPRequestHandler):
         data = self.server.data
         documents: dict[str, Callable[[], Mapping[str, Any]]] = {
             "/api/workspace": data.workspace_doc,
+            "/api/topics": data.topics,
             "/api/islands": data.islands,
             "/api/layout": lambda: data.layout(_one(query, "as_of")),
             "/api/land": data.land,

@@ -600,6 +600,7 @@ PARITY = [
     ("/api/queue?island=old", ["queue", "--island", "old", "--json"]),
     ("/api/check", ["check", "--json"]),
     ("/api/layout", ["layout", "--all"]),
+    ("/api/topics", ["topics", "--json"]),
     ("/api/land", ["layout", "--land"]),
 ]
 
@@ -1414,6 +1415,7 @@ class FakeNode {
   set textContent(v) { this.text = String(v); this.children = []; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(k, f) { this.listeners[k] = f; }
   append(...items) {
     for (const i of items) {
@@ -1439,10 +1441,12 @@ def run_js(body: str) -> Any:  # noqa: ANN401
     """Run ``body`` in node against the static modules and parse its JSON."""
     panels = json.dumps((STATIC / "panels.js").as_uri())
     reports = json.dumps((STATIC / "reports.js").as_uri())
+    edit = json.dumps((STATIC / "edit.js").as_uri())
     script = (
         HARNESS
         + f"const panels = await import({panels});\n"
         + f"const reports = await import({reports});\n"
+        + f"const edit = await import({edit});\n"
         + body
     )
     node = shutil.which("node")
@@ -1727,3 +1731,354 @@ def test_report_front_end_adds_no_dependency(report_server: GuiServer) -> None:
     assert response.status == 200
     assert b"import { el } from './panels.js'" in body
     assert not re.search(rb"https?://", body)
+
+
+# #156: edit topics, revisions, and claims from the GUI panels.
+
+JS_FIND = """
+const kids = (n) => (n.children ?? []).filter((c) => c.tag);
+const all = (n) => [n, ...kids(n).flatMap(all)];
+const byTag = (n, tag) => all(n).filter((x) => x.tag === tag);
+const calls = [];
+const tree = {
+  topics: [{ id: 'attacks', name: 'Attacks', cards: ['w:a'],
+             children: [{ id: 'injection', name: 'Injection', cards: [],
+                          children: [] }] }],
+  unclassified: [],
+};
+const sink = (extra = {}) => Object.assign({
+  canWrite: true,
+  async write(endpoint, body) {
+    calls.push([endpoint, body]);
+    return { files: ['topics.yaml'] };
+  },
+  async onSaved(doc) { calls.push(['saved', doc.files]); },
+}, extra);
+const submit = async (form) => {
+  await form.listeners.submit({ preventDefault() {} });
+};
+const isResult = (d) => d.attrs.class === 'save-result';
+const set = (form, name, value) => {
+  byTag(form, 'select').concat(byTag(form, 'input'), byTag(form, 'textarea'))
+    .find((x) => x.attrs.name === name).value = value;
+};
+"""
+
+
+def js(body: str) -> Any:  # noqa: ANN401
+    return run_js(JS_FIND + body)
+
+
+def test_card_topic_dropdown_and_new_subtopic() -> None:
+    result = js(
+        """
+        const box = edit.topicForms(sink(), tree, 'w:a');
+        const forms = byTag(box, 'form');
+        const select = byTag(forms[0], 'select')[0];
+        const options = byTag(select, 'option').map((o) => o.attrs.value);
+        const current = select.value;
+        set(forms[0], 'topic', 'injection');
+        await submit(forms[0]);
+        set(forms[1], 'parent', 'attacks');
+        set(forms[1], 'id', 'jb');
+        set(forms[1], 'name', 'Jailbreak');
+        await submit(forms[1]);
+        console.log(JSON.stringify({ options, current, calls }));
+        """
+    )
+    assert result["options"] == ["", "attacks", "injection"]
+    assert result["current"] == "attacks"
+    assert result["calls"][0] == [
+        "topic-assign",
+        {"card": "w:a", "topics": ["injection"]},
+    ]
+    assert result["calls"][2] == [
+        "topic-add",
+        {"parent": "attacks", "id": "jb", "name": "Jailbreak"},
+    ]
+    assert ["saved", ["topics.yaml"]] in result["calls"]
+
+
+def test_revision_form_sends_evidence() -> None:
+    result = js(
+        """
+        const form = edit.reviseForm(sink(), 'jb');
+        const a = 'v:alpha-2024@published#2';
+        set(form, 'add', a + '\\n\\n v:beta-2023@published ');
+        set(form, 'remove', '');
+        await submit(form);
+        const date = byTag(form, 'input')[0].value;
+        console.log(JSON.stringify({ calls, date }));
+        """
+    )
+    assert result["calls"][0] == [
+        "island-revise",
+        {
+            "code": "jb",
+            "add": ["v:alpha-2024@published#2", "v:beta-2023@published"],
+            "remove": [],
+        },
+    ]
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", result["date"])
+
+
+def test_claim_forms_add_set_and_retract() -> None:
+    result = js(
+        """
+        const claim = { id: 'c1', text: 't', status: 'open', evidence: [] };
+        const add = edit.claimAddForm(sink(), 'jb', [claim]);
+        const named = (x) => x.attrs.name === 'claim_id';
+        const idField = byTag(add, 'input').find(named);
+        set(add, 'text', 'Filters help');
+        set(add, 'for', 'v:alpha-2024@published#3');
+        await submit(add);
+        const box = edit.claimControls(sink(), 'jb', claim);
+        const forms = byTag(box, 'form');
+        set(forms[0], 'status', 'contested');
+        await submit(forms[0]);
+        set(forms[1], 'against', 'v:beta-2023@published#1');
+        await submit(forms[1]);
+        await submit(forms[2]);
+        console.log(JSON.stringify({ calls, next: idField.value }));
+        """
+    )
+    assert result["next"] == "c2"
+    sent = [c for c in result["calls"] if c[0] != "saved"]
+    assert sent[0] == [
+        "island-claim-add",
+        {
+            "code": "jb",
+            "claim_id": "c2",
+            "text": "Filters help",
+            "status": "open",
+            "for": ["v:alpha-2024@published#3"],
+            "against": [],
+        },
+    ]
+    assert sent[1][0:2] == [
+        "island-claim-set",
+        {"code": "jb", "claim_id": "c1", "status": "contested"},
+    ]
+    assert sent[2][1]["against"] == ["v:beta-2023@published#1"]
+    assert sent[3] == ["island-claim-retract", {"code": "jb", "claim_id": "c1"}]
+
+
+def test_build_on_form_lists_other_islands_only() -> None:
+    result = js(
+        """
+        const islands = [{ code: 'jb', title: 'JB' },
+                         { code: 'pi', title: 'PI' },
+                         { code: 'old', title: 'Old' }];
+        const form = edit.buildOnForm(sink(), 'jb', islands, ['old']);
+        const values = byTag(form, 'option').map((o) => o.attrs.value);
+        set(form, 'older', 'pi');
+        await submit(form);
+        console.log(JSON.stringify({ values, calls }));
+        """
+    )
+    assert result["values"] == ["pi"]
+    assert result["calls"][0] == [
+        "island-build-on",
+        {"code": "jb", "older": "pi"},
+    ]
+
+
+def test_build_on_cycle_shows_error(server: GuiServer, notes: Path) -> None:
+    from test_gui_write import post
+
+    ok, _ = post(
+        server,
+        "/api/write/island-build-on",
+        {"workspace": "solo", "code": "jb", "older": "pi"},
+    )
+    assert ok == 200
+    status, document = post(
+        server,
+        "/api/write/island-build-on",
+        {"workspace": "solo", "code": "pi", "older": "jb"},
+    )
+    assert status == 400
+    assert "cycle" in (document["error"] + " ".join(document["problems"]))
+    shown = js(
+        f"""
+        const form = edit.buildOnForm(
+          sink({{ async write() {{
+            const e = new Error({json.dumps(document["error"])});
+            e.problems = {json.dumps(document["problems"])};
+            throw e;
+          }} }}),
+          'pi', [{{ code: 'jb', title: 'JB' }}], []);
+        await submit(form);
+        const out = byTag(form, 'div').find(isResult);
+        console.log(JSON.stringify(dump(out)));
+        """
+    )
+    assert "cycle" in all_text(shown).lower()
+
+
+def test_failed_write_shows_server_reason_and_keeps_data() -> None:
+    result = js(
+        """
+        const failing = sink({ async write() {
+          const e = new Error('Claim c1 was not added: it is in use.');
+          e.problems = ['islands/jb/island.yaml: claims: c1 twice'];
+          throw e;
+        } });
+        const form = edit.reviseForm(failing, 'jb');
+        set(form, 'add', 'v:alpha-2024@published');
+        await submit(form);
+        const out = byTag(form, 'div').find(isResult);
+        console.log(JSON.stringify({ tree: dump(out), calls,
+          typed: byTag(form, 'textarea')[0].value }));
+        """
+    )
+    text = all_text(result["tree"])
+    assert "Claim c1 was not added: it is in use." in text
+    assert "claims: c1 twice" in text
+    assert result["calls"] == []  # onSaved never ran: the data is unchanged
+    assert result["typed"] == "v:alpha-2024@published"
+
+
+def test_write_buttons_disabled_without_workspace() -> None:
+    result = js(
+        """
+        const off = sink({ canWrite: false });
+        const claim = { id: 'c1', status: 'open' };
+        const forms = [
+          ...byTag(edit.topicForms(off, tree, 'w:a'), 'form'),
+          edit.reviseForm(off, 'jb'),
+          edit.claimAddForm(off, 'jb', []),
+          ...byTag(edit.claimControls(off, 'jb', claim), 'form'),
+        ];
+        const buttons = forms.flatMap((f) => byTag(f, 'button'));
+        for (const f of forms) await submit(f);
+        console.log(JSON.stringify({
+          disabled: buttons.map((b) => 'disabled' in b.attrs),
+          calls,
+        }));
+        """
+    )
+    assert result["disabled"] and all(result["disabled"])
+    assert result["calls"] == []
+
+
+def test_write_response_lists_changed_files(
+    server: GuiServer, notes: Path
+) -> None:
+    from test_gui_write import post
+
+    status, document = post(
+        server,
+        "/api/write/island-revise",
+        {"workspace": "solo", "code": "jb", "add": ["v:page-2018@published"]},
+    )
+    assert status == 200, document
+    assert document["files"] == ["islands/jb/island.yaml"]
+    shown = js(
+        f"""
+        console.log(JSON.stringify(dump(edit.savedNotice({json.dumps(document)}))));
+        """
+    )
+    text = all_text(shown)
+    assert "islands/jb/island.yaml" in text
+    assert "git" in text
+    assert "還沒有提交" in text
+    assert "PR" in text
+    # No form or panel has a button that commits, pushes or opens a PR.
+    forms = js(
+        """
+        const off = sink();
+        const claim = { id: 'c1', status: 'open' };
+        const boxes = [edit.reviseForm(off, 'jb'),
+          edit.claimAddForm(off, 'jb', []),
+          edit.topicForms(off, tree, 'w:a'),
+          edit.claimControls(off, 'jb', { id: 'c1', status: 'open' })];
+        const buttons = boxes.flatMap((b) => byTag(b, 'button'));
+        console.log(JSON.stringify(buttons.map((b) => b.text)));
+        """
+    )
+    assert forms
+    for label in forms:
+        assert not any(w in label for w in ("提交", "commit", "推送", "PR"))
+
+
+def test_form_input_is_text_only(server: GuiServer, notes: Path) -> None:
+    from test_gui_write import post
+
+    evil = "<img src=x onerror=alert(1)> & <script>alert(2)</script>"
+    errors_before = cli_json(notes, "check", "--json")["errors"]
+    status, document = post(
+        server,
+        "/api/write/island-claim-add",
+        {
+            "workspace": "solo",
+            "code": "jb",
+            "claim_id": "c1",
+            "text": evil,
+            "status": "open",
+        },
+    )
+    assert status == 200, document
+    from test_gui_write import session
+
+    cookie = session(server)
+    shown = api_json(server, cookie, "/api/island/jb")
+    assert shown["island"]["claims"][0]["text"] == evil
+    # The file keeps it as data, and the notes repository still checks.
+    assert cli_json(notes, "check", "--json")["errors"] == errors_before
+    tree = render(
+        shown,
+        "claims",
+        "{ edit: { canWrite: true, write() {}, onSaved() {} } }",
+    )
+    assert evil in all_text(tree)
+    assert not any(
+        "<" in str(n.get("tag", "")) or n.get("tag") == "script"
+        for n in walk(tree)
+    )
+    assert all(n.get("tag") != "img" for n in walk(tree))
+    assert cookie
+    for name in ("edit.js", "reports.js", "panels.js", "app.js"):
+        assert ".innerHTML" not in (STATIC / name).read_text(encoding="utf-8")
+        assert ".outerHTML" not in (STATIC / name).read_text(encoding="utf-8")
+        assert "insertAdjacentHTML" not in (STATIC / name).read_text(
+            encoding="utf-8"
+        )
+
+
+def test_revisions_and_claims_tabs_show_forms_for_a_new_island() -> None:
+    view = {
+        "island": {
+            "code": "jb",
+            "title": "JB",
+            "question": "q",
+            "kind": "once",
+            "status": "active",
+            "created": "2026-12-01",
+            "claims": [],
+            "revisions": [],
+            "builds_on": [],
+        },
+        "cards": [],
+        "citations": [],
+        "progress": {
+            "cards": 0,
+            "stored": 0,
+            "notes": 0,
+            "uncited_paragraphs": 0,
+        },
+    }
+    for tab, form in (
+        ("revisions", "island-revise"),
+        ("claims", "island-claim-add"),
+    ):
+        tree = render(
+            view,
+            tab,
+            "{ edit: { canWrite: true, write() {}, onSaved() {} },"
+            " islands: [] }",
+        )
+        assert form in json.dumps(tree)
+        assert tab_labels(tree)[-2:] == ["修訂", "主張"]
+    # Old-format islands still show neither tab without the forms.
+    assert "修訂" not in tab_labels(render(view, "sources"))

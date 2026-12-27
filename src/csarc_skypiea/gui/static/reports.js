@@ -3,6 +3,7 @@
 // tab. Every text from the data goes through textContent, never innerHTML.
 // An island without the report fields shows none of these tabs.
 
+import { claimAddForm, claimControls, reviseForm } from './edit.js';
 import { el } from './panels.js';
 
 const CLAIM_LABELS = { supported: '有支持', contested: '有爭議', open: '未決' };
@@ -16,11 +17,13 @@ const CLAIM_CHANGES = [
 const hasRevisions = (island) => (island.revisions ?? []).length > 0;
 const hasClaims = (island) => (island.claims ?? []).length > 0;
 
-// The extra tabs of an island: none for an island in the old format.
-export function reportTabs(island) {
+// The extra tabs of an island: none for an island in the old format, unless
+// the forms are on (`editable`): then both show, so the first revision or
+// claim can be added.
+export function reportTabs(island, editable = false) {
   const tabs = [];
-  if (hasRevisions(island)) tabs.push(['revisions', '修訂']);
-  if (hasClaims(island)) tabs.push(['claims', '主張']);
+  if (editable || hasRevisions(island)) tabs.push(['revisions', '修訂']);
+  if (editable || hasClaims(island)) tabs.push(['claims', '主張']);
   return tabs;
 }
 
@@ -94,7 +97,7 @@ function claimChanges(revision) {
 export function revisionsTab(ctx) {
   const island = ctx.view.island;
   const box = el('div');
-  island.revisions.forEach((revision, index) => {
+  (island.revisions ?? []).forEach((revision, index) => {
     const selected = ctx.replay === revision.date;
     const rows = el('ul', {},
       ...evidenceRows(revision.added ?? [], '＋', ctx),
@@ -113,6 +116,7 @@ export function revisionsTab(ctx) {
       changes ? el('p', { className: 'meta', text: `主張：${changes}` }) : null);
     if (selected) box.append(replayBox(ctx, evidenceAfter(island, index)));
   });
+  if (ctx.edit) box.append(reviseForm(ctx.edit, island.code));
   return box;
 }
 
@@ -134,7 +138,7 @@ function replayBox(ctx, evidence) {
 // 主張: each claim with its status and evidence; a click opens the card.
 export function claimsTab(ctx) {
   const box = el('div');
-  for (const claim of ctx.view.island.claims) {
+  for (const claim of ctx.view.island.claims ?? []) {
     const rows = el('ul');
     for (const evidence of claim.evidence ?? []) {
       const query = new URLSearchParams({ ref: evidence.id });
@@ -160,6 +164,8 @@ export function claimsTab(ctx) {
       el('h3', { text: `${claim.id} · ${CLAIM_LABELS[claim.status] ?? claim.status}` }),
       el('p', { className: `claim claim-${claim.status}`, text: claim.text }),
       rows);
+    if (ctx.edit) box.append(claimControls(ctx.edit, ctx.view.island.code, claim));
   }
+  if (ctx.edit) box.append(claimAddForm(ctx.edit, ctx.view.island.code, ctx.view.island.claims ?? []));
   return box;
 }
