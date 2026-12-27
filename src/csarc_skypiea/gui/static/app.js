@@ -20,6 +20,7 @@ import {
 const state = {
   islands: null, // island list --all --json
   layout: null, // layout --all
+  land: null, // layout --land
   views: new Map(), // island show --json, by code
   check: null, // check --json
   island: null,
@@ -199,13 +200,23 @@ async function hoverText(code, house) {
   return `${title}（${STATE_LABELS[house.state] ?? house.state}）`;
 }
 
+const landHouseState = (id) => state.land.houses.find((h) => h.id === id)?.state;
+
+async function landText(id) {
+  const response = await fetch(`/api/card/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+  const title = response.ok ? (await response.json()).title ?? id : id;
+  const label = STATE_LABELS[landHouseState(id)] ?? landHouseState(id) ?? '';
+  return label ? `${title}（${label}）` : title;
+}
+
 async function main() {
-  const [workspaceDoc, islands, layout] = await Promise.all([
+  const [workspaceDoc, islands, layout, land] = await Promise.all([
     getJson('/api/workspace'),
     getJson('/api/islands'),
     getJson('/api/layout'),
+    getJson('/api/land'),
   ]);
-  Object.assign(state, { islands, layout });
+  Object.assign(state, { islands, layout, land });
   renderWorkspace(workspaceDoc);
   renderIslandNav(islands, (code) => selectIsland(code).catch(showError));
   for (const button of document.querySelectorAll('.workspace-views [data-view]')) {
@@ -231,7 +242,17 @@ async function main() {
     },
     onSelectIsland: (code) => selectIsland(code).catch(showError),
     onSelectHouse: (code, id) => selectHouse(code, id).catch(showError),
-  });
+    onHoverLand(id, x, y) {
+      const ticket = ++hovered;
+      landText(id).then((text) => {
+        if (ticket === hovered) showTooltip(text, x, y);
+      }).catch(() => showTooltip('', 0, 0));
+    },
+    onSelectLandHouse(id) {
+      state.scene?.showLandHouse(id);
+      showCard(id).catch(showError);
+    },
+  }, land);
   let listOnly = false;
   document.getElementById('toggle-view').addEventListener('click', () => {
     listOnly = !listOnly;

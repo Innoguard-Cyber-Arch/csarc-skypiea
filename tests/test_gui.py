@@ -14,6 +14,7 @@ import http.client
 import io
 import json
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -599,6 +600,7 @@ PARITY = [
     ("/api/queue?island=old", ["queue", "--island", "old", "--json"]),
     ("/api/check", ["check", "--json"]),
     ("/api/layout", ["layout", "--all"]),
+    ("/api/land", ["layout", "--land"]),
 ]
 
 
@@ -1035,3 +1037,221 @@ def test_content_disposition_is_safe(
     assert pdf_digest() in disposition
     assert "Set-Cookie" not in response.headers
     assert not re.search(r'[\r\n]|x"', disposition)
+
+
+# Issue #161 (land in the 3D scene): the scene input and its labels run in
+# node without WebGL. The scene.js file itself needs a browser.
+
+needs_node = pytest.mark.skipif(
+    shutil.which("node") is None, reason="node is not installed"
+)
+
+SCENE_INPUT = STATIC / "scene_input.js"
+
+
+def run_node(body: str, payload: Any) -> Any:  # noqa: ANN401
+    """Run ``body`` as a module that imports scene_input.js; return its JSON."""
+    script = (
+        f"import * as m from {json.dumps(SCENE_INPUT.as_uri())};\n"
+        "const data = JSON.parse(process.argv[1]);\n"
+        f"const out = await (async () => {{ {body} }})();\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [
+            cast("str", shutil.which("node")),
+            "--input-type=module",
+            "-e",
+            script,
+            json.dumps(payload),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    return json.loads(done.stdout)
+
+
+def land_doc(count: int, title_marker: str = "") -> dict[str, Any]:
+    """A land document of ``count`` houses on a spiral, with fake data."""
+    states = ["stored", "empty", "queued", "warning"]
+    houses = []
+    for n in range(count):
+        angle = n * 0.7
+        radius = 6 + n * 0.05
+        houses.append(
+            {
+                "id": f"w:card-{n}",
+                "topic": n % 12 if n % 5 else None,
+                "x": radius * 0.9 * (n % 7 + 1) / 7 + 0.123456789 * n,
+                "z": radius * (n % 3 - 1) + 0.987654321,
+                "angle": angle,
+                "level": "personal",
+                "state": states[n % 4],
+                "missing": False,
+                "files": 1,
+                "stored": 1,
+                "queue": None,
+                "warnings": 0,
+                "citing_notes": n % 9,
+                "rooms": [{"id": f"v:card-{n}@a", "state": "stored", "reason": None}],
+                "order": n,
+            }
+        )
+    topics = [
+        {"id": f"topic-{k}{title_marker}", "parent": None if k < 3 else k % 3}
+        for k in range(12)
+    ]
+    roads = [
+        {
+            "topic": k,
+            "parent": None,
+            "points": [[0.0, 0.0], [3.0 + k, 1.5], [6.0 + k, -2.25]],
+        }
+        for k in range(12)
+    ]
+    return {
+        "schema": 2,
+        "kind": "land",
+        "workspace": "solo",
+        "max_level": "personal",
+        "level": "personal",
+        "sizes": {"cell": 2.0, "house": 1.2, "road": 1.0, "town_hall": 2.0},
+        "radius": 80.0,
+        "ring_road": 5.0,
+        "topics": topics,
+        "roads": roads,
+        "houses": houses,
+    }
+
+
+@needs_node
+def test_land_scene_input_keeps_positions_exact() -> None:
+    doc = land_doc(40)
+    out = run_node(
+        """
+        const input = m.landInput(data);
+        return {
+          houses: input.houses.map((g) => ({
+            state: g.state, ids: g.ids,
+            x: Array.from(g.x), z: Array.from(g.z), angle: Array.from(g.angle),
+          })),
+          count: input.houseCount, radius: input.radius, ring: input.ringRoad,
+        };
+        """,
+        doc,
+    )
+    by_id = {h["id"]: h for h in doc["houses"]}
+    seen = 0
+    for group in out["houses"]:
+        for i, house_id in enumerate(group["ids"]):
+            house = by_id[house_id]
+            assert house["state"] == group["state"]
+            assert (house["x"], house["z"], house["angle"]) == (
+                group["x"][i],
+                group["z"][i],
+                group["angle"][i],
+            )
+            seen += 1
+    assert seen == out["count"] == 40
+    assert (out["radius"], out["ring"]) == (80, 5)
+
+
+@needs_node
+def test_scene_input_districts_roads_and_ring() -> None:
+    doc = land_doc(30)
+    out = run_node(
+        """
+        const input = m.landInput(data);
+        return {
+          roadVertices: input.roads.length / 2,
+          labels: input.labels,
+          ring: input.ringRoad,
+        };
+        """,
+        doc,
+    )
+    # Two triangles of three vertices per road segment, all in one buffer.
+    assert out["roadVertices"] == 12 * 2 * 6
+    assert [label["text"] for label in out["labels"]] == [
+        topic["id"] for topic in doc["topics"]
+    ]
+    last = doc["roads"][4]["points"][-1]
+    assert (out["labels"][4]["x"], out["labels"][4]["z"]) == tuple(last)
+    assert out["ring"] == doc["ring_road"]
+
+
+@needs_node
+def test_old_layout_data_has_no_land_input() -> None:
+    old = {"schema": 1, "islands": [], "bridges": []}
+    out = run_node("return [m.landInput(data), m.isLand(data)];", old)
+    assert out == [None, False]
+
+
+@needs_node
+def test_scene_input_is_deterministic() -> None:
+    doc = land_doc(60)
+    body = (
+        "const i = m.landInput(data);"
+        "return [i.houses.map((g) => [g.state, g.ids, Array.from(g.x)]),"
+        " Array.from(i.roads), Array.from(i.marks)];"
+    )
+    assert run_node(body, doc) == run_node(body, doc)
+
+
+@needs_node
+def test_scene_labels_are_text() -> None:
+    evil = "<script>alert(1)</script>"
+    doc = land_doc(3)
+    doc["topics"][0]["id"] = evil
+    out = run_node(
+        """
+        const touched = [];
+        const create = (tag) => new Proxy({ tag, children: [] }, {
+          set(target, key, value) { touched.push(String(key)); target[key] = value; return true; },
+        });
+        const nodes = m.labelNodes(m.landInput(data).labels, create);
+        return { touched: [...new Set(touched)].sort(),
+                 texts: nodes.map((n) => n.textContent), tags: nodes.map((n) => n.tag) };
+        """,
+        doc,
+    )
+    assert out["texts"][0] == evil
+    assert set(out["tags"]) == {"span"}
+    assert "innerHTML" not in out["touched"]
+    assert "outerHTML" not in out["touched"]
+    assert "textContent" in out["touched"]
+    for name in ("scene.js", "scene_input.js"):
+        text = (STATIC / name).read_text(encoding="utf-8")
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML", text)
+
+
+@needs_node
+def test_large_workspace_scene_input_is_bounded() -> None:
+    doc = land_doc(1000)
+    out = run_node(
+        """
+        const t0 = performance.now();
+        const input = m.landInput(data);
+        const ms = performance.now() - t0;
+        return { ms, groups: input.houses.length,
+                 total: input.houses.reduce((n, g) => n + g.count, 0),
+                 labels: input.labels.length,
+                 roadBuffers: input.roads instanceof Float64Array ? 1 : 0 };
+        """,
+        doc,
+    )
+    # One instanced mesh per state, one road buffer, no work per house beyond
+    # filling the arrays.
+    assert out["groups"] <= 4
+    assert out["total"] == 1000
+    assert out["roadBuffers"] == 1
+    assert out["labels"] <= 200
+    assert out["ms"] < 1000
+
+
+def test_scene_draws_houses_as_instanced_meshes() -> None:
+    text = (STATIC / "scene.js").read_text(encoding="utf-8")
+    assert "landInput" in text
+    assert "InstancedMesh" in text
