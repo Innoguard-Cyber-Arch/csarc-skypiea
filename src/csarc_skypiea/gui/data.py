@@ -13,6 +13,7 @@ Method                 Same document as
 ``queue(code)``        ``queue [--island CODE] --json``
 ``check()``            ``check --json``
 ``layout()``           ``layout --all``
+``land()``             ``layout --land``
 =====================  ==================================================
 
 So the GUI shows what the CLI shows, with the same level rules. Only
@@ -43,6 +44,7 @@ from csarc_skypiea.islands import (
     show_island,
     visible_cards,
 )
+from csarc_skypiea.land import workspace_land
 from csarc_skypiea.layout import workspace_layout
 from csarc_skypiea.notes import load_notes
 from csarc_skypiea.store import (
@@ -241,6 +243,10 @@ class GuiData:
         return workspace_layout(
             self.notes, self.workspace, self.stores, include_archived=True
         )
+
+    def land(self) -> dict[str, Any]:
+        """Return the document of ``layout --land``."""
+        return workspace_land(self.notes, self.workspace, self.stores)
 
     def card(self, card_id: str) -> dict[str, Any] | None:
         """Return the detail document of one card, or None if it is unknown."""
