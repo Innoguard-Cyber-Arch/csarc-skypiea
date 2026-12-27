@@ -114,3 +114,37 @@ export function islandLabelNodes(islands, create) {
     return node;
   });
 }
+
+// The direction, on the ground plane, from the middle of the land to the
+// default camera. The camera stands on the side away from the islands, so
+// every island is behind the land and shows above it, never in front of it.
+// The default is +z. When the islands fill every side (no half-plane holds
+// them all) or there are none, the default stays. Otherwise the direction
+// that puts the most forward island furthest behind the land is taken; among
+// equal ones, the nearest the default.
+export const DEFAULT_VIEW = [0, 1];
+const VIEW_STEPS = 72;
+
+export function overviewDirection(islands) {
+  const spots = [];
+  for (const island of islands ?? []) {
+    const length = Math.hypot(island.x, island.z);
+    if (length > 1e-6) spots.push([island.x / length, island.z / length]);
+  }
+  if (!spots.length) return DEFAULT_VIEW;
+  let best = null;
+  let bestScore = Infinity;
+  for (let step = 0; step < VIEW_STEPS; step++) {
+    // Walk outward from the default: 0, +1, -1, +2, -2, ...
+    const turn = step % 2 ? (step + 1) / 2 : -step / 2;
+    const angle = Math.PI / 2 + (turn * 2 * Math.PI) / VIEW_STEPS;
+    const dir = turn === 0 ? DEFAULT_VIEW : [Math.cos(angle), Math.sin(angle)];
+    // How far in front of the land the most forward island stands.
+    const front = Math.max(...spots.map(([x, z]) => x * dir[0] + z * dir[1]));
+    if (front < bestScore - 1e-9) {
+      best = dir;
+      bestScore = front;
+    }
+  }
+  return bestScore < 0 ? best : DEFAULT_VIEW;
+}

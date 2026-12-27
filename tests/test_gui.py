@@ -2135,6 +2135,51 @@ def test_island_scene_input_is_deterministic_and_old_data_is_none() -> None:
 
 
 @needs_node
+def test_overview_faces_away_from_the_islands() -> None:
+    # The three islands of the real notes (issue #190): the nearest one stood
+    # in front of the land from the old +z camera.
+    real = [
+        {"x": -12.3, "z": -14.8},
+        {"x": -18.4, "z": 4.7},
+        {"x": 1.8, "z": 19.4},
+    ]
+    out = run_sky(
+        """
+        const behind = (islands, dir) => Math.max(...islands.map((i) => {
+          const length = Math.hypot(i.x, i.z);
+          return (i.x * dir[0] + i.z * dir[1]) / length;
+        }));
+        const ring = Array.from({ length: 8 }, (_, n) => {
+          const a = (n * Math.PI) / 4;
+          return { x: 20 * Math.cos(a), z: 20 * Math.sin(a) };
+        });
+        return {
+          real: m.overviewDirection(data.real),
+          realFront: behind(data.real, m.overviewDirection(data.real)),
+          oldFront: behind(data.real, [0, 1]),
+          none: m.overviewDirection([]),
+          missing: m.overviewDirection(undefined),
+          centre: m.overviewDirection([{ x: 0, z: 0 }]),
+          ring: m.overviewDirection(ring),
+          back: m.overviewDirection([{ x: 0, z: -20 }]),
+          front: m.overviewDirection([{ x: 0, z: 20 }]),
+          again: m.overviewDirection(data.real),
+        };
+        """,
+        {"real": real},
+    )
+    assert out["oldFront"] > 0.9  # the old camera had an island in front
+    assert out["realFront"] < -0.2  # every island is now behind the land
+    assert out["real"][0] > 0 > out["real"][1]  # camera at the +x, -z side
+    assert out["again"] == out["real"]
+    assert (
+        out["none"] == out["missing"] == out["centre"] == out["ring"] == [0, 1]
+    )
+    assert out["back"] == [0, 1]  # an island at the back needs no change
+    assert out["front"][1] < 0  # an island at the front moves the camera round
+
+
+@needs_node
 def test_island_labels_are_text() -> None:
     evil = "<script>alert(1)</script>"
     out = run_sky(
