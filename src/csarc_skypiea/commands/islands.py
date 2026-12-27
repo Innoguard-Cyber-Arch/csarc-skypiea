@@ -70,7 +70,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     action("review", "record a review of a long island")
     conclude_parser = action("conclude", "mark an island concluded")
     conclude_parser.add_argument(
-        "note", help="conclusion note, relative to the island folder"
+        "note", help="conclusion note, relative to the notes repository"
     )
     action("archive", "hide an island from the default lists")
     action("reopen", "return a concluded or archived island to active")
@@ -150,8 +150,7 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
         conclude(island, args.note, ctx.notes)
         repository.save(island)
         ctx.out(
-            f"OK: Concluded island '{island.code}' with "
-            f"'{island.folder}/{args.note}'."
+            f"OK: Concluded island '{island.code}' with '{island.conclusion}'."
         )
         return 0
     if args.action == "archive":
