@@ -331,13 +331,16 @@ def test_conclude_archive_and_reopen(cli: Run, notes: Path) -> None:
     write_island(notes, "pi", BASE)
     status, _, err = cli("island", "conclude", "pi", "answer.md")
     assert status == 1
-    assert "note 'islands/pi/answer.md' does not exist" in err
-    write(notes, "islands/pi/answer.md", LABELS + "Answer.\n")
-    status, out, err = cli("island", "conclude", "pi", "answer.md")
+    assert "note 'answer.md' does not exist" in err
+    write(notes, "notes/answer.md", LABELS + "Answer.\n")
+    status, out, err = cli("island", "conclude", "pi", "notes/answer.md")
     assert status == 0, err
-    assert "OK: Concluded island 'pi' with 'islands/pi/answer.md'." in out
+    assert "OK: Concluded island 'pi' with 'notes/answer.md'." in out
     data = island_data(notes, "pi")
-    assert (data["status"], data["conclusion"]) == ("concluded", "answer.md")
+    assert (data["status"], data["conclusion"]) == (
+        "concluded",
+        "notes/answer.md",
+    )
     status, _, err = cli("island", "conclude", "pi", "answer.md")
     assert status == 1
     assert "its status is 'concluded', not 'active'" in err
@@ -345,7 +348,7 @@ def test_conclude_archive_and_reopen(cli: Run, notes: Path) -> None:
     assert status == 0
     assert "OK: Archived island 'pi'; its folder stays in place." in out
     assert island_data(notes, "pi")["status"] == "archived"
-    assert (notes / "islands/pi/answer.md").is_file()
+    assert (notes / "notes/answer.md").is_file()
     status, out, _ = cli("island", "archive", "pi")
     assert "NOTICE: Island 'pi' is already archived." in out
     status, out, _ = cli("island", "reopen", "pi")
@@ -357,7 +360,7 @@ def test_conclude_archive_and_reopen(cli: Run, notes: Path) -> None:
 
 
 @pytest.mark.parametrize("note", ["../escape.md", "/abs.md", "a.txt", ".x.md"])
-def test_conclude_refuses_a_path_outside_the_folder(
+def test_conclude_refuses_an_invalid_path(
     cli: Run, notes: Path, note: str
 ) -> None:
     write_island(notes, "pi", BASE)
@@ -546,6 +549,11 @@ def test_written_islands_match_the_schema(cli: Run, notes: Path) -> None:
         ({"created": "2026-13-40"}, "created: must be a date"),
         ({"conclusion": "../x.md"}, "conclusion: must be the path of a"),
         ({"color": "blue"}, "color: unknown field"),
+        ({"notes": "notes/a.md"}, "notes: must be a list"),
+        ({"notes": ["islands/pi/a.md"]}, "notes[0]: must be the path"),
+        ({"notes": ["../a.md"]}, "notes[0]: must be the path"),
+        ({"notes": ["notes/a.txt"]}, "notes[0]: must be the path"),
+        ({"notes": [3]}, "notes[0]: must be the path"),
     ],
 )
 def test_parser_and_schema_refuse_the_same_island(
@@ -613,8 +621,7 @@ def test_check_lists_every_island_problem(cli: Run, notes: Path) -> None:
         "'long'",
         "islands/ghosts/island.yaml: sources[1]: 'w:renamed-2024' has no "
         "source card; add the card or remove the ID",
-        "islands/gone/island.yaml: conclusion: note 'islands/gone/answer.md' "
-        "does not exist",
+        "islands/gone/island.yaml: conclusion: note 'answer.md' does not exist",
     ]
 
 
@@ -1023,5 +1030,1022 @@ def test_readme_documents_every_island_action() -> None:
         "queue --island",
         "--topic",
         "island.yaml",
+    ):
+        assert usage in text
+
+
+# #138: as_of, revisions, claims, and builds-on (research-islands-as-reports
+# decisions 2, 2a, 2b, 3). Every new field is optional.
+
+CLAIMS: list[dict[str, Any]] = [
+    {
+        "id": "c1",
+        "text": "Injection works through retrieved text.",
+        "status": "supported",
+        "evidence": [
+            {"id": "v:alpha-2024@published", "page": 2, "stance": "for"},
+            {"id": "v:beta-2024@published", "stance": "against"},
+        ],
+    },
+    {"id": "c2", "text": "Filters are enough.", "status": "open"},
+]
+
+
+REPORT = BASE | {
+    "sources": ["w:alpha-2024"],
+    "as_of": "2026-12-20",
+    "builds-on": ["base"],
+    "claims": CLAIMS,
+    "revisions": [
+        {
+            "date": "2026-12-10",
+            "added": [{"id": "v:alpha-2024@published", "page": 2}],
+            "claims": {"added": ["c1"]},
+        },
+        {
+            "date": "2026-12-20",
+            "added": [{"id": "v:beta-2024@published"}],
+            "removed": [{"id": "v:old-2020@published"}],
+            "claims": {"added": ["c2"], "changed": ["c1"], "withdrawn": ["c0"]},
+        },
+    ],
+}
+
+
+def report_island(notes: Path, change: dict[str, Any] | None = None) -> None:
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    write_island(notes, "base", BASE)
+    write_island(notes, "pi", REPORT | (change or {}))
+
+
+def test_old_format_still_valid(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(notes, "pi", FULL | {"sources": ["w:alpha-2024"]})
+    write(notes, "islands/pi/answer.md", LABELS + "Answer [@w:alpha-2024].\n")
+    status, _, err = check_lines(cli)
+    assert status == 0, err
+    island = IslandRepository(notes).load("pi")
+    assert island.as_of is None
+    assert island.builds_on == []
+    assert island.claims == []
+    assert island.revisions == []
+    assert not {"as_of", "builds-on", "claims", "revisions"} & set(
+        island_data(notes, "pi")
+    )
+    assert valid(FULL, schema(), schema())
+    view = json.loads(cli("island", "show", "pi", "--json")[1])
+    assert view["island"]["as_of"] is None
+    assert view["island"]["claims"] == []
+
+
+def test_new_fields_are_read_and_match_the_schema(
+    cli: Run, notes: Path
+) -> None:
+    report_island(notes)
+    assert valid(REPORT, schema(), schema())
+    island = IslandRepository(notes).load("pi")
+    assert island.as_of == "2026-12-20"
+    assert island.builds_on == ["base"]
+    assert [c.id for c in island.claims] == ["c1", "c2"]
+    assert island.claims[0].evidence[0].page == 2
+    assert island.claims[0].evidence[1].stance == "against"
+    assert island.revisions[1].removed[0].id == "v:old-2020@published"
+    assert island.revisions[1].claims["withdrawn"] == ["c0"]
+    # Saving keeps every new field.
+    IslandRepository(notes).save(island)
+    assert island_data(notes, "pi")["claims"] == REPORT["claims"]
+    assert island_data(notes, "pi")["builds-on"] == ["base"]
+    status, _, err = check_lines(cli)
+    assert status == 0, err
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"as_of": "yesterday"}, "as_of: must be a date"),
+        ({"builds-on": "base"}, "builds-on: must be a list"),
+        ({"builds-on": ["Bad Code"]}, "builds-on[0]: must be a short code"),
+        ({"builds-on": ["a", "a"]}, "builds-on[1]: 'a' is listed more than"),
+        ({"builds-on": ["pi"]}, "builds-on[0]: an island cannot build on"),
+        ({"claims": {}}, "claims: must be a list"),
+        (
+            {"claims": [{"id": "c1", "text": "T", "status": "maybe"}]},
+            "claims[0].status: 'maybe' is not one of supported, contested, "
+            "open",
+        ),
+        (
+            {"claims": [{"id": "C 1", "text": "T", "status": "open"}]},
+            "claims[0].id: must be a lower-case claim ID",
+        ),
+        (
+            {"claims": [{"id": "c1", "status": "open"}]},
+            "claims[0].text: must be a non-empty string",
+        ),
+        (
+            {"claims": [{"id": "c1", "text": "T", "status": "open", "x": 1}]},
+            "claims[0]: unknown fields x",
+        ),
+        (
+            {"claims": [{"id": "c1", "text": "T", "status": "open"}] * 2},
+            "claims[1].id: 'c1' is used more than once",
+        ),
+        (
+            {
+                "claims": [
+                    {
+                        "id": "c1",
+                        "text": "T",
+                        "status": "open",
+                        "evidence": [{"id": "w:a", "stance": "for"}],
+                    }
+                ]
+            },
+            "claims[0].evidence[0].id: must be a version ID",
+        ),
+        (
+            {
+                "claims": [
+                    {
+                        "id": "c1",
+                        "text": "T",
+                        "status": "open",
+                        "evidence": [{"id": "v:a@b", "stance": "maybe"}],
+                    }
+                ]
+            },
+            "claims[0].evidence[0].stance: 'maybe' is not one of for, against",
+        ),
+        (
+            {
+                "claims": [
+                    {
+                        "id": "c1",
+                        "text": "T",
+                        "status": "open",
+                        "evidence": [
+                            {"id": "v:a@b", "stance": "for", "page": 0}
+                        ],
+                    }
+                ]
+            },
+            "claims[0].evidence[0].page: must be a page number",
+        ),
+        ({"revisions": [{"added": []}]}, "revisions[0].date: must be a date"),
+        (
+            {
+                "revisions": [
+                    {"date": "2026-12-01", "claims": {"added": ["X Y"]}}
+                ]
+            },
+            "revisions[0].claims.added[0]: must be a lower-case claim ID",
+        ),
+        (
+            {"revisions": [{"date": "2026-12-01", "claims": {"gone": []}}]},
+            "revisions[0].claims: unknown fields gone",
+        ),
+        (
+            {"revisions": [{"date": "2026-12-01", "added": [{"id": "w:a"}]}]},
+            "revisions[0].added[0].id: must be a version ID",
+        ),
+    ],
+)
+def test_parser_and_schema_refuse_bad_new_fields(
+    change: dict[str, Any], problem: str
+) -> None:
+    data = BASE | change
+    # The schema cannot say "no duplicates" or "not itself"; the parser does.
+    semantic = ("is listed more than", "cannot build on", "used more than")
+    if not any(word in problem for word in semantic):
+        assert not valid(data, schema(), schema())
+    with pytest.raises(IslandError) as raised:
+        parse_island(yaml.safe_dump(data), "pi")
+    assert any(problem in p for p in raised.value.problems), (
+        raised.value.problems
+    )
+
+
+def test_claim_status_values_are_the_three_in_the_adr() -> None:
+    for value in ("supported", "contested", "open"):
+        claim = {"id": "c1", "text": "T", "status": value}
+        assert valid(BASE | {"claims": [claim]}, schema(), schema())
+        parse_island(yaml.safe_dump(BASE | {"claims": [claim]}), "pi")
+
+
+def test_evidence_with_missing_version_is_refused(
+    cli: Run, notes: Path
+) -> None:
+    report_island(notes)
+    claim = dict(CLAIMS[1])
+    claim["evidence"] = [{"id": "v:alpha-2024@preprint", "stance": "for"}]
+    write_island(notes, "pi", REPORT | {"claims": [CLAIMS[0], claim]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/island.yaml: claims[1].evidence[0]: "
+        "'v:alpha-2024@preprint' has no source card version; add the "
+        "version or remove the evidence." in err
+    )
+
+
+def test_evidence_with_missing_card_is_refused(cli: Run, notes: Path) -> None:
+    report_island(notes)
+    claim = dict(CLAIMS[1])
+    claim["evidence"] = [{"id": "v:ghost-2024@published", "stance": "for"}]
+    write_island(notes, "pi", REPORT | {"claims": [claim]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert any(
+        "claims[0].evidence[0]: 'v:ghost-2024@published'" in e for e in err
+    )
+
+
+def test_evidence_page_past_the_last_page_is_refused(
+    cli: Run, notes: Path, store: ContentStore
+) -> None:
+    digest = store.put_bytes(PDF, level="personal").address
+    save_cards(notes, make_card("alpha-2024", digest=digest))
+    assert cli("extract", "w:alpha-2024")[0] == 0
+
+    def claim(page: int) -> dict[str, Any]:
+        return {
+            "id": "c1",
+            "text": "T",
+            "status": "open",
+            "evidence": [
+                {"id": "v:alpha-2024@published", "page": page, "stance": "for"}
+            ],
+        }
+
+    write_island(notes, "pi", BASE | {"claims": [claim(3)]})
+    assert cli("check")[0] == 0
+    write_island(notes, "pi", BASE | {"claims": [claim(4)]})
+    status, _, err = cli("check")[0], None, cli("check")[2]
+    assert status == 1
+    assert (
+        "islands/pi/island.yaml: claims[0].evidence[0]: page 4 is past the "
+        "last page 3 of 'v:alpha-2024@published'" in err
+    )
+
+
+def test_revision_added_evidence_must_exist(cli: Run, notes: Path) -> None:
+    report_island(notes)
+    revision = {
+        "date": "2026-12-01",
+        "added": [{"id": "v:alpha-2024@nope"}],
+    }
+    write_island(notes, "pi", REPORT | {"revisions": [revision]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert any("revisions[0].added[0]: 'v:alpha-2024@nope'" in e for e in err)
+
+
+def test_builds_on_missing_island_is_refused(cli: Run, notes: Path) -> None:
+    report_island(notes, {"builds-on": ["nowhere"]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/island.yaml: builds-on[0]: island 'nowhere' does not "
+        "exist; build on an existing island or remove it." in err
+    )
+
+
+def test_builds_on_cycle_rejected(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(notes, "a", BASE | {"builds-on": ["b"]})
+    write_island(notes, "b", BASE | {"builds-on": ["c"]})
+    write_island(notes, "c", BASE | {"builds-on": ["a"]})
+    write_island(notes, "d", BASE | {"builds-on": ["a"]})
+    status, _, err = check_lines(cli)
+    assert status == 1
+    cycles = [line for line in err if "cycle" in line]
+    assert cycles == [
+        "  islands/a/island.yaml: builds-on: islands build on each other in "
+        "a cycle: a -> b -> c -> a; remove one builds-on entry."
+    ]
+
+
+def test_builds_on_chain_without_a_cycle_passes(cli: Run, notes: Path) -> None:
+    write_island(notes, "a", BASE)
+    write_island(notes, "b", BASE | {"builds-on": ["a"]})
+    write_island(notes, "c", BASE | {"builds-on": ["a", "b"]})
+    status, _, err = check_lines(cli)
+    assert status == 0, err
+
+
+def test_duplicate_claim_ids_are_refused_on_load(notes: Path) -> None:
+    claim = {"id": "c1", "text": "T", "status": "open"}
+    with pytest.raises(IslandError) as raised:
+        parse_island(yaml.safe_dump(BASE | {"claims": [claim, claim]}), "pi")
+    assert any(
+        "'c1' is used more than once" in p for p in raised.value.problems
+    )
+
+
+def test_island_show_json_has_the_new_fields(cli: Run, notes: Path) -> None:
+    report_island(notes)
+    status, out, err = cli("island", "show", "pi", "--json", "--skip-store")
+    assert status == 0, err
+    header = json.loads(out)["island"]
+    assert header["as_of"] == "2026-12-20"
+    assert header["builds_on"] == ["base"]
+    assert header["claims"][0] == {
+        "id": "c1",
+        "text": "Injection works through retrieved text.",
+        "status": "supported",
+        "evidence": [
+            {"id": "v:alpha-2024@published", "page": 2, "stance": "for"},
+            {"id": "v:beta-2024@published", "page": None, "stance": "against"},
+        ],
+    }
+    assert header["revisions"][1]["date"] == "2026-12-20"
+    assert header["revisions"][1]["claims"] == {
+        "added": ["c2"],
+        "changed": ["c1"],
+        "withdrawn": ["c0"],
+    }
+    assert header["revisions"][0]["removed"] == []
+
+
+def test_island_show_text_prints_the_new_fields(cli: Run, notes: Path) -> None:
+    report_island(notes)
+    status, out, _ = cli("island", "show", "pi", "--skip-store")
+    assert status == 0
+    assert "as of: 2026-12-20" in out
+    assert "builds on: base" in out
+    assert "  c1  supported  Injection works through retrieved text." in out
+    assert "revisions: 2" in out
+
+
+def test_readme_documents_the_new_island_fields() -> None:
+    text = README.read_text(encoding="utf-8")
+    for word in ("as_of", "revisions", "claims", "builds-on", "supported"):
+        assert word in text
+
+
+# #139: notes stay in notes/ and the island lists them under `notes:`.
+
+
+def note_island(**extra: object) -> dict[str, Any]:
+    return BASE | {"sources": ["w:alpha-2024"]} | extra
+
+
+def test_notes_field_is_read_written_and_matches_the_schema(
+    cli: Run, notes: Path
+) -> None:
+    data = note_island(notes=["notes/a.md", "projects/b.md"])
+    assert valid(data, schema(), schema())
+    island = parse_island(yaml.safe_dump(data), "pi")
+    assert island.notes == ["notes/a.md", "projects/b.md"]
+    write_island(notes, "pi", data)
+    assert island_data(notes, "pi")["notes"] == ["notes/a.md", "projects/b.md"]
+    assert not valid(note_island(notes=["islands/pi/a.md"]), schema(), schema())
+
+
+def test_duplicate_listed_note_is_refused() -> None:
+    data = note_island(notes=["notes/a.md", "notes/a.md"])
+    with pytest.raises(IslandError) as raised:
+        parse_island(yaml.safe_dump(data), "pi")
+    assert any(
+        "notes[1]: 'notes/a.md' is listed twice" in p
+        for p in raised.value.problems
+    )
+
+
+def test_old_island_without_notes_field_still_valid() -> None:
+    island = parse_island(yaml.safe_dump(note_island()), "pi")
+    assert island.notes == []
+
+
+def test_check_refuses_a_listed_note_that_does_not_exist(
+    cli: Run, notes: Path
+) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write(notes, "notes/here.md", LABELS + "Claim [@w:alpha-2024].\n")
+    write_island(
+        notes, "pi", note_island(notes=["notes/here.md", "notes/gone.md"])
+    )
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/island.yaml: notes[1]: note 'notes/gone.md' does not "
+        "exist"
+    ) in err
+    assert not any("notes[0]" in line for line in err)
+
+
+def test_check_passes_when_listed_notes_exist(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"))
+    write(notes, "notes/a.md", LABELS + "Claim [@w:alpha-2024].\n")
+    write(notes, "projects/b.md", LABELS + "Claim [@w:alpha-2024].\n")
+    write_island(
+        notes, "pi", note_island(notes=["notes/a.md", "projects/b.md"])
+    )
+    status, out, err = check_lines(cli)
+    assert (status, err) == (0, [])
+    assert out[1] == "OK: Checked 1 source card, 2 notes, and 1 island."
+
+
+def test_notes_field_keeps_citations(cli: Run, notes: Path) -> None:
+    """Moving a note out of the island folder keeps what the island shows."""
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    text = LABELS + "Claim [@w:alpha-2024, p.2].\n\nPlain.\n"
+    data = note_island(sources=["w:alpha-2024", "w:beta-2024"])
+    write_island(notes, "pi", data)
+    write(notes, "islands/pi/a.md", text)
+    before = cli("island", "show", "pi", "--skip-store", "--json")
+    assert before[0] == 0
+    assert cli("layout")[0] == 0
+    layout_before = json.loads(cli("layout")[1])
+
+    (notes / "islands/pi/a.md").unlink()
+    write(notes, "notes/a.md", text)
+    write_island(notes, "pi", data | {"notes": ["notes/a.md"]})
+    after = cli("island", "show", "pi", "--skip-store", "--json")
+    assert after[0] == 0
+    first = json.loads(before[1])
+    second = json.loads(after[1])
+    assert second["progress"] == first["progress"]
+    assert [c["id"] for c in second["cards"]] == [
+        c["id"] for c in first["cards"]
+    ]
+    assert second["progress"]["cited"] == 1
+    assert second["citations"][0]["note"] == "notes/a.md"
+    assert json.loads(cli("layout")[1]) == layout_before
+    status, _, err = check_lines(cli)
+    assert (status, err) == (0, [])
+
+
+def test_two_islands_cite_one_note(cli: Run, notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    write(
+        notes,
+        "notes/shared.md",
+        LABELS + "Both [@w:alpha-2024].\n\nOnly one [@w:beta-2024].\n",
+    )
+    write_island(
+        notes,
+        "one",
+        note_island(sources=["w:alpha-2024"], notes=["notes/shared.md"]),
+    )
+    write_island(
+        notes,
+        "two",
+        note_island(
+            sources=["w:alpha-2024", "w:beta-2024"], notes=["notes/shared.md"]
+        ),
+    )
+    write_island(notes, "three", note_island(sources=["w:alpha-2024"]))
+    for code, cited in (("one", 1), ("two", 2), ("three", 0)):
+        status, out, err = cli("island", "show", code, "--skip-store", "--json")
+        assert status == 0, err
+        view = json.loads(out)
+        assert view["progress"]["cited"] == cited
+        assert view["progress"]["notes"] == (0 if code == "three" else 1)
+    layout = json.loads(cli("layout")[1])
+    counts = {
+        i["code"]: {h["id"]: h["citing_notes"] for h in i["houses"]}
+        for i in layout["islands"]
+    }
+    assert counts["one"]["w:alpha-2024"] == 1
+    assert counts["two"] == {"w:alpha-2024": 1, "w:beta-2024": 1}
+    assert counts["three"]["w:alpha-2024"] == 0
+    status, _, err = check_lines(cli)
+    assert (status, err) == (0, [])
+
+
+def test_legacy_location_warns(cli: Run, notes: Path) -> None:
+    """A note in the island folder is read and draws a warning."""
+    save_cards(notes, make_card("alpha-2024"))
+    write_island(notes, "pi", note_island())
+    write(notes, "islands/pi/a.md", LABELS + "Claim [@w:alpha-2024].\n")
+    status, out, err = check_lines(cli)
+    assert status == 0
+    assert err == [
+        "WARNING: islands/pi/a.md: note is inside the island folder; move it "
+        "to 'notes/' and list it under 'notes:' in "
+        "islands/pi/island.yaml. This location is read for one more version."
+    ]
+    status, out, _ = cli("island", "show", "pi", "--skip-store", "--json")
+    view = json.loads(out)
+    assert view["progress"]["notes"] == 1
+    assert view["progress"]["cited"] == 1
+
+
+def test_legacy_note_is_still_checked_like_a_note(
+    cli: Run, notes: Path
+) -> None:
+    write_island(notes, "pi", note_island())
+    write(notes, "islands/pi/a.md", LABELS + "Claim [@w:missing-2024].\n")
+    status, _, err = check_lines(cli)
+    assert status == 1
+    assert (
+        "  islands/pi/a.md:5: 'w:missing-2024' has no source card or version"
+        in err
+    )
+
+
+def test_conclusion_new_form_is_repository_relative(
+    cli: Run, notes: Path
+) -> None:
+    write(notes, "notes/answer.md", LABELS + "Answer.\n")
+    write_island(
+        notes,
+        "pi",
+        note_island(status="concluded", conclusion="notes/answer.md"),
+    )
+    save_cards(notes, make_card("alpha-2024"))
+    status, _, err = check_lines(cli)
+    assert (status, err) == (0, [])
+    status, out, _ = cli("island", "show", "pi", "--skip-store", "--json")
+    assert json.loads(out)["island"]["conclusion"] == "notes/answer.md"
+
+
+def test_conclusion_old_form_is_read_and_warns(cli: Run, notes: Path) -> None:
+    write(notes, "islands/pi/answer.md", LABELS + "Answer.\n")
+    write_island(
+        notes, "pi", note_island(status="concluded", conclusion="answer.md")
+    )
+    save_cards(notes, make_card("alpha-2024"))
+    status, _, err = check_lines(cli)
+    assert status == 0
+    assert (
+        "WARNING: islands/pi/island.yaml: conclusion: 'answer.md' is "
+        "relative to the island folder; write 'islands/pi/answer.md', "
+        "relative to the notes repository. The old form is read for one "
+        "more version."
+    ) in err
+    status, out, _ = cli("island", "show", "pi", "--skip-store", "--json")
+    assert json.loads(out)["island"]["conclusion"] == "islands/pi/answer.md"
+
+
+def test_conclude_accepts_the_old_form_and_stores_the_new_one(
+    cli: Run, notes: Path
+) -> None:
+    write_island(notes, "pi", BASE)
+    write(notes, "islands/pi/answer.md", LABELS + "Answer.\n")
+    status, _, err = cli("island", "conclude", "pi", "answer.md")
+    assert status == 0, err
+    assert island_data(notes, "pi")["conclusion"] == "islands/pi/answer.md"
+
+
+def test_readme_documents_the_notes_field() -> None:
+    text = README.read_text(encoding="utf-8")
+    assert "`notes`" in text
+    assert "notes: [" in text
+    assert "過渡期" in text
+
+
+# #142: island commands to revise, claim, and build on islands.
+
+HEADER = "workspace: solo\n"
+ALPHA = "v:alpha-2024@published"
+BETA = "v:beta-2024@published"
+
+
+def command_island(notes: Path) -> None:
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    write_island(notes, "pi", BASE)
+
+
+def tree(notes: Path) -> dict[str, bytes]:
+    return {
+        str(p.relative_to(notes)): p.read_bytes()
+        for p in sorted(notes.rglob("*"))
+        if p.is_file()
+    }
+
+
+def test_revise_adds_a_revision_and_updates_as_of(
+    cli: Run, notes: Path
+) -> None:
+    command_island(notes)
+    status, out, err = cli(
+        "island", "revise", "pi", "--add", f"{ALPHA}#2", "--remove", BETA
+    )
+    assert status == 0, err
+    assert out == HEADER + (
+        "OK: Recorded a revision of island 'pi' dated 2026-12-09; it is "
+        "now as of 2026-12-09.\n"
+    )
+    data = island_data(notes, "pi")
+    assert data["as_of"] == "2026-12-09"
+    assert data["revisions"] == [
+        {
+            "date": "2026-12-09",
+            "added": [{"id": ALPHA, "page": 2}],
+            "removed": [{"id": BETA}],
+        }
+    ]
+
+
+def test_revise_needs_evidence_and_writes_nothing(
+    cli: Run, notes: Path
+) -> None:
+    command_island(notes)
+    before = tree(notes)
+    status, out, err = cli("island", "revise", "pi")
+    assert (status, out) == (1, HEADER)
+    assert "no evidence was given" in err
+    assert tree(notes) == before
+
+
+def test_revise_json(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    status, out, _ = cli("island", "revise", "pi", "--add", ALPHA, "--json")
+    assert status == 0
+    document = json.loads(out)
+    assert document["schema"] == 1
+    assert document["code"] == "pi"
+    assert document["action"] == "revise"
+    assert document["changed"] is True
+    assert document["as_of"] == "2026-12-09"
+    assert document["revisions"] == 1
+
+
+def test_claim_add_set_and_check_passes(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    status, out, err = cli(
+        "island",
+        "claim",
+        "add",
+        "pi",
+        "c1",
+        "--text",
+        "Injection works through retrieved text.",
+        "--status",
+        "supported",
+        "--for",
+        f"{ALPHA}#2",
+        "--against",
+        BETA,
+    )
+    assert status == 0, err
+    assert out == HEADER + "OK: Added claim 'c1' to island 'pi'.\n"
+    status, out, err = cli(
+        "island", "claim", "set", "pi", "c1", "--status", "contested"
+    )
+    assert status == 0, err
+    assert out == HEADER + "OK: Changed claim 'c1' of island 'pi'.\n"
+    data = island_data(notes, "pi")
+    assert data["claims"] == [
+        {
+            "id": "c1",
+            "text": "Injection works through retrieved text.",
+            "status": "contested",
+            "evidence": [
+                {"id": ALPHA, "page": 2, "stance": "for"},
+                {"id": BETA, "stance": "against"},
+            ],
+        }
+    ]
+    # One revision for the day logs both changes by claim ID.
+    assert data["revisions"] == [
+        {
+            "date": "2026-12-09",
+            "claims": {"added": ["c1"], "changed": ["c1"]},
+        }
+    ]
+    assert data["as_of"] == "2026-12-09"
+    status, _, err = check_lines(cli)
+    assert status == 0, err
+
+
+def test_claim_set_changes_text_and_evidence(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    cli("island", "claim", "add", "pi", "c1", "--text", "A.", "--for", ALPHA)
+    status, _, err = cli(
+        "island",
+        "claim",
+        "set",
+        "pi",
+        "c1",
+        "--text",
+        "B.",
+        "--against",
+        ALPHA,
+    )
+    assert status == 0, err
+    claim = island_data(notes, "pi")["claims"][0]
+    assert claim["text"] == "B."
+    assert claim["status"] == "open"
+    assert claim["evidence"] == [{"id": ALPHA, "stance": "against"}]
+
+
+def test_claim_set_needs_a_change_and_a_known_claim(
+    cli: Run, notes: Path
+) -> None:
+    command_island(notes)
+    cli("island", "claim", "add", "pi", "c1", "--text", "A.")
+    before = tree(notes)
+    status, _, err = cli("island", "claim", "set", "pi", "c1")
+    assert status == 1
+    assert "nothing to set" in err
+    status, _, err = cli("island", "claim", "set", "pi", "c9", "--text", "X.")
+    assert status == 1
+    assert "Claim 'c9' was not found on island 'pi'" in err
+    assert tree(notes) == before
+
+
+def test_claim_add_refuses_a_duplicate_id(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    cli("island", "claim", "add", "pi", "c1", "--text", "A.")
+    before = tree(notes)
+    status, _, err = cli("island", "claim", "add", "pi", "c1", "--text", "B.")
+    assert status == 1
+    assert "island 'pi' already has it" in err
+    assert tree(notes) == before
+
+
+def test_retract_logs_withdrawn(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    cli("island", "claim", "add", "pi", "c1", "--text", "A.", "--for", ALPHA)
+    cli("island", "claim", "add", "pi", "c2", "--text", "B.")
+    status, out, err = cli("island", "claim", "retract", "pi", "c1")
+    assert status == 0, err
+    assert out == HEADER + (
+        "OK: Retracted claim 'c1' of island 'pi' and logged it as withdrawn.\n"
+    )
+    data = island_data(notes, "pi")
+    assert [c["id"] for c in data["claims"]] == ["c2"]
+    assert data["revisions"][-1]["claims"]["withdrawn"] == ["c1"]
+    # The log keeps the ID; the status set stays three values.
+    assert data["revisions"][-1]["claims"]["added"] == ["c1", "c2"]
+    assert check_lines(cli)[0] == 0
+    # A withdrawn ID is not reused: the log would mean two claims.
+    status, _, err = cli("island", "claim", "add", "pi", "c1", "--text", "C.")
+    assert status == 1
+    assert "withdrew it earlier" in err
+    assert [c["id"] for c in island_data(notes, "pi")["claims"]] == ["c2"]
+
+
+def test_retract_of_an_unknown_claim_writes_nothing(
+    cli: Run, notes: Path
+) -> None:
+    command_island(notes)
+    before = tree(notes)
+    status, _, err = cli("island", "claim", "retract", "pi", "c1")
+    assert status == 1
+    assert "Claim 'c1' was not found" in err
+    assert tree(notes) == before
+
+
+def test_claim_json(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    status, out, _ = cli(
+        "island", "claim", "add", "pi", "c1", "--text", "A.", "--json"
+    )
+    assert status == 0
+    document = json.loads(out)
+    assert document["action"] == "claim-add"
+    assert document["subject"] == "c1"
+    status, out, _ = cli("island", "claim", "retract", "pi", "c1", "--json")
+    assert json.loads(out)["action"] == "claim-retract"
+
+
+def test_build_on_sets_the_relation(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    write_island(notes, "old", BASE)
+    status, out, err = cli("island", "build-on", "pi", "old")
+    assert status == 0, err
+    assert out == HEADER + "OK: Island 'pi' now builds on 'old'.\n"
+    assert island_data(notes, "pi")["builds-on"] == ["old"]
+    status, out, _ = cli("island", "build-on", "pi", "old")
+    assert status == 0
+    assert out == HEADER + "NOTICE: Island 'pi' already has 'old'.\n"
+    assert island_data(notes, "pi")["builds-on"] == ["old"]
+    status, out, _ = cli("island", "build-on", "pi", "old", "--json")
+    assert json.loads(out)["changed"] is False
+
+
+def test_build_on_cycle_is_rejected_and_writes_nothing(
+    cli: Run, notes: Path
+) -> None:
+    write_island(notes, "a", BASE | {"builds-on": ["b"]})
+    write_island(notes, "b", BASE | {"builds-on": ["c"]})
+    write_island(notes, "c", BASE)
+    before = tree(notes)
+    status, out, err = cli("island", "build-on", "c", "a")
+    assert (status, out) == (1, HEADER)
+    assert "build on each other in a cycle: c -> a -> b -> c" in err
+    assert tree(notes) == before
+    status, _, err = cli("island", "build-on", "c", "c")
+    assert status == 1
+    assert "cannot build on itself" in err
+    assert tree(notes) == before
+
+
+def test_build_on_unknown_island_is_rejected(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    before = tree(notes)
+    status, _, err = cli("island", "build-on", "pi", "nowhere")
+    assert status == 1
+    assert "island 'nowhere' does not exist" in err
+    assert tree(notes) == before
+
+
+def test_new_builds_on(cli: Run, notes: Path) -> None:
+    write_island(notes, "old", BASE)
+    write_island(notes, "older", BASE)
+    status, _, err = cli(
+        "island",
+        "new",
+        "fresh",
+        "--kind",
+        "once",
+        "--question",
+        "Why?",
+        "--builds-on",
+        "old",
+        "--builds-on",
+        "older",
+    )
+    assert status == 0, err
+    assert island_data(notes, "fresh")["builds-on"] == ["old", "older"]
+    assert check_lines(cli)[0] == 0
+
+
+def test_new_builds_on_unknown_island_creates_nothing(
+    cli: Run, notes: Path
+) -> None:
+    before = tree(notes)
+    status, _, err = cli(
+        "island",
+        "new",
+        "fresh",
+        "--kind",
+        "once",
+        "--question",
+        "Why?",
+        "--builds-on",
+        "nowhere",
+    )
+    assert status == 1
+    assert "island 'nowhere' does not exist" in err
+    assert tree(notes) == before
+    assert not (notes / "islands" / "fresh").exists()
+
+
+def test_new_builds_on_cycle_creates_nothing(cli: Run, notes: Path) -> None:
+    # 'a' already names the island that is about to be created.
+    write_island(notes, "a", BASE | {"builds-on": ["fresh"]})
+    before = tree(notes)
+    status, _, err = cli(
+        "island",
+        "new",
+        "fresh",
+        "--kind",
+        "once",
+        "--question",
+        "Why?",
+        "--builds-on",
+        "a",
+    )
+    assert status == 1
+    assert "cycle: fresh -> a -> fresh" in err
+    assert tree(notes) == before
+
+
+def test_new_json(cli: Run, notes: Path) -> None:
+    status, out, _ = cli(
+        "island", "new", "x", "--kind", "once", "--question", "Why?", "--json"
+    )
+    assert status == 0
+    document = json.loads(out)
+    assert (document["code"], document["action"]) == ("x", "new")
+
+
+def test_cite_lists_the_note(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    write(notes, "notes/overview.md", LABELS + "Text.\n")
+    status, out, err = cli("island", "cite", "pi", "notes/overview.md")
+    assert status == 0, err
+    assert (
+        out == HEADER + "OK: Listed note 'notes/overview.md' on island 'pi'.\n"
+    )
+    assert island_data(notes, "pi")["notes"] == ["notes/overview.md"]
+    status, out, _ = cli("island", "cite", "pi", "notes/overview.md")
+    assert out.removeprefix(HEADER).startswith(
+        "NOTICE: Island 'pi' already has"
+    )
+    assert island_data(notes, "pi")["notes"] == ["notes/overview.md"]
+    status, out, _ = cli("island", "cite", "pi", "notes/overview.md", "--json")
+    assert json.loads(out)["changed"] is False
+
+
+@pytest.mark.parametrize(
+    ("note", "message"),
+    [
+        ("notes/missing.md", "note 'notes/missing.md' does not exist"),
+        ("elsewhere/x.md", "under 'notes/' or 'projects/'"),
+        ("notes/x.txt", "under 'notes/' or 'projects/'"),
+    ],
+)
+def test_cite_refuses_a_bad_note_and_writes_nothing(
+    cli: Run, notes: Path, note: str, message: str
+) -> None:
+    command_island(notes)
+    before = tree(notes)
+    status, out, err = cli("island", "cite", "pi", note)
+    assert (status, out) == (1, HEADER)
+    assert message in err
+    assert tree(notes) == before
+
+
+def test_command_validates_before_write(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    before = tree(notes)
+    unknown = "v:ghost-2024@published"
+    for argv in (
+        ["revise", "pi", "--add", unknown],
+        ["claim", "add", "pi", "c1", "--text", "A.", "--for", unknown],
+        ["claim", "add", "pi", "C 1", "--text", "A."],
+    ):
+        status, out, err = cli("island", *argv)
+        assert (status, out) == (1, HEADER)
+        assert "ERROR:" in err
+        assert tree(notes) == before
+    status, _, err = cli("island", "revise", "pi", "--add", unknown)
+    assert (
+        f"islands/pi/island.yaml: revisions[0].added[0]: '{unknown}' has no "
+        "source card version" in err
+    )
+    # An evidence ID that is not a version ID is refused by the parser.
+    with pytest.raises(SystemExit):
+        cli("island", "revise", "pi", "--add", "alpha")
+    assert tree(notes) == before
+    # What the commands do write passes the whole-repository check.
+    assert cli("island", "revise", "pi", "--add", ALPHA)[0] == 0
+    assert check_lines(cli)[0] == 0
+
+
+def test_command_failure_on_an_invalid_island_file_writes_nothing(
+    cli: Run, notes: Path
+) -> None:
+    write_island(notes, "pi", BASE | {"kind": "bogus"})
+    before = tree(notes)
+    status, _, err = cli("island", "cite", "pi", "notes/x.md")
+    assert status == 1
+    assert "Island 'pi' is not valid" in err
+    assert tree(notes) == before
+
+
+def test_commands_refuse_an_archived_island(cli: Run, notes: Path) -> None:
+    command_island(notes)
+    cli("island", "archive", "pi")
+    before = tree(notes)
+    for argv in (
+        ["revise", "pi", "--add", ALPHA],
+        ["claim", "add", "pi", "c1", "--text", "A."],
+        ["build-on", "pi", "pi2"],
+        ["cite", "pi", "notes/x.md"],
+    ):
+        status, _, err = cli("island", *argv)
+        assert status == 1
+        assert "it is archived" in err
+    assert tree(notes) == before
+
+
+def test_empty_island_gets_a_report_from_commands_alone(
+    cli: Run, notes: Path
+) -> None:
+    save_cards(notes, make_card("alpha-2024"), make_card("beta-2024"))
+    assert (
+        cli("island", "new", "base", "--kind", "once", "--question", "Q?")[0]
+        == 0
+    )
+    cli(
+        "island",
+        "new",
+        "pi",
+        "--kind",
+        "once",
+        "--question",
+        "Q?",
+        "--builds-on",
+        "base",
+    )
+    assert cli("island", "revise", "pi", "--add", ALPHA)[0] == 0
+    assert cli("island", "claim", "add", "pi", "c1", "--text", "A.")[0] == 0
+    assert (
+        cli(
+            "island", "claim", "add", "pi", "c2", "--text", "B.", "--for", BETA
+        )[0]
+        == 0
+    )
+    status, _, err = check_lines(cli)
+    assert status == 0, err
+
+
+def test_readme_documents_the_island_report_commands() -> None:
+    text = README.read_text(encoding="utf-8")
+    for usage in (
+        "island revise",
+        "island claim add",
+        "island claim set",
+        "island claim retract",
+        "island build-on",
+        "island cite",
+        "--builds-on",
+        "withdrawn",
     ):
         assert usage in text

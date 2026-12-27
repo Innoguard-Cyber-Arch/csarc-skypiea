@@ -6,13 +6,20 @@ from dataclasses import dataclass
 
 from csarc_skypiea.cards import CardRepository, SourceCard
 from csarc_skypiea.check import STORE_MODES, check
-from csarc_skypiea.commands.base import Command, Context, add_json_option
+from csarc_skypiea.collect import blocked_versions
+from csarc_skypiea.commands.base import (
+    Command,
+    Context,
+    add_json_option,
+    always,
+)
 from csarc_skypiea.config import parse_levels
 from csarc_skypiea.extract import extract_file
 from csarc_skypiea.islands import Island, IslandRepository, island_cards
 from csarc_skypiea.notes import Note, load_notes
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import ContentStore, StoreUnavailableError, open_store
+from csarc_skypiea.topics import TopicsError, TopicTree, load_topics
 
 
 def _readable_stores(ctx: Context) -> list[ContentStore]:
@@ -39,6 +46,9 @@ class CheckResult:
         islands: The number of valid islands checked.
         errors: Each problem, in the order the text output lists them.
         warnings: Each warning, in the order the text output lists them.
+        blocked: Each version fetch could not get, as
+            ``<version ID>: <fetch status>``, from the local state file.
+            This is information only; it never fails the check.
     """
 
     ok: bool
@@ -47,6 +57,7 @@ class CheckResult:
     islands: int
     errors: list[str]
     warnings: list[str]
+    blocked: list[str]
 
 
 def check_result(
@@ -59,6 +70,7 @@ def check_result(
     problems: Sequence[str] = (),
     warn_uncited: bool = False,
     islands: Sequence[Island] = (),
+    topics: TopicTree | None = None,
 ) -> CheckResult:
     """Check cards, notes, islands, citations, labels, and stored files.
 
@@ -73,6 +85,7 @@ def check_result(
         problems=problems,
         warn_uncited=warn_uncited,
         islands=islands,
+        topics=topics,
     )
     return CheckResult(
         ok=report.ok,
@@ -81,6 +94,11 @@ def check_result(
         islands=len(islands),
         errors=list(report.errors),
         warnings=list(report.warnings),
+        blocked=[
+            f"{v.id}: {v.fetch_status}"
+            for c in cards
+            for v in blocked_versions(c)
+        ],
     )
 
 
@@ -127,6 +145,12 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
     cards, card_problems = CardRepository(ctx.notes).load_valid()
     notes, note_problems = load_notes(ctx.notes)
     islands, island_problems = IslandRepository(ctx.notes).load_valid()
+    topics: TopicTree | None = None
+    topic_problems: list[str] = []
+    try:
+        topics = load_topics(ctx.notes)
+    except TopicsError as error:
+        topic_problems = list(error.problems)
     stores = [] if args.store_check == "skip" else _readable_stores(ctx)
     result = check_result(
         cards,
@@ -134,15 +158,23 @@ def run_check(ctx: Context, args: argparse.Namespace) -> int:
         ctx.workspace.classification,
         stores,
         store_mode=args.store_check,
-        problems=[*card_problems, *note_problems, *island_problems],
+        problems=[
+            *card_problems,
+            *note_problems,
+            *island_problems,
+            *topic_problems,
+        ],
         warn_uncited=args.warn_uncited,
         islands=islands,
+        topics=topics,
     )
     if args.json:
         ctx.json(result)
         return 0 if result.ok else 1
     for warning in result.warnings:
         ctx.err(f"WARNING: {warning}.")
+    for blocked in result.blocked:
+        ctx.out(f"NOTICE: Fetch could not get version {blocked}.")
     if result.ok:
         card_noun = "source card" if result.cards == 1 else "source cards"
         note_noun = "note" if result.notes == 1 else "notes"
@@ -327,6 +359,7 @@ CHECK = Command(
     "check notes against sources and stores",
     configure_check,
     run_check,
+    reads_mounted=lambda args: True,
 )
 INVENTORY = Command(
     "inventory",
@@ -339,4 +372,5 @@ EXTRACT = Command(
     "extract the full text of stored PDFs",
     configure_extract,
     run_extract,
+    writes=always,
 )

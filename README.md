@@ -34,6 +34,39 @@ csarc-skypiea store verify sha256:<hex>
 - 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
 - `store put` 只寫到 `primary = true` 的 store。
 
+### 掛載多個工作區
+
+工作區可以用 `path` 指向本機資料夾（不要求是 git repo，個人資料夾也可以）；指令讀筆記時用這個資料夾，除非另外給 `--notes`。`default_workspaces` 列出一組預設一起掛載的工作區；它和 `default_workspace` 不能同時設定，同時設定是設定錯誤，不猜。只用 `default_workspace` 的舊設定行為不變。
+
+```toml
+default_workspaces = ["me", "team"]
+
+[workspaces.me]
+classification = ["public", "private"]
+path = "~/research"
+
+[workspaces.team]
+classification = ["public", "internal"]
+path = "~/work/team-notes"
+```
+
+```bash
+csarc-skypiea island list                                    # 掛載 default_workspaces
+csarc-skypiea --workspace me --workspace team island list    # 重複的 --workspace
+csarc-skypiea --workspace me island list                     # 只掛載一個
+```
+
+- 掛載多個工作區時，第一行是 `workspaces: me, team`，`island list` 與 `check` 的每一行輸出都以 `[<工作區>] ` 開頭，標明來自哪個工作區。加 `--json` 時輸出一份 JSON：`{"schema": 1, "workspaces": [...]}`，每個工作區一份文件，各有自己的 `workspace`。只掛載一個工作區時，輸出與以前位元組相同。
+- 掛載多個工作區時，每個工作區都要有 `path`，也不能用 `--notes`。
+- 掛載多個工作區時，寫入類指令一定要用 `--target <工作區>` 指定寫到哪一個，沒有指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。寫入類指令是：`store put`、`store mirror`、`intake`、`fetch`、`mark-manual`、`scan`、`extract`、`rag-manifest`，以及 `island` 的 `new`、`add`、`review`、`conclude`、`archive`、`reopen`、`revise`、`claim add|set|retract`、`build-on`、`cite`。
+- `--target` 必須是已掛載的工作區之一，之後指令只作用在那一個工作區（第一行是 `workspace: <名稱>`）。其他不支援掛載多個工作區的讀取類指令也一樣要用 `--target`；只掛載一個工作區時，不需要也不改變輸出。
+
+```bash
+csarc-skypiea island new pi --kind once --question "..." --target me
+```
+- 掛載只代表一起看。不同工作區之間的交換仍然受各自的政策限制，預設拒絕；掛載不放寬任何政策，也沒有新的政策欄位。
+- 工作區之間的引用不在範圍內；每個工作區各自被檢查。
+
 ### S3 相容的 store
 
 `kind = "s3"` 的 store 放在 S3 相容的服務，例如 Cloudflare R2、MinIO。物件的鍵和本機 store 一樣（`blobs/sha256/...`、`derived/...`），用 path-style 網址和 AWS Signature Version 4 簽章，不需要 AWS SDK。
@@ -93,7 +126,9 @@ csarc-skypiea scan ~/Downloads/papers
 - `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
 - `intake` 接受 DOI、arXiv ID 或 URL，從 arXiv 和 OpenAlex 補書目。DOI、arXiv ID（不含版本號）、OpenAlex ID 或 URL 相同時，更新同一張卡，不另建；只有標題相同時不合併，在卡上記 `possible_duplicates` 並發出警告。沒給 `--level`、`--tlp` 時，卡標成工作區最高等級和 `TLP:RED`。
 - `fetch` 依正式版、接受稿、預印本的順序找開放取用的 PDF，確認檔頭是 PDF 後寫進 primary store，並把 sha256 記在該版本。都找不到時，狀態改成「待人工下載」（`manual-download`）；連線失敗時狀態不變，之後再跑一次。
-- 某個版本的 PDF 連結被伺服器拒絕時，`fetch` 在那個版本記 `fetch_status`，即使後來改存了其他版本也一樣：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；其他錯誤是 `not-found`。例如正式版回 403、改存預印本時，卡上看得出正式版被擋。那個版本之後存進檔案，`fetch_status` 就清掉。舊卡沒有這個欄位，照常讀取。
+- `fetch --missing` 對狀態是 `downloaded` 的卡，補回本機 store 缺少的檔案：依卡上記的來源網址重新下載，sha256 和卡上記錄相同才寫入；不同就不寫入、回報不一致。沒有來源網址的檔案列出原因，不重試。有任何一個檔案沒補齊時結束碼是 1。
+- 某個版本的 PDF 連結被伺服器拒絕時，`fetch` 把 `fetch_status` 記在本機狀態檔（`~/.local/state/csarc-skypiea/blocked/`），不寫進卡，重試也不會改動受版本控制的內容：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；其他錯誤是 `not-found`。`queue`、GUI 與 `check` 讀這個狀態檔（`check` 只多印一行 NOTICE，JSON 多一個 `blocked` 欄位，不影響結束碼）；`check` 不依賴它，狀態檔遺失時重跑 `fetch` 就會重建。那個版本之後存進檔案，狀態就清掉。舊卡上已有的 `fetch_status` 照常讀取，下次存卡時移到狀態檔。
+- 重抓同一版本得到不同 sha256 時，`fetch` 回報舊值與新值、結束碼 1，不改卡也不寫入 store；確認檔案沒問題後加 `--accept-new-hash`，新檔案取代舊紀錄，並在該檔案紀錄的 `note` 留一行說明（含舊 hash），可在 PR 審查看見。
 - `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。已經存了其他版本、但有版本記了 `fetch_status` 的作品，另列在 `blocked-version` 一組，建議檔名是 `<短碼>@<版本標記>.pdf`，`scan` 會把檔案存到那個版本。
 - 待人工下載的卡用 `manual_reason` 記原因，`manual_note` 記自由文字說明。原因只有四種：`paywall`（需要付費）、`login-required`（要登入或機構帳號）、`not-found`（找不到任何版本）、`fetch-blocked`（網站擋自動下載，人可以手動拿）。`fetch` 依結果自動填：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；完全沒有開放版本、但有 DOI 是 `paywall`；其他是 `not-found`。已經有原因的卡不會被覆蓋。
 - `mark-manual <作品 ID> --reason paywall --note "..."` 由人設定或修改原因。檔案存進 store 後，原因和說明會清掉。
@@ -103,7 +138,7 @@ csarc-skypiea scan ~/Downloads/papers
 
 ## 檢查與全文
 
-筆記放在筆記 repo 的 `notes/`、`projects/` 或研究島的資料夾 `islands/<島代號>/`，是 Markdown。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
+筆記放在筆記 repo 的 `notes/` 或 `projects/`，是 Markdown。島用自己的 `notes:` 欄位列出要引用的筆記；放在島資料夾 `islands/<島代號>/` 的舊位置在過渡期仍可讀，見下面的「島」。分級寫在開頭的 YAML front matter（`classification`、`tlp`）；沒標的筆記當成工作區最高等級加 `TLP:RED`。引用寫成 `[@w:<短碼>, p.12]` 或 `[@v:<短碼>@<版本標記>, pp. 3-5]`，同一個括號可以用 `;` 放好幾個。頁碼是 PDF 的頁序（從 1 開始，對應 `extract` 的 `page-0001.txt`），不是印刷頁碼。
 
 ```bash
 csarc-skypiea check
@@ -158,6 +193,7 @@ csarc-skypiea check --store-check skip --levels public,personal,private,secret -
 - `<版本>` 用含 `--levels` 的版本，也就是 v0.2.0 之後的版本；actions 照慣例固定在完整的 commit SHA。
 - `inventory` 列出每個來源的狀態、分級、版本數，以及檔案有幾個在 store 裡。
 - `extract` 把已存的 PDF 全文抽到 `derived/<雜湊>/text/`，一頁一個檔案（`page-0001.txt`），`provenance.json` 記錄工具和版本。抽取用 pypdf（BSD-3-Clause），放在選配的 `pdf` extra：`uv sync --extra pdf`，或安裝 `csarc-skypiea[pdf]`。
+- `text <卡 ID 或版本 ID> <頁碼>` 印出 `extract` 抽出的頁面文字；頁碼可寫 `3`，或範圍 `3-5`（頁序，從 1 開始）。檔案只依卡上記錄的雜湊定位，只讀目前工作區的 store。頁碼超出或尚未抽取時，訊息會指出該怎麼做（先跑 `extract`）。加 `--json` 輸出每頁的 `page` 與 `text`。
 
 ## 研究島
 
@@ -180,8 +216,24 @@ csarc-skypiea queue --island prompt-injection
 - `island new` 建立資料夾和 `island.yaml`，狀態是 `active`。`--kind once` 是一次性的問題，`--kind long` 是長期追蹤的主題；長期島的檢視週期預設 30 天，`--review-every` 可以改。`--title` 沒給時，島名就是島代號。
 - `island add` 把卡加進 `sources`，卡可以寫作品 ID 或短碼。`--topic` 指定卡在這座島上的主題路徑，用 `/` 分層，例如 `attacks/injection`；已經在島上的卡加 `--topic` 會換主題。有一張卡找不到時，整批都不寫。
 - `island review` 只用在長期島，把 `last_reviewed` 改成今天。超過 `review_every` 天沒有檢視的島，`island list` 和 `island show` 會標 `review due`。
-- `island conclude <島代號> <結論筆記>` 把島標成 `concluded`，結論筆記的路徑相對於島的資料夾，必須是已經存在的 `.md`。結案的島還在，仍然列得出來。
+- `island conclude <島代號> <結論筆記>` 把島標成 `concluded`，結論筆記的路徑相對於筆記 repo 的根目錄（例如 `notes/answer.md`），必須是已經存在的 `.md`；舊的寫法（相對於島的資料夾）過渡期仍收，寫入時換成新寫法。結案的島還在，仍然列得出來。
 - `island archive` 把島標成 `archived`。封存的島不出現在 `island list` 和 `queue` 的預設輸出；只在封存島上的卡，`queue` 也不列，加 `--all` 才列出。資料夾不搬、不刪，筆記的連結不會斷。`island reopen` 把結案或封存的島改回 `active`。沒有刪島的指令：要刪就用 git 刪資料夾，在 PR 裡審。
+- 報告類指令用指令改 `island.yaml`，不用手改 YAML。每一個都在寫入前先在記憶體裡驗證：島檔能解析、`evidence` 引用的卡版本存在、`notes:` 列出的筆記存在、`builds-on` 指向存在的島且不成環（不是整個 repo 的 `check`，也不查頁數）。驗證失敗就什麼都不寫，錯誤列出每個問題。封存的島不收這些指令。加 `--json` 時印成一份 JSON：`code`、`action`、`changed`、`subject`、`as_of`、`revisions`。
+- `island revise <島代號> --add <版本>[#頁] --remove <版本>[#頁]` 在今天的修訂紀錄記增加與移除的證據，並把 `as_of` 改成今天。同一天的修訂合成一筆。版本寫成 `v:<短碼>@<版本標記>`，`#2` 表示第 2 頁；至少要給一個 `--add` 或 `--remove`。立場的變化記在主張的 id 上（見下），不另寫摘要。
+- `island claim add <島代號> <主張id> --text <一句話> [--status supported|contested|open] [--for <版本>[#頁]] [--against <版本>[#頁]]` 新增主張，`--status` 預設 `open`，修訂紀錄自動記 `added`。`island claim set` 改 `--text`、`--status`，或用 `--for`、`--against` 加證據（同一個版本會換成新的頁碼與立場），自動記 `changed`。`island claim retract` 把主張從 `claims:` 拿掉，並在修訂紀錄記 `withdrawn`；沒有第四種狀態，紀錄保留主張 id，所以撤回的 id 不能再用。
+- `island build-on <島代號> <舊島代號>` 把舊島加進 `builds-on`；舊島不存在，或疊建成環時拒絕，並列出環上的島。`island new --builds-on <舊島>`（可重複）建島時就設定。
+- `island cite <島代號> <筆記路徑>` 把筆記加進 `notes:`，路徑相對於筆記 repo，在 `notes/` 或 `projects/` 底下，檔案必須存在。已經列了就只提示。
+
+```bash
+csarc-skypiea island revise pi --add "v:alpha-2024@published#2"
+csarc-skypiea island claim add pi c1 --text "注入經由檢索到的文字進入模型。" --status supported --for "v:alpha-2024@published#2"
+csarc-skypiea island claim set pi c1 --status contested --against "v:beta-2024@published"
+csarc-skypiea island claim retract pi c1
+csarc-skypiea island build-on pi prompt-injection-basics
+csarc-skypiea island new pi2 --kind once --question "..." --builds-on pi
+csarc-skypiea island cite pi notes/injection-overview.md
+```
+
 - `island show` 算出這座島的來源卡、主題、待人工下載的佇列、島上筆記的引用和進度：卡數、已存檔、已抽全文、被島上筆記引用的卡、沒有引用的段落數，長期島另外列檢視週期。這些都是算出來的，不寫回 `island.yaml`。`--skip-store` 不讀 store，已存檔和已抽全文顯示 `not checked`。
 - `inventory --island` 和 `queue --island` 只列這座島的卡。`island list`、`island show` 加 `--json` 時印成一份 JSON，鍵見下面的「JSON 輸出」。
 
@@ -198,11 +250,45 @@ csarc-skypiea queue --island prompt-injection
 | `topics` | 否 | 主題樹，巢狀清單：每一項是主題名稱，或「名稱: 子主題清單」；沒寫時由卡的 `topic` 長出來 |
 | `review_every` | `long` 必填 | 檢視週期，單位是天 |
 | `last_reviewed` | 否 | 上次檢視的日期 |
-| `conclusion` | `concluded` 必填 | 結論筆記，相對於島的資料夾 |
+| `conclusion` | `concluded` 必填 | 結論筆記，相對於筆記 repo 的根目錄；舊的相對於島資料夾的寫法過渡期仍可讀 |
+| `notes` | 否 | 這座島的筆記，`notes/` 或 `projects/` 底下的路徑清單，相對於筆記 repo 的根目錄 |
+| `as_of` | 否 | 報告目前的時間點，`YYYY-MM-DD`（最近一次更新的日期） |
+| `builds-on` | 否 | 這座島疊建在哪些島之上，島代號清單 |
+| `claims` | 否 | 主張清單，每條有 `id`、`text`、`status`、選填的 `evidence` |
+| `revisions` | 否 | 修訂紀錄清單，每次更新一筆 |
+
+`as_of`、`builds-on`、`claims`、`revisions` 和 `notes` 都是選填，沒有它們的舊 `island.yaml` 照樣通過 `check`。島是持續更新的報告，報告正文是立場的主體；`claims` 只是索引。
+
+```yaml
+as_of: "2026-12-20"
+builds-on: [prompt-injection-basics]
+claims:
+  - id: c1
+    text: 注入經由檢索到的文字進入模型。
+    status: supported        # supported、contested、open 三選一，一律人填
+    evidence:
+      - {id: "v:<短碼>@published", page: 2, stance: for}   # stance: for 或 against
+revisions:
+  - date: "2026-12-20"
+    added: [{id: "v:<短碼>@published", page: 2}]           # 增加的證據
+    removed: []                                            # 移除的證據
+    claims: {added: [c1], changed: [], withdrawn: []}      # 主張 id 的變化
+```
+
+筆記欄位 `notes:`：
+
+```yaml
+notes: [notes/injection-overview.md, projects/rag/threat-model.md]
+```
+
+- 筆記留在 `notes/` 或 `projects/`，島只引用；同一份筆記可以被好幾座島列出。`island show` 的筆記數、引用的卡數，和 `layout` 每間房子的引用筆記數，都以 `notes:` 列出的筆記為準。
+- 過渡期（只相容一個版本）：放在島資料夾 `islands/<島代號>/*.md` 的筆記仍照舊讀取、照舊計入，`check` 對每一份發出警告，請搬到 `notes/` 再列進 `notes:`。`conclusion` 舊的寫法（相對於島資料夾，例如 `answer.md`）同樣仍可讀，`check` 提示改成相對於筆記 repo 根目錄的寫法（例如 `notes/answer.md`）。沒有搬移指令，手動搬、用 git 保留歷史，搬移前後各跑一次 `check`。
+- `evidence` 每筆是版本 ID（`v:<短碼>@<版本標記>`），`page` 是 PDF 頁序（從 1 開始，選填），`stance` 在主張裡必填，`for` 或 `against`。
+- `claims` 的 `id` 在島內不能重複，格式是小寫英文字母、數字、`.`、`_`、`-`（最長 64 字元）。`revisions` 用主張 `id` 記新增（`added`）、改狀態（`changed`）和撤回（`withdrawn`）。
 
 - `island.yaml` 的 JSON Schema 在 [`src/csarc_skypiea/schemas/island.schema.json`](src/csarc_skypiea/schemas/island.schema.json)，也隨套件安裝。
-- `check` 一併檢查島，下面這些都是錯誤：`island.yaml` 格式不符、資料夾名稱不是短碼、資料夾裡沒有 `island.yaml`、卡 ID 在 `sources/` 找不到（卡被刪掉或改名時也會抓到）、長期島沒有 `review_every`、結案島沒有 `conclusion` 或結論筆記不存在。卡的主題不在 `topics` 裡時只發出警告。
-- 島資料夾裡的筆記（`islands/<島代號>/*.md`）和 `notes/` 的筆記一樣要過 `check`，分級規則相同，不另設：沒標分級當成最高等級，筆記的等級或 TLP 不能比引用的來源低。`rag-manifest` 也會把它們列進筆記知識庫。
+- `check` 一併檢查島，下面這些都是錯誤：`island.yaml` 格式不符、資料夾名稱不是短碼、資料夾裡沒有 `island.yaml`、卡 ID 在 `sources/` 找不到（卡被刪掉或改名時也會抓到）、長期島沒有 `review_every`、結案島沒有 `conclusion` 或結論筆記不存在、`notes:` 列出的筆記不存在或不在 `notes/`、`projects/` 底下、同一份筆記列了兩次。卡的主題不在 `topics` 裡時只發出警告。新欄位另有這些錯誤：`claims` 的 `status` 不是 `supported`、`contested`、`open`；主張 `id` 在島內重複；`evidence`（和 `revisions` 的 `added`）引用的卡版本不存在；`page` 超過該版本已抽全文的最後一頁（沒抽全文或用 `--store-check skip` 時不查頁數）；`builds-on` 指向不存在的島，或島之間疊建成環（錯誤訊息列出環上的島）。`check` 不判斷主張成不成立。`island show` 在島有這些欄位時一併列出，`--json` 的 `island` 物件多出 `as_of`、`builds_on`、`claims`、`revisions`。
+- 島用 `notes:` 列出的筆記，和島資料夾裡的舊位置筆記（`islands/<島代號>/*.md`，只發警告），和 `notes/` 的筆記一樣要過 `check`，分級規則相同，不另設：沒標分級當成最高等級，筆記的等級或 TLP 不能比引用的來源低。`rag-manifest` 也會把它們列進筆記知識庫。
 
 ### 島和群島的版面
 
@@ -221,11 +307,54 @@ csarc-skypiea layout --max-level personal
 - 版面 JSON 只有卡 ID、版本 ID、島代號、分級名稱、幾何和狀態，沒有標題、研究問題、主題名稱或其他文字。路和房子的主題寫成編號，就是 `island show` 列出的主題順序，從 0 開始。
 - 封存的島預設不畫，加 `--all` 才畫；`--island` 只畫那一座島，封存的也可以。`--max-level` 不畫高於這個等級的卡；版面標出它包含的卡中最高的等級，卡的等級不是工作區的等級、或卡不存在時，當成最高等級。
 - 輸出只有 JSON，加不加 `--json` 都一樣；和其他命令的 `--json` 一樣不印 `workspace:` 那一行，工作區寫在 JSON 的 `workspace`。同樣的輸入產生逐位元組相同的輸出。JSON Schema 在 [`src/csarc_skypiea/schemas/layout.schema.json`](src/csarc_skypiea/schemas/layout.schema.json)，`schema` 是格式版本，目前是 `1`。
+#### 大地的版面
+
+`layout --land` 不以島為中心，改以整個工作區的來源卡畫「大地」（決定 3a、3b）。輸出的 `schema` 是 `2`、`kind` 是 `land`，JSON Schema 在 [`src/csarc_skypiea/schemas/land.schema.json`](src/csarc_skypiea/schemas/land.schema.json)；不加 `--land` 的 `layout` 仍是 `schema` 1 的島版面，現有的 GUI 前端照舊可讀。
+
+```bash
+csarc-skypiea layout --land
+csarc-skypiea layout --land --upto 40
+csarc-skypiea layout --land --max-level personal
+```
+
+- 位置只由卡的到達順序（`added`，再依卡 ID）、分級和所在的主題推導，不存任何座標。加入新卡不會移動既有的房子；`--upto N` 只畫前 N 張，房子的位置和完整版面相同。`--max-level` 只拿掉較高等級的房子，其餘不動。
+- 依工作區根目錄的 `topics.yaml` 排主題街區：每個最上層的主題佔一個扇形，子主題各分一份。扇形的大小不看卡數，所以新卡只會填進同一扇形的下一個空位。沒有 `topics.yaml`，或卡沒歸類（或歸到不在樹裡的主題）時，卡放在環形大道內側，放不下再接到最後一個扇形。
+- 換成另一份 `topics.yaml` 會得到另一個版面；同一份分類每次輸出逐位元組相同。文件沒有標題或其他文字，主題用 `topics` 清單的編號。
+- 這個版面的 `--island`、`--all` 不適用；`--upto` 要和 `--land` 一起用。
+
 - 島變成城邦的比喻參考 bibliopolis-open（MIT，copper0722）的概念；版面引擎、格式和數值都是本套件自己設計的，沒有使用它的程式、格式或演算法。
+
+## 主題樹
+
+主題的分類屬於擁有者：每個工作區用自己的 `topics.yaml` 把來源卡分類。檔案放在筆記 repo 的根目錄，和 `sources/` 同一層。島的 `topics` 和卡的 `topic`（`island.yaml`）不受影響。
+
+```yaml
+uses: team            # 選填：引用另一個工作區的主題樹，唯讀
+topics:
+  - id: attacks
+    name: 攻擊
+    children:
+      - id: injection
+        name: 注入
+assign:
+  w:<短碼>: [injection]
+```
+
+```bash
+csarc-skypiea topics
+csarc-skypiea topics --json
+csarc-skypiea check
+```
+
+- `topics:` 是樹：每個主題有 `id`、`name`，選填 `children`。`assign:` 把卡 ID 對到主題 `id` 的清單，一張卡可以在好幾個主題下。
+- 沒有被歸到任何主題的卡是未分類；大地版面把它們放在環形大道（沒分類的區域），直到擁有者把它們分類。沒有 `topics.yaml` 的工作區照常通過 `check`，所有卡都是未分類。
+- `topics` 列出樹和每個主題下的卡，最後列未分類的卡。`--json` 的鍵是 `uses`、`topics`（每個主題有 `id`、`name`、`cards`、`children`）和 `unclassified`，未分類的卡一併在內。
+- `check` 擋下這些錯誤：主題 `id` 重複、`assign:` 的卡不存在、`assign:` 的主題 `id` 不在任何樹裡、主題成環、樹超過 6 層（最上層算第 1 層）。`topics.yaml` 格式不符也是錯誤。
+- `uses: <工作區>` 引用那個工作區的主題樹；個人對它的歸類寫在自己的 `assign:`，不改對方的檔案。引用的樹只讀，不跟著它的 `uses`。目前還不能讀另一個工作區，`check` 對 `uses` 發出警告，不檢查來自它的主題 `id`；`topics` 只列自己的主題。
 
 ## JSON 輸出
 
-`workspace`、`inventory`、`queue`、`check`、`island list`、`island show`、`rag-manifest`、`store put|verify|get|link|range`、`intake`、`fetch`、`scan` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
+`workspace`、`inventory`、`queue`、`check`、`island list`、`island show`、`topics`、`rag-manifest`、`store put|verify|get|link|range`、`intake`、`fetch`、`scan` 加 `--json` 時，把結果印成一份 JSON，腳本不用解析文字輸出。
 
 ```bash
 csarc-skypiea workspace --json
@@ -250,6 +379,7 @@ csarc-skypiea fetch --json
   - `check`：`ok`、`cards`、`notes`、`islands`（檢查了幾張卡、幾則筆記、幾座格式正確的島）、`errors`、`warnings`。結束碼和文字輸出相同，有錯時是 1。錯誤和警告只放在 JSON 裡，不另外印到 stderr；store 無法使用的警告照樣印到 stderr。
   - `island list`：`islands` 和 `archived_hidden`（沒列出的封存島數）。每座島有 `code`、`title`、`kind`、`status`、`cards`、`review_due`，依島代號排序。
   - `island show`：`island`（`code`、`title`、`question`、`kind`、`status`、`created`、`review_every`、`last_reviewed`、`conclusion`，`conclusion` 是相對於筆記 repo 的路徑）、`progress`、`cards`、`topics`、`queue`、`citations`。卡和進度裡的 `stored`、`extracted` 在加 `--skip-store` 時是 `null`；找不到來源卡的卡 `missing` 是 `true`。
+  - `topics`：`uses`（引用的工作區，沒有時是 `null`）、`topics`（樹；每個主題有 `id`、`name`、`cards`、`children`）、`unclassified`（沒歸類的卡）。
   - `rag-manifest`：`written`、`output`、`collections`。每個知識庫有 `name`、`documents`、`add`、`update`、`delete`（數量）。工作區沒有 `rag` 設定時 `written` 是 `false`、`output` 是 `null`、`collections` 是空的。清單本身照樣寫到 `--output`。
   - `store put`：`stored`；每個主要 store 一筆，有 `store`、`address`、`created`（store 原本已有這份檔案時是 `false`）。
   - `store verify`：`address`、`stores`；每個查過的 store 有 `store`、`found`、`size`（沒有這份檔案時 `found` 是 `false`、`size` 是 `null`）。打不開的 store 不列，警告照樣印到 stderr。
@@ -257,7 +387,8 @@ csarc-skypiea fetch --json
   - `store link`：`address`、`store`、`url`、`expires`（秒）、`recipient`（沒給 `--to` 時是 `null`）、`log`（記錄連結的檔案）。`url` 是短效連結，拿到的人在期限內都能讀這份檔案，和文字輸出一樣只印到 stdout，不寫進紀錄檔。沒給 `--to` 的警告照樣印到 stderr。
   - `store range`：`address`、`store`、`missing`（先查過、沒有這份檔案的 store）、`start`、`length`（讀到的位元組數）、`seconds`、`out`（沒給 `--out` 時是 `null`）。讀到的位元組只寫到 `--out`。
   - `intake`：`cards`；每個輸入一筆，照命令列的順序，有 `input`（`<種類>:<值>`）、`id`、`title`、`created`、`possible_duplicates`、`error`。查詢失敗的輸入 `error` 是原因，`id` 和 `title` 是 `null`，其他輸入照樣處理，結束碼是 1。
-  - `fetch`：`cards`；每張卡有 `id`、`outcome`（`downloaded`、`manual-download` 或 `retry`）、`address`（存進 store 的檔案，沒有時是 `null`）、`notes`（每次嘗試的結果）。有 `retry` 時結束碼是 1，這張卡沒有存檔，之後再跑一次。沒有候選卡時 `cards` 是空的。
+  - `fetch`：`cards`；每張卡有 `id`、`outcome`（`downloaded`、`manual-download`、`retry` 或 `hash-changed`）、`address`（存進 store 的檔案，沒有時是 `null`）、`notes`（每次嘗試的結果）、`old_addresses` 與 `new_address`（`hash-changed` 時的舊值與新值）。有 `retry` 或 `hash-changed` 時結束碼是 1，這張卡沒有存檔，之後再跑一次。沒有候選卡時 `cards` 是空的。
+  - `fetch --missing`：`cards`；每張缺檔的卡有 `id`、`outcome`（`restored`、`mismatch`、`no-source` 或 `retry`）、`restored`（寫進 store 的檔案）、`notes`。沒有缺檔時 `cards` 是空的，結束碼 0；有任何一張不是 `restored` 時結束碼是 1。
   - `scan`：`files`；每個 PDF 一筆，依檔名排序，有 `file`（檔名，不含資料夾）、`outcome`（`stored`、`unmatched`、`ambiguous` 或 `not-pdf`）、`card`、`address`、`candidates`（`ambiguous` 時對到的卡）。有檔案沒存進去時結束碼是 1。
 - 設定有錯或命令失敗時，stdout 沒有 JSON，錯誤照樣印到 stderr，結束碼是 1。
 

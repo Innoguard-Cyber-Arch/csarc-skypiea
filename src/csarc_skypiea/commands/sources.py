@@ -19,6 +19,8 @@ from csarc_skypiea.collect import (
     fetch_card,
     intake_record,
     lookup,
+    missing_files,
+    restore_card,
     scan_file,
     suggested_name,
     utc_now,
@@ -28,6 +30,7 @@ from csarc_skypiea.commands.base import (
     Command,
     Context,
     add_json_option,
+    always,
 )
 from csarc_skypiea.config import TLP_LABELS
 from csarc_skypiea.identifiers import (
@@ -241,6 +244,18 @@ def configure_fetch(parser: argparse.ArgumentParser) -> None:
         metavar="WORK_ID",
         help="cards to fetch; default: every candidate card",
     )
+    parser.add_argument(
+        "--accept-new-hash",
+        action="store_true",
+        help="accept a file whose sha256 differs from the card, and note "
+        "the old hash on the card",
+    )
+    parser.add_argument(
+        "--missing",
+        action="store_true",
+        help="restore store files that downloaded cards record but the "
+        "local store lacks",
+    )
     add_json_option(parser)
 
 
@@ -264,17 +279,23 @@ class FetchItem:
 
     Attributes:
         id: The card ID.
-        outcome: ``downloaded``, ``manual-download``, or ``retry``. A
-            ``retry`` card was not saved; run ``fetch`` again later.
+        outcome: ``downloaded``, ``manual-download``, ``retry``, or
+            ``hash-changed``. A ``retry`` or ``hash-changed`` card was
+            not saved; run ``fetch`` again later, or with
+            ``--accept-new-hash``.
         address: The ``sha256:<hex>`` address of the stored PDF, or
             ``None``.
         notes: What each attempt found.
+        old_addresses: The recorded addresses of a ``hash-changed`` file.
+        new_address: The address of the file that differs, or ``None``.
     """
 
     id: str
     outcome: str
     address: str | None
     notes: list[str]
+    old_addresses: list[str]
+    new_address: str | None
 
 
 @dataclass(frozen=True)
@@ -288,6 +309,8 @@ def fetch(
     ctx: Context,
     wanted: list[str],
     report: Callable[[FetchItem], None] | None = None,
+    *,
+    accept_new_hash: bool = False,
 ) -> FetchReport:
     """Download open PDFs; mark cards without one for manual download.
 
@@ -301,11 +324,24 @@ def fetch(
     stores = ctx.primary_stores()
     items = []
     for card in targets:
-        result = fetch_card(card, ctx.http, stores, now=utc_now())
-        if result.outcome != "retry":
+        result = fetch_card(
+            card,
+            ctx.http,
+            stores,
+            now=utc_now(),
+            accept_new_hash=accept_new_hash,
+        )
+        if result.outcome not in ("retry", "hash-changed"):
             repository.save(card)
         address = None if result.stored is None else result.stored.address
-        item = FetchItem(card.id, result.outcome, address, list(result.notes))
+        item = FetchItem(
+            card.id,
+            result.outcome,
+            address,
+            list(result.notes),
+            list(result.old_addresses),
+            result.new_address,
+        )
         items.append(item)
         if report is not None:
             report(item)
@@ -313,6 +349,15 @@ def fetch(
 
 
 def _say_fetch(ctx: Context, item: FetchItem) -> None:
+    if item.outcome == "hash-changed":
+        ctx.err(
+            f"ERROR: Card '{item.id}' was not changed: the downloaded file "
+            "has another sha256 than the card records."
+        )
+        for note in item.notes:
+            # message-pattern: allow X5 one line of the fetch report
+            ctx.err(f"  {note}")
+        return
     if item.outcome == "retry":
         ctx.err(
             f"WARNING: Card '{item.id}' was not fetched: a request "
@@ -334,16 +379,106 @@ def _say_fetch(ctx: Context, item: FetchItem) -> None:
         ctx.out(f"  {note}")
 
 
-def run_fetch(ctx: Context, args: argparse.Namespace) -> int:
-    """Download open PDFs; mark cards without one for manual download."""
+@dataclass(frozen=True)
+class RestoreItem:
+    """The outcome of restoring the missing files of one card.
+
+    Attributes:
+        id: The card ID.
+        outcome: ``restored``, ``mismatch``, ``no-source``, or ``retry``.
+        restored: The ``sha256:<hex>`` addresses written to the store.
+        notes: Why a file was not restored.
+    """
+
+    id: str
+    outcome: str
+    restored: list[str]
+    notes: list[str]
+
+
+@dataclass(frozen=True)
+class RestoreReport:
+    """The outcome of ``fetch --missing``, one item per card with a gap."""
+
+    cards: list[RestoreItem]
+
+
+def restore(
+    ctx: Context,
+    wanted: list[str],
+    report: Callable[[RestoreItem], None] | None = None,
+) -> RestoreReport:
+    """Restore store files that downloaded cards record but a store lacks.
+
+    Without ``wanted``, every downloaded card is checked. Cards with no
+    missing file are left out of the report. ``report`` gets each item as
+    soon as it is done.
+    """
+    cards = CardRepository(ctx.notes).load_all()
+    if wanted:
+        targets = _select(cards, wanted)
+    else:
+        targets = [c for c in cards if c.status == "downloaded"]
+    stores = ctx.primary_stores()
+    items = []
+    for card in targets:
+        pending = missing_files(card, stores)
+        if not pending:
+            continue
+        result = restore_card(card, pending, ctx.http)
+        item = RestoreItem(
+            card.id, result.outcome, result.restored, result.notes
+        )
+        items.append(item)
+        if report is not None:
+            report(item)
+    return RestoreReport(items)
+
+
+def _say_restore(ctx: Context, item: RestoreItem) -> None:
+    for address in item.restored:
+        ctx.out(f"OK: Restored '{address}' for '{item.id}'.")
+    if item.outcome == "restored":
+        return
+    ctx.err(
+        f"WARNING: Card '{item.id}' was not fully restored "
+        f"({item.outcome}). Check the notes below."
+    )
+    for note in item.notes:
+        # message-pattern: allow X5 one line of the restore report
+        ctx.err(f"  {note}")
+
+
+def _run_restore(ctx: Context, args: argparse.Namespace) -> int:
     if args.json:
-        result = fetch(ctx, args.cards)
+        result = restore(ctx, args.cards)
         ctx.json(result)
     else:
-        result = fetch(ctx, args.cards, partial(_say_fetch, ctx))
+        result = restore(ctx, args.cards, partial(_say_restore, ctx))
+        if not result.cards:
+            ctx.out("NOTICE: No missing store files to restore.")
+    return 1 if any(i.outcome != "restored" for i in result.cards) else 0
+
+
+def run_fetch(ctx: Context, args: argparse.Namespace) -> int:
+    """Download open PDFs; mark cards without one for manual download."""
+    if args.missing:
+        return _run_restore(ctx, args)
+    accept = args.accept_new_hash
+    if args.json:
+        result = fetch(ctx, args.cards, accept_new_hash=accept)
+        ctx.json(result)
+    else:
+        result = fetch(
+            ctx,
+            args.cards,
+            partial(_say_fetch, ctx),
+            accept_new_hash=accept,
+        )
         if not result.cards:
             ctx.out("NOTICE: No candidate cards to fetch.")
-    return 1 if any(item.outcome == "retry" for item in result.cards) else 0
+    failed = ("retry", "hash-changed")
+    return 1 if any(item.outcome in failed for item in result.cards) else 0
 
 
 # queue and mark-manual.
@@ -733,15 +868,21 @@ INTAKE = Command(
     "add cards from DOIs, arXiv IDs, or URLs",
     configure_intake,
     run_intake,
+    writes=always,
 )
 FETCH = Command(
-    "fetch", "download open PDFs into the store", configure_fetch, run_fetch
+    "fetch",
+    "download open PDFs into the store",
+    configure_fetch,
+    run_fetch,
+    writes=always,
 )
 MARK_MANUAL = Command(
     "mark-manual",
     "put a card on the manual-download list with a reason",
     configure_mark_manual,
     run_mark_manual,
+    writes=always,
 )
 QUEUE = Command(
     "queue",
@@ -750,5 +891,9 @@ QUEUE = Command(
     run_queue,
 )
 SCAN = Command(
-    "scan", "store dropped PDFs on their cards", configure_scan, run_scan
+    "scan",
+    "store dropped PDFs on their cards",
+    configure_scan,
+    run_scan,
+    writes=always,
 )

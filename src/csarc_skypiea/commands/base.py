@@ -12,7 +12,14 @@ from csarc_skypiea.config import Config, StoreConfig, Workspace
 from csarc_skypiea.net import HttpClient, UrllibClient
 from csarc_skypiea.store import ContentStore, StoreError, open_store
 
-WORKSPACE_HELP = "workspace to use instead of 'default_workspace'"
+TARGET_HELP = (
+    "with several workspaces mounted: the one workspace the command acts "
+    "on; a command that writes needs it"
+)
+WORKSPACE_HELP = (
+    "workspace to use instead of 'default_workspace'; repeat it to mount "
+    "several workspaces"
+)
 # The version of the ``--json`` output. Raise it when a key changes meaning
 # or goes away; adding a key keeps the version.
 JSON_SCHEMA = 1
@@ -39,6 +46,9 @@ class Context:
     stderr: TextIO
     notes: Path = field(default_factory=Path)
     http: HttpClient = field(default_factory=UrllibClient)
+    # With several workspaces mounted, ``json`` adds its document here and
+    # the caller prints one combined document.
+    documents: list[dict[str, Any]] | None = None
 
     def out(self, line: str) -> None:
         """Write one line to standard output."""
@@ -51,6 +61,9 @@ class Context:
     def json(self, data: DataclassInstance) -> None:
         """Write ``data``, a dataclass, as the ``--json`` document."""
         document = json_document(self.workspace.name, data)
+        if self.documents is not None:
+            self.documents.append(document)
+            return
         self.stdout.write(
             json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True)
             + "\n"
@@ -77,6 +90,38 @@ class Context:
         return [open_store(config, self.workspace) for config in targets]
 
 
+def never(args: argparse.Namespace) -> bool:
+    """Return ``False``: the action does not do what is asked."""
+    return False
+
+
+def always(args: argparse.Namespace) -> bool:
+    """Return ``True``: the action always does what is asked."""
+    return True
+
+
+class LabelledStream:
+    """A text stream that starts every line with ``[workspace] ``."""
+
+    def __init__(self, target: TextIO, workspace: str) -> None:
+        """Label the lines written to ``target`` with ``workspace``."""
+        self.target = target
+        self.prefix = f"[{workspace}] "
+        self.pending = ""
+
+    def write(self, text: str) -> int:
+        """Write ``text``; each complete line gets the label."""
+        self.pending += text
+        *lines, self.pending = self.pending.split("\n")
+        for line in lines:
+            self.target.write(self.prefix + line + "\n")
+        return len(text)
+
+    def flush(self) -> None:
+        """Flush the target stream."""
+        self.target.flush()
+
+
 @dataclass(frozen=True)
 class Command:
     """One top-level subcommand.
@@ -86,12 +131,20 @@ class Command:
         help: One line for the command list.
         configure: Adds arguments to the subcommand parser.
         run: Runs the command and returns the exit status.
+        reads_mounted: Tells, for the parsed arguments, whether the action
+            only reads and labels each result with its workspace, so that it
+            may run on several mounted workspaces.
+        writes: Tells, for the parsed arguments, whether the action writes
+            cards, notes, islands, store files, or a manifest. With several
+            workspaces mounted, it needs a ``--target``.
     """
 
     name: str
     help: str
     configure: Callable[[argparse.ArgumentParser], None]
     run: Callable[[Context, argparse.Namespace], int]
+    reads_mounted: Callable[[argparse.Namespace], bool] = never
+    writes: Callable[[argparse.Namespace], bool] = never
 
 
 def common_options() -> argparse.ArgumentParser:
@@ -102,8 +155,12 @@ def common_options() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument(
-        "--workspace", default=argparse.SUPPRESS, help=WORKSPACE_HELP
+        "--workspace",
+        action="append",
+        default=argparse.SUPPRESS,
+        help=WORKSPACE_HELP,
     )
+    parser.add_argument("--target", default=argparse.SUPPRESS, help=TARGET_HELP)
     return parser
 
 

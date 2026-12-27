@@ -7,6 +7,13 @@
   "handbook": null,
   "adrs": [
     {
+      "file": "docs/adr/research-islands-as-reports.md",
+      "title": "空島是研究報告：大地上的文獻與筆記、天空中的島，以及個人與團體混合",
+      "status": "Proposed",
+      "date": "2026-12-26",
+      "decision": "以下每一條都是維護者在 2026-12-26 說明的設計；標「待決」的細節放在 Unresolved，不在這裡當成已決定。"
+    },
+    {
       "file": "docs/adr/research-islands-and-local-gui.md",
       "title": "研究島與本機 GUI",
       "status": "Accepted",

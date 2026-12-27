@@ -406,7 +406,14 @@ def fetch_lines(document: dict) -> tuple[list[str], list[str]]:
     if not document["cards"]:
         out.append("NOTICE: No candidate cards to fetch.")
     for item in document["cards"]:
-        assert set(item) == {"id", "outcome", "address", "notes"}
+        assert set(item) == {
+            "id",
+            "outcome",
+            "address",
+            "notes",
+            "old_addresses",
+            "new_address",
+        }
         notes = [f"  {note}" for note in item["notes"]]
         if item["outcome"] == "retry":
             err.append(

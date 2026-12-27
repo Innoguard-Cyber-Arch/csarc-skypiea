@@ -250,8 +250,10 @@ def _read_citation(
     cited = _CITATION.match(part)
     if cited is None:
         problems.append(
-            f"{note.path}:{number}: citation '{part.strip()}' is not "
-            "'@<id>' or '@<id>, p.<page>'"
+            f"{note.path}:{number}: citation '{part.strip()}' is not valid; "
+            "allowed: '@<id>', '@<id>, p.<page>' or "
+            "'@<id>, pp.<first>-<last>'; separate several citations with "
+            "';' inside one bracket, for example [@w:a, p.1; @w:b, pp.2-3]"
         )
         return
     first = cited.group("first")

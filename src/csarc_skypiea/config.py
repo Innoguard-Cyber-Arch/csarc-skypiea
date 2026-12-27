@@ -130,6 +130,8 @@ class Workspace:
         notes: The note repositories.
         stores: The store names, in read order.
         rag: The RAG settings, if any.
+        path: The local folder of the workspace, if any. A personal folder
+            needs no Git repository.
     """
 
     name: str
@@ -137,6 +139,7 @@ class Workspace:
     notes: tuple[str, ...] = ()
     stores: tuple[str, ...] = ()
     rag: RagConfig | None = None
+    path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +161,50 @@ class Config:
     stores: Mapping[str, StoreConfig]
     policies: Mapping[str, WorkspacePolicy]
     cache: CacheConfig = field(default_factory=CacheConfig)
+    default_workspaces: tuple[str, ...] = ()
+
+    def select_workspaces(
+        self, requested: Sequence[str] | None = None
+    ) -> tuple[Workspace, ...]:
+        """Return the workspaces to mount, in the order given.
+
+        ``requested`` is the repeated ``--workspace``. Without it, the
+        ``default_workspaces`` list mounts together; without that list, the
+        one :meth:`select_workspace` returns. Mounting only lets commands
+        look at several workspaces; it adds no exchange permission.
+
+        Raises:
+            WorkspaceError: No workspace is selected, one is unknown, or one
+                is named twice.
+        """
+        if requested:
+            names = tuple(requested)
+        elif self.default_workspaces:
+            names = self.default_workspaces
+        else:
+            return (self.select_workspace(None),)
+        for index, name in enumerate(names):
+            if name in names[:index]:
+                raise WorkspaceError(
+                    f"Workspace '{name}' is named twice: mount each "
+                    "workspace once. Remove the duplicate."
+                )
+        return tuple(self.select_workspace(name) for name in names)
+
+    def allows_manifest_read(self, reader: str, source: str) -> bool:
+        """Return whether ``reader`` may read the manifest of ``source``.
+
+        Both policies must allow it. A workspace without a policy allows
+        nothing. Mounting two workspaces together never changes the answer.
+        """
+        if reader == source:
+            return True
+        mine = self.policies.get(reader, WorkspacePolicy())
+        theirs = self.policies.get(source, WorkspacePolicy())
+        return (
+            source in mine.read_manifest_from
+            and reader in theirs.send_manifest_to
+        )
 
     def select_workspace(self, requested: str | None = None) -> Workspace:
         """Return the requested workspace, or the default one.
@@ -287,7 +334,14 @@ class _Validator:
         self.known(
             data,
             "",
-            ("default_workspace", "workspaces", "stores", "policy", "cache"),
+            (
+                "default_workspace",
+                "default_workspaces",
+                "workspaces",
+                "stores",
+                "policy",
+                "cache",
+            ),
         )
         cache = self.cache(self.table(data.get("cache", {}), "cache"))
         stores = self.stores(self.table(data.get("stores", {}), "stores"))
@@ -302,12 +356,45 @@ class _Validator:
                     "default_workspace",
                     f"workspace '{default}' is not defined in [workspaces]",
                 )
+        defaults: tuple[str, ...] = ()
+        if "default_workspaces" in data:
+            defaults = self.strings(
+                data["default_workspaces"],
+                "default_workspaces",
+                check=lambda name, at: self.workspace_listed(
+                    name, at, workspaces
+                ),
+            )
+            if not defaults and isinstance(data["default_workspaces"], list):
+                self.add("default_workspaces", "must list at least one name")
+            if "default_workspace" in data:
+                self.add(
+                    "default_workspaces",
+                    "cannot be set together with 'default_workspace': "
+                    "set only one of them",
+                )
         policies = self.policies(
             self.table(data.get("policy", {}), "policy"), workspaces
         )
         if self.issues:
             raise ConfigError(self.path, self.issues)
-        return Config(self.path, default, workspaces, stores, policies, cache)
+        return Config(
+            self.path,
+            default,
+            workspaces,
+            stores,
+            policies,
+            cache,
+            defaults,
+        )
+
+    def workspace_listed(
+        self, name: str, where: str, workspaces: Mapping[str, Workspace]
+    ) -> None:
+        if name not in workspaces:
+            self.add(
+                where, f"workspace '{name}' is not defined in [workspaces]"
+            )
 
     def cache(self, raw: Mapping[str, Any]) -> CacheConfig:
         self.known(raw, "cache", ("path", "max_bytes"))
@@ -490,7 +577,10 @@ class _Validator:
         where: str,
         stores: Mapping[str, StoreConfig],
     ) -> Workspace | None:
-        self.known(raw, where, ("classification", "notes", "stores", "rag"))
+        self.known(
+            raw, where, ("classification", "notes", "stores", "rag", "path")
+        )
+        path = self.folder(raw, where)
         at = _key(where, "classification")
         levels = self.strings(raw.get("classification"), at)
         if not levels and isinstance(raw.get("classification"), list):
@@ -520,7 +610,20 @@ class _Validator:
             rag = self.rag(
                 self.table(raw["rag"], _key(where, "rag")), where, levels
             )
-        return Workspace(name, levels, notes, names, rag)
+        return Workspace(name, levels, notes, names, rag, path)
+
+    def folder(self, raw: Mapping[str, Any], where: str) -> Path | None:
+        if "path" not in raw:
+            return None
+        at = _key(where, "path")
+        text = self.string(raw["path"], at)
+        if text is None:
+            return None
+        path = Path(text).expanduser()
+        if not path.is_absolute():
+            self.add(at, "must be an absolute path or start with '~'")
+            return None
+        return path
 
     def rag(
         self, raw: Mapping[str, Any], parent: str, levels: Sequence[str]
