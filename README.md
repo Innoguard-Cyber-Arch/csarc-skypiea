@@ -249,7 +249,7 @@ csarc-skypiea check
 ```
 
 - `topics:` 是樹：每個主題有 `id`、`name`，選填 `children`。`assign:` 把卡 ID 對到主題 `id` 的清單，一張卡可以在好幾個主題下。
-- 沒有被歸到任何主題的卡是未分類。沒有 `topics.yaml` 的工作區照常通過 `check`，所有卡都是未分類。
+- 沒有被歸到任何主題的卡是未分類；大地版面把它們放在環形大道（沒分類的區域），直到擁有者把它們分類。沒有 `topics.yaml` 的工作區照常通過 `check`，所有卡都是未分類。
 - `topics` 列出樹和每個主題下的卡，最後列未分類的卡。`--json` 的鍵是 `uses`、`topics`（每個主題有 `id`、`name`、`cards`、`children`）和 `unclassified`，未分類的卡一併在內。
 - `check` 擋下這些錯誤：主題 `id` 重複、`assign:` 的卡不存在、`assign:` 的主題 `id` 不在任何樹裡、主題成環、樹超過 6 層（最上層算第 1 層）。`topics.yaml` 格式不符也是錯誤。
 - `uses: <工作區>` 引用那個工作區的主題樹；個人對它的歸類寫在自己的 `assign:`，不改對方的檔案。引用的樹只讀，不跟著它的 `uses`。目前還不能讀另一個工作區，`check` 對 `uses` 發出警告，不檢查來自它的主題 `id`；`topics` 只列自己的主題。
