@@ -25,6 +25,7 @@ from csarc_skypiea.cards import CardRepository
 from csarc_skypiea.commands.base import json_document
 from csarc_skypiea.config import LocalStoreConfig, S3StoreConfig
 from csarc_skypiea.gui.data import GuiData
+from csarc_skypiea.net import NetworkError
 from csarc_skypiea.store import StoreError
 from csarc_skypiea.store.addressing import parse_digest
 
@@ -194,7 +195,7 @@ def version_locations(target: GuiData) -> list[VersionLocation]:
                 for store in target.stores:
                     try:
                         has = store.has(record.sha256)
-                    except StoreError, OSError:
+                    except StoreError, NetworkError, OSError:
                         unreachable.append(store.name)
                         continue
                     if has:

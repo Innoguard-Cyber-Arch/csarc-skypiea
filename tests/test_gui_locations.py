@@ -18,6 +18,9 @@ from csarc_skypiea.cli import main as _cli  # noqa: F401  (import order)
 from csarc_skypiea.config import load_config
 from csarc_skypiea.gui.data import GuiData
 from csarc_skypiea.gui.locations import locations_document, redact_url
+from csarc_skypiea.net import NetworkError
+from csarc_skypiea.store import credentials as store_credentials
+from csarc_skypiea.store.s3 import S3Backend
 
 SECRET_ITEM = "my-private-keychain-item"  # noqa: S105
 SECRET_VAR = "MY_PRIVATE_ENV_VARIABLE"  # noqa: S105
@@ -38,7 +41,7 @@ primary = true
 
 [stores.online]
 kind = "s3"
-endpoint = "https://user:hunter2@account.example.invalid"
+endpoint = "https://account.example.invalid"
 bucket = "the-bucket"
 credentials = "{credentials}"
 max_level = "personal"
@@ -57,6 +60,18 @@ def build(
 ) -> GuiData:
     """Return GuiData for a local store plus an S3 store with no network."""
     monkeypatch.setenv(SECRET_VAR, "key-id:secret-value")
+
+    def offline(*_: object, **__: object) -> bool:
+        raise NetworkError("no connection")
+
+    monkeypatch.setattr(S3Backend, "exists", offline)
+    # No real keychain: the same fake on every machine, with or without the
+    # keyring package or a backend.
+    monkeypatch.setattr(
+        store_credentials,
+        "_keyring_reader",
+        lambda: lambda _service, _account: "key-id:secret-value",
+    )
     disk = tmp_path / "disk"
     disk.mkdir(parents=True)
     notes = tmp_path / "notes"
