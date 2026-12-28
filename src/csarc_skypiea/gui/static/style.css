@@ -31,6 +31,21 @@ body { margin: 0; }
 #workspace { border-right: 1px solid var(--line); }
 #detail { border-left: 1px solid var(--line); }
 
+/* A narrow window: the side columns (260 and 320 px) would leave the middle
+   column no room, and below 580 px they squeeze it to nothing, so the scene
+   vanished. Below 860 px the columns stack in one column, scene first. */
+@media (max-width: 860px) {
+  .app {
+    height: auto;
+    min-height: 100vh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+  #center { order: 1; height: 100vh; min-height: 420px; }
+  #workspace { order: 2; overflow: visible; border-right: 0; border-top: 1px solid var(--line); }
+  #detail { order: 3; overflow: visible; border-left: 0; border-top: 1px solid var(--line); }
+}
+
 h1 { font-size: 16px; margin: 0; }
 h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); }
 h3 { font-size: 13px; margin: 14px 0 4px; }

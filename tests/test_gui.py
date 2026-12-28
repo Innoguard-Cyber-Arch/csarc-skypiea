@@ -3745,3 +3745,28 @@ def test_locations_panel_hides_credentials(
     assert "hunter2" not in text
     assert "secret-value" not in text
     assert '"credentials": "keychain"' in text
+
+
+def test_narrow_window_keeps_the_center_column_visible() -> None:
+    """Below the width the side columns need, the page stacks (#208).
+
+    The side columns are 260 and 320 px; the middle column needs room for
+    the scene. Without a narrow rule the middle column shrank to nothing at
+    about 520 px and the scene disappeared.
+    """
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    wide = "grid-template-columns: 260px minmax(0, 1fr) 320px;"
+    assert css.count(wide) == 1
+    block = re.search(
+        r"@media \(max-width: (\d+)px\) \{(.*?)\n\}\n", css, re.DOTALL
+    )
+    assert block, "no narrow-window rule"
+    # The side columns need 580 px; the scene needs at least 200 more.
+    assert int(block.group(1)) >= 780
+    narrow = block.group(2)
+    assert "grid-template-columns: minmax(0, 1fr);" in narrow
+    assert "260px" not in narrow
+    assert "#center" in narrow
+    # The wide layout sits outside the media rule and is unchanged.
+    assert wide not in narrow
+    assert css.index(wide) < block.start()
