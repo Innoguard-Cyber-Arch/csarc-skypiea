@@ -11,6 +11,7 @@ prints names the allowed files only: it says nothing about rejected items.
 """
 
 import argparse
+from datetime import date
 from pathlib import Path
 
 from csarc_skypiea.commands.base import (
@@ -44,6 +45,12 @@ def configure(parser: argparse.ArgumentParser) -> None:
         help="with --out: replace an earlier export, removing only the files "
         "its manifest lists",
     )
+    parser.add_argument(
+        "--generated-date",
+        metavar="YYYY-MM-DD",
+        help="with --out: the data generation date to show (default today); "
+        "the same date gives a byte-identical export",
+    )
     add_json_option(parser)
 
 
@@ -55,6 +62,11 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
     if args.out is None:
         if args.replace:
             ctx.err("ERROR: '--replace' needs '--out'. Add '--out FOLDER'.")
+            return 1
+        if args.generated_date:
+            ctx.err(
+                "ERROR: '--generated-date' needs '--out'. Add '--out FOLDER'."
+            )
             return 1
         if not args.dry_run:
             ctx.err(
@@ -73,6 +85,17 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _export(ctx: Context, args: argparse.Namespace) -> int:
+    generated = args.generated_date
+    if generated is not None:
+        try:
+            if date.fromisoformat(generated).isoformat() != generated:
+                raise ValueError(generated)
+        except ValueError:
+            ctx.err(
+                f"ERROR: '--generated-date {generated}' is not a date. Use "
+                "YYYY-MM-DD, for example 2026-12-28."
+            )
+            return 1
     local = [
         str(path)
         for store in ctx.stores()
@@ -85,6 +108,7 @@ def _export(ctx: Context, args: argparse.Namespace) -> int:
             ctx.workspace,
             args.out,
             replace=args.replace,
+            generated=generated,
             local_paths=local,
         )
     except ExportError as error:

@@ -146,7 +146,7 @@ csarc-skypiea source distribution w:<短碼> --version published
   ```
 - `source distribution <作品 ID> [--version <標記>]` 列出版本的值（沒設定的標示 `(default)`），加 `--json` 輸出 JSON。`--version <標記> --set <值>` 設定一個版本；`capture-public` 與 `open-license` 要同時給 `--url`、`--by`（`open-license` 還要 `--license`），`--date` 不給就用今天（UTC），缺少依據就拒絕、不改卡。設成 `note-only` 或 `none` 時，舊的依據一併移除。每設定一次，就在筆記 repo 的 `audit/distribution.jsonl` 加一行紀錄（時間、卡、版本、舊值、新值、依據），先寫紀錄再改卡；變更本身仍走 PR 審查。
 - `export-public --dry-run` 列出哪些內容可以進公開層、哪些不行，每一項附原因（[決定 3](docs/adr/hosted-service-and-public-demo.md)）；不寫任何檔案，輸出只有作品 ID、版本 ID、相對於筆記 repo 的筆記路徑與島代號，不含本機路徑；加 `--json` 輸出 JSON（`allowed`、`rejected`，各項有 `kind`、`id`、`reasons`）。`--dry-run` 與 `--out` 都沒加會拒絕執行。預設拒絕，只有同時滿足才放行：卡要 `classification: public`、`tlp: TLP:CLEAR`，而且沒有版本的 `distribution` 是 `none`；筆記要 `classification: public`、`tlp: TLP:CLEAR`，引用都找得到卡，而且沒有引用 `none` 的版本；島要自己標 `public: true`、列出的筆記與引用的卡全部放行、`builds-on` 的島也放行，任何一項不滿足就整座島拒絕；版本的原文只有 `open-license` 或 `capture-public`、`distribution_basis` 完整、而且卡本身放行時才放行。讀不了的卡與島、有問題的筆記一律列為拒絕。島的 `island.yaml` 可以加選填欄位 `public: true`，預設不公開。這個指令只是判斷，不能代替內容審查。
-- `export-public --out <資料夾>` 把放行的內容寫成靜態檔，不用網路，也不改筆記 repo。寫出的有：前端檔案（原樣複製）、`data/land.json` 與 `data/sky.json`（公開版面）、`data/index.json`，以及放行的卡、筆記、島各一個 JSON（`data/cards/`、`data/notes/`、`data/islands/`）。公開版面是完整大地取出來的子集：放行的房子留在原位，不重排；島與路是只用放行的項目重畫，工作區名稱與等級名稱換成 `public`。被拒絕的項目不留任何痕跡：沒有 ID、標題、數量、位置，也沒有只屬於被拒絕卡的主題。輸出不含本機路徑、store 路徑或檔案大小；放行的原文只附雜湊、連結與依據，不複製檔案。`export-manifest.json` 列出放行了什麼、為什麼，以及每個檔案的 SHA-256；清單裡不列被拒絕的項目。輸出資料夾已存在而且不是空的就拒絕；加 `--replace` 時只清除上次匯出清單列出的檔案（資料夾沒有清單、清單列的檔案被改過、是連結、或路徑跑出資料夾，都拒絕），其他檔案不動。匯出完成前會把每個檔案讀回來做公開邊界檢查：發現被拒絕項目的 ID 或標題、或本機路徑就失敗，並刪除這次寫出的所有檔案。同樣的輸入給出同樣的輸出。尚未做到的：匯出的前端檔案仍然呼叫 `/api/*`，還不能單獨用瀏覽器開啟（唯讀靜態模式另做）；放行的筆記如果引用了被拒絕的卡，筆記文字裡會有那張卡的 ID，邊界檢查會讓整個匯出失敗，要先改筆記或卡。
+- `export-public --out <資料夾>` 把放行的內容寫成靜態檔，不用網路，也不改筆記 repo。寫出的有：唯讀前端（`index.html`、`public.js`、`public.css` 三個檔，不是 GUI 的檔案）、`data/land.json` 與 `data/sky.json`（公開版面）、`data/index.json`（含資料產生日期 `generated`），以及放行的卡、筆記、島各一個 JSON（`data/cards/`、`data/notes/`、`data/islands/`）。公開版面是完整大地取出來的子集：放行的房子留在原位，不重排；島與路是只用放行的項目重畫，工作區名稱與等級名稱換成 `public`。被拒絕的項目不留任何痕跡：沒有 ID、標題、數量、位置，也沒有只屬於被拒絕卡的主題。輸出不含本機路徑、store 路徑或檔案大小；放行的原文只附雜湊、連結與依據，不複製檔案。`export-manifest.json` 列出放行了什麼、為什麼，以及每個檔案的 SHA-256；清單裡不列被拒絕的項目。輸出資料夾已存在而且不是空的就拒絕；加 `--replace` 時只清除上次匯出清單列出的檔案（資料夾沒有清單、清單列的檔案被改過、是連結、或路徑跑出資料夾，都拒絕），其他檔案不動。匯出完成前會把每個檔案讀回來做公開邊界檢查：發現被拒絕項目的 ID 或標題、或本機路徑就失敗，並刪除這次寫出的所有檔案。同樣的輸入給出同樣的輸出；資料產生日期預設是匯出當天，加 `--generated-date YYYY-MM-DD` 可固定日期，同一天的匯出逐位元組相同（日期格式錯誤會拒絕）。唯讀前端用任何靜態伺服器（例如 `python -m http.server`）就能開：只讀 `data/` 下的 JSON、只用 GET，沒有寫入、編輯、加入文獻的按鈕或表單，程式碼裡沒有 `/api/` 與 POST，也不用 `innerHTML`；資料一律以文字節點顯示，標籤含 `<script>` 只會當文字。畫面有「公開 demo」標記、資料產生日期與「需要登入才能看到完整內容」；缺資料時顯示「找不到資料：<路徑>」。沒有放行原文的版本顯示「需要登入」，不附連結、檔案名稱或雜湊。匯出時會檢查這三個檔案（寫出前與讀回後）沒有寫入呼叫或寫入控制，有就失敗並刪除輸出。放行的筆記如果引用了被拒絕的卡，筆記文字裡會有那張卡的 ID，邊界檢查會讓整個匯出失敗，要先改筆記或卡。
 - `scan` 讀資料夾裡的 PDF，先用檔名（`<短碼>.pdf` 或 `<短碼>@<版本標記>.pdf`）對卡，再用 PDF 的標題資訊或第一頁文字對卡。對不上或同時對到好幾張卡時，只列出來，不猜。
 - 卡的狀態有五種：`candidate`（候選）、`manual-download`（待人工下載）、`downloaded`（已下載）、`noted`（已寫筆記）、`rejected`（不採用）。
 - 對外請求只帶通用的 User-Agent，不送 email、帳號或 cookie。
@@ -506,6 +506,15 @@ csarc-skypiea --notes path/to/notes gui --port 8765 --no-browser
 4. 卡名或主題名含 `<script>` 這類文字時，畫面上原樣顯示為文字，不會執行。
 5. 1000 張卡的工作區可以順暢捲動與旋轉。
 6. 舊的島仍在大地旁邊，點島與點島上的房子照舊。
+
+手動驗證唯讀公開 demo（用假資料匯出，再用瀏覽器開；尚未用真實瀏覽器逐項看過的項目請在這裡補記）：
+
+1. `csarc-skypiea export-public --out site`，在 `site` 資料夾跑 `python -m http.server`，開 `http://127.0.0.1:<埠>/`。
+2. 頁首有「公開 demo」、「資料產生日期：YYYY-MM-DD」與「需要登入才能看到完整內容」；看得到大地（房子與路）和公開的島。
+3. 畫面沒有任何寫入、編輯、加入文獻的按鈕或表單；開發者工具的 Network 只有對 `data/*.json` 與頁面本身的 GET，沒有 `/api/` 也沒有 POST。
+4. 點房子看卡、點島看島與主張、點島的筆記看全文；沒有放行原文的版本寫「需要登入」，沒有連結或檔案名稱。
+5. 卡名或島名含 `<script>` 這類文字時，原樣顯示為文字，不會執行。
+6. 刪掉 `site/data/land.json` 重新整理：頁首仍有標記，並顯示「找不到資料：data/land.json」。
 
 手動驗證過時的島（還沒有在瀏覽器裡測過，請在真實筆記 repo 上看一次）：
 

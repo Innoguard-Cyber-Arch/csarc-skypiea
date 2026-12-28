@@ -19,13 +19,17 @@ import socket
 import subprocess
 import threading
 from collections.abc import Callable, Iterator
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from conftest import FakeHttp, NetworkBlockedError, make_pages_pdf
+from test_export_public import card_yaml, fill
+from test_export_public import export as export_public_run
 from test_layout import make_card, write, write_island
 
+from csarc_skypiea import public_export
 from csarc_skypiea.cards import CardRepository, FileRecord
 from csarc_skypiea.cli import main
 from csarc_skypiea.commands import gui as gui_command
@@ -3294,3 +3298,308 @@ def test_change_tree_places_the_sky_over_the_new_land() -> None:
     skypath = app.split("function skyPath(", 1)[1].split("\n}\n", 1)[0]
     assert "tree=${encodeURIComponent(state.tree)}" in skypath
     assert "getJson(skyPath())" in app
+
+
+# Issue #182 (read-only static front end): the bundle that export-public
+# writes runs in node with a small fake document. A write to innerHTML throws
+# in the fake, so a label that reached markup would fail the test.
+
+PUBLIC_BUNDLE = {"index.html", "public.js", "public.css"}
+SCRIPT_TEXT = "<script>alert(1)</script>"
+FAKE_DOM = """
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+class Text {
+  constructor(t) {
+    this.tag = '#text'; this.text = String(t);
+    this.attrs = {}; this.children = [];
+  }
+}
+class Node {
+  constructor(tag) {
+    this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {};
+    this.hidden = false;
+  }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  append(...c) { this.children.push(...c); }
+  replaceChildren(...c) { this.children = c; }
+  addEventListener(t, f) { this.listeners[t] = f; }
+  set innerHTML(v) { throw new Error('innerHTML is not allowed'); }
+  set textContent(v) { this.children = [new Text(v)]; }
+}
+const all = (n) => [n, ...(n.children ?? []).flatMap(all)];
+const texts = (n) => all(n).filter((x) => x.tag === '#text').map((x) => x.text);
+const text = (n) => texts(n).join('');
+const ids = {};
+const doc = {
+  createElement: (t) => new Node(t),
+  createElementNS: (ns, t) => new Node(t),
+  createTextNode: (t) => new Text(t),
+  getElementById: (id) => (ids[id] ??= new Node(id)),
+};
+const fetchFrom = (dir, calls) => async (path) => {
+  calls.push(path);
+  const file = join(dir, path);
+  if (!existsSync(file)) return { ok: false, json: async () => ({}) };
+  const body = readFileSync(file, 'utf8');
+  return { ok: true, json: async () => JSON.parse(body) };
+};
+"""
+
+
+def run_public(out: Path, body: str) -> Any:  # noqa: ANN401
+    """Run ``body`` in node with public.js of ``out`` as ``m``, fake DOM."""
+    script = (
+        f"import * as m from {json.dumps((out / 'public.js').as_uri())};\n"
+        f"{FAKE_DOM}\n"
+        f"const dir = {json.dumps(str(out))};\n"
+        f"const out = await (async () => {{ {body} }})();\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [
+            cast("str", shutil.which("node")),
+            "--input-type=module",
+            "-e",
+            script,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-800:]
+    return json.loads(done.stdout)
+
+
+@pytest.fixture
+def demo(tmp_path: Path, example_config: Path) -> Path:
+    """An exported public folder of fake data, one title holding script text."""
+    del example_config
+    root = tmp_path / "notes-repo"
+    fill(root)
+    write(
+        root,
+        "sources/tag.yaml",
+        card_yaml("tag", f"Tag {SCRIPT_TEXT}", added="2026-12-05"),
+    )
+    out = tmp_path / "site"
+    status, _, err = export_public_run(root, out)
+    assert status == 0, err
+    return out
+
+
+def shipped(out: Path) -> dict[str, str]:
+    return {
+        n: (out / n).read_text("utf-8")
+        for n in PUBLIC_BUNDLE
+        if (out / n).is_file()
+    }
+
+
+def test_static_export_is_read_only(demo: Path) -> None:
+    names = {p.name for p in demo.iterdir() if p.is_file()}
+    assert names >= PUBLIC_BUNDLE
+    # No GUI file is copied: none of the write code can be in the output.
+    assert not (demo / "vendor").exists()
+    for old in ("app.js", "edit.js", "documents.js", "panels.js", "reports.js"):
+        assert not (demo / old).exists()
+    for name, body in shipped(demo).items():
+        assert not re.search(r"/api/", body), name
+        assert not re.search(
+            r"\bPOST\b|\bPUT\b|\bDELETE\b|\bPATCH\b", body, re.I
+        )
+        assert not re.search(r"method\s*:", body), name
+        assert not re.search(r"<(form|input|textarea|select)\b", body, re.I)
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML", body)
+        # The SVG namespace is a name, not an address that is called.
+        plain = body.replace("http://www.w3.org/2000/svg", "")
+        assert not re.search(r"https?://|wss?://", plain), name
+    # Every fetch has one argument: a relative path, so it is a plain GET.
+    for call in re.findall(r"fetchFn\(([^)]*)\)", shipped(demo)["public.js"]):
+        assert "," not in call
+    # The page loads only its own relative files.
+    html = shipped(demo)["index.html"]
+    assert re.findall(r'(?:src|href)="([^"]+)"', html) == [
+        "public.css",
+        "public.js",
+    ]
+    if shutil.which("node") is None:
+        return
+    seen = run_public(
+        demo,
+        """
+        const calls = [];
+        await m.start(doc, fetchFrom(dir, calls));
+        const tags = all(doc.getElementById('list'))
+          .concat(all(doc.getElementById('map')))
+          .map((n) => n.tag);
+        return { calls, tags };
+        """,
+    )
+    assert seen["calls"][:3] == [
+        "data/index.json",
+        "data/land.json",
+        "data/sky.json",
+    ]
+    assert all(c.startswith("data/") for c in seen["calls"])
+    assert not {"form", "input", "textarea", "select"} & set(seen["tags"])
+
+
+@needs_node
+def test_static_labels_are_text(demo: Path) -> None:
+    seen = run_public(
+        demo,
+        """
+        await m.start(doc, fetchFrom(dir, []));
+        const card = JSON.parse(
+          readFileSync(join(dir, 'data/cards/w_tag.json'), 'utf8'));
+        const detail = m.renderCard(doc, card);
+        const nodes = [
+          ...all(doc.getElementById('list')),
+          ...all(doc.getElementById('map')),
+          ...detail.flatMap(all),
+        ];
+        return {
+          tags: nodes.map((n) => n.tag),
+          texts: nodes.filter((n) => n.tag === '#text').map((n) => n.text),
+          attrs: nodes.flatMap((n) => Object.values(n.attrs)),
+        };
+        """,
+    )
+    assert "script" not in seen["tags"]
+    assert any(SCRIPT_TEXT in t for t in seen["texts"])
+    # The label is a text node only; no attribute carries it.
+    assert not any("<script" in str(a) for a in seen["attrs"])
+    source = shipped(demo)["public.js"]
+    assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML", source)
+    assert not re.search(r"document\.write|\beval\s*\(|new\s+Function", source)
+
+
+@needs_node
+def test_static_export_shows_mark_date_and_login_note(demo: Path) -> None:
+    index = json.loads((demo / "data" / "index.json").read_text("utf-8"))
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", index["generated"])
+    seen = run_public(
+        demo,
+        """
+        await m.start(doc, fetchFrom(dir, []));
+        return ['mark', 'generated', 'login-note', 'error'].map(
+          (id) => [text(doc.getElementById(id)), doc.getElementById(id).hidden],
+        );
+        """,
+    )
+    assert seen[0][0] == "公開 demo"
+    assert seen[1][0] == f"資料產生日期\uff1a{index['generated']}"
+    assert seen[2][0] == "需要登入才能看到完整內容"
+    assert seen[3][0] == ""
+
+
+@needs_node
+def test_static_export_missing_data_shows_error(demo: Path) -> None:
+    (demo / "data" / "land.json").unlink()
+    seen = run_public(
+        demo,
+        """
+        await m.start(doc, fetchFrom(dir, []));
+        const box = doc.getElementById('error');
+        return [text(box), box.hidden, text(doc.getElementById('mark'))];
+        """,
+    )
+    assert "data/land.json" in seen[0]
+    assert seen[0].startswith("找不到資料")
+    assert seen[1] is False
+    assert seen[2] == "公開 demo"
+
+
+@needs_node
+def test_static_export_original_needs_login(demo: Path) -> None:
+    seen = run_public(
+        demo,
+        """
+        const read = (n) => JSON.parse(
+          readFileSync(join(dir, `data/cards/${n}.json`), 'utf8'));
+        const shown = (n) => {
+          const nodes = m.renderCard(doc, read(n)).flatMap(all);
+          return {
+            text: nodes.filter((x) => x.tag === '#text')
+              .map((x) => x.text).join('|'),
+            links: nodes.filter((x) => x.tag === 'a').map((x) => x.attrs.href),
+            attrs: nodes.flatMap((x) => Object.values(x.attrs)),
+          };
+        };
+        return {
+          locked: shown('w_two'),
+          open: shown('w_ok'),
+          unsafe: m.safeLink('javascript:alert(1)'),
+        };
+        """,
+    )
+    assert "需要登入" in seen["locked"]["text"]
+    assert seen["locked"]["links"] == []
+    assert "sha256" not in seen["locked"]["text"]
+    assert not any("pdf" in str(a) for a in seen["locked"]["attrs"])
+    assert seen["open"]["links"] == ["https://example.org/ok.pdf"]
+    assert "需要登入" not in seen["open"]["text"]
+    assert seen["unsafe"] is None
+
+
+def test_static_export_refuses_a_front_end_with_a_write_call(
+    tmp_path: Path, example_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del example_config
+    root = tmp_path / "notes-repo"
+    fill(root)
+    bundle = public_export.front_end()
+    bundle["public.js"] += b"\nfetch('/api/write/x', { method: 'POST' });\n"
+    monkeypatch.setattr(public_export, "front_end", lambda: bundle)
+    out = tmp_path / "site"
+    status, _, err = export_public_run(root, out)
+    assert status == 1
+    assert "read-only" in err
+    assert not out.exists()
+
+
+def test_static_export_date_is_the_day_of_the_export(demo: Path) -> None:
+    index = json.loads((demo / "data" / "index.json").read_text("utf-8"))
+    assert index["generated"] in {
+        date.today().isoformat(),
+        (date.today() - timedelta(days=1)).isoformat(),
+    }
+
+
+@pytest.mark.usefixtures("example_config")
+def test_static_export_generated_date_flag(tmp_path: Path) -> None:
+    root = tmp_path / "notes-repo"
+    fill(root)
+    first, second = tmp_path / "one", tmp_path / "two"
+    for out in (first, second):
+        status, _, err = export_public_run(
+            root, out, "--generated-date", "2026-01-02"
+        )
+        assert status == 0, err
+    index = json.loads((first / "data" / "index.json").read_text("utf-8"))
+    assert index["generated"] == "2026-01-02"
+    # The same date gives byte-identical exports, manifest included.
+    names = sorted(
+        p.relative_to(first) for p in first.rglob("*") if p.is_file()
+    )
+    assert names == sorted(
+        p.relative_to(second) for p in second.rglob("*") if p.is_file()
+    )
+    for name in names:
+        assert (first / name).read_bytes() == (second / name).read_bytes()
+
+
+@pytest.mark.usefixtures("example_config")
+@pytest.mark.parametrize("bad", ["2026-1-2", "yesterday", "2026-02-30", ""])
+def test_static_export_generated_date_is_checked(
+    tmp_path: Path, bad: str
+) -> None:
+    root = tmp_path / "notes-repo"
+    fill(root)
+    out = tmp_path / "site"
+    status, _, err = export_public_run(root, out, "--generated-date", bad)
+    assert status == 1
+    assert "--generated-date" in err
+    assert not out.exists()
