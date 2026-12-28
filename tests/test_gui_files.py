@@ -266,6 +266,34 @@ def test_levels_a_primary_store_refuses_are_not_offered(setup: Setup) -> None:
     assert document["writable_levels"] == ["public", "personal"]
 
 
+def test_blocked_levels_are_explained_and_match_the_choices(
+    setup: Setup,
+) -> None:
+    document = setup.new()
+    assert document["level_limits"] == [
+        {"level": "private", "refused_by": ["small"]}
+    ]
+    blocked = {item["level"] for item in document["level_limits"]}
+    assert blocked == set(document["levels"]) - set(document["writable_levels"])
+
+
+def test_nothing_to_explain_when_every_level_can_be_chosen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        globals(), "CONFIG", CONFIG.replace('["a", "b", "small"]', '["a", "b"]')
+    )
+    document = Setup(tmp_path).new()
+    assert document["level_limits"] == []
+    assert document["writable_levels"] == document["levels"]
+
+
+def test_the_explanation_names_stores_and_levels_only(setup: Setup) -> None:
+    text = json.dumps(setup.new()["level_limits"])
+    assert str(setup.small) not in text
+    assert "/" not in text
+
+
 def test_level_is_required(setup: Setup) -> None:
     drop(setup, "x.pdf", PDF)
     body = {k: v for k, v in BODY.items() if k != "level"}

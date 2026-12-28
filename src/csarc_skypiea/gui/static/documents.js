@@ -182,6 +182,15 @@ export function renderDocuments(onChange = () => {}) {
     }
   }
 
+  function blockedNote(view) {
+    if (view.level_limits.length === 0) return null;
+    const parts = view.level_limits.map((item) => `${item.level}（${item.refused_by.join('、')}）`);
+    return el('p', {
+      className: 'notice',
+      text: `不能選：${parts.join('、')}。括號裡的主要 store 的分級上限比它低，收錄要寫進所有主要 store。`,
+    });
+  }
+
   function newFileRow(file, view, refresh) {
     const label = file.kind === 'orphan'
       ? `孤兒 blob（沒有來源卡）`
@@ -211,7 +220,7 @@ export function renderDocuments(onChange = () => {}) {
       if (year.value.trim()) body.year = Number(year.value);
       runFile('document-take-in', body, '收錄', refresh).finally(() => { take.disabled = false; });
     });
-    return el('li', {}, head, title, authors, year, level, take);
+    return el('li', {}, head, title, authors, year, level, take, blockedNote(view));
   }
 
   function syncRow(item, refresh) {
