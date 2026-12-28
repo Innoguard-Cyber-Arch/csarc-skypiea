@@ -39,6 +39,7 @@ from csarc_skypiea.collect import put_everywhere, timestamp, utc_now
 from csarc_skypiea.commands.base import JSON_SCHEMA, json_document
 from csarc_skypiea.config import TLP_LABELS, LocalStoreConfig
 from csarc_skypiea.gui.data import GuiData
+from csarc_skypiea.gui.locations import LevelLimit, level_limits
 from csarc_skypiea.gui.write import WriteError, confined
 from csarc_skypiea.pdf import MEDIA_TYPE
 from csarc_skypiea.store import (
@@ -105,6 +106,9 @@ class FilesView:
         levels: The classification levels of the workspace, lowest first.
         writable_levels: The levels that every primary store accepts; a
             file can be taken in only at one of these.
+        level_limits: Each level that some primary store refuses, with the
+            stores that refuse it, so the page can say why it is not
+            offered. It is the same data as the locations panel.
         new_files: Files and orphan blobs without a card.
         pending_sync: Card files that miss some primary store.
         unreachable: Primary stores that could not be asked.
@@ -114,6 +118,7 @@ class FilesView:
     has_local_store: bool
     levels: list[str]
     writable_levels: list[str]
+    level_limits: list[LevelLimit]
     new_files: list[NewFile]
     pending_sync: list[PendingSync]
     unreachable: list[str] = field(default_factory=list)
@@ -284,14 +289,12 @@ def files_document(target: GuiData) -> dict[str, Any]:
     root = _local_folder(target)
     found, skipped = new_files(target, cards)
     pending, unreachable = pending_sync(target, cards)
+    writable, limits = level_limits(target)
     view = FilesView(
         has_local_store=root is not None and root.is_dir(),
         levels=list(target.workspace.classification),
-        writable_levels=[
-            lv
-            for lv in target.workspace.classification
-            if all(accepts(s, lv) for s in primary_stores(target))
-        ],
+        writable_levels=writable,
+        level_limits=limits,
         new_files=found,
         pending_sync=pending,
         unreachable=unreachable,
