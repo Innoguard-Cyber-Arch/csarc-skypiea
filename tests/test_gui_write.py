@@ -1358,6 +1358,8 @@ DOCUMENT_REQUESTS = {
     "document-fetch": {"cards": [], "confirm_hosts": []},
     "document-mark-manual": {"card": "w:beta-2023"},
     "document-scan": {"folder": "inbox"},
+    "document-take-in": {"sha256": "0" * 64, "title": "T", "level": "public"},
+    "document-sync": {"sha256": "0" * 64},
     "document-job": {"job": "x"},
     "document-cancel": {"job": "x"},
 }

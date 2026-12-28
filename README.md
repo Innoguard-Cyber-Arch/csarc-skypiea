@@ -84,6 +84,7 @@ max_level = "personal"
 - 憑證只寫參照，不寫值。參照指到的內容是 `<access key id>:<secret access key>`。
   - `env:<變數名>`：讀環境變數。
   - `keychain:<item>`：讀系統鑰匙圈，service 是 `<item>`、account 是 `csarc-skypiea`。要裝選配的 `s3` extra（`uv sync --extra s3`，或安裝 `csarc-skypiea[s3]`），它會裝 `keyring`（MIT）。macOS 可以這樣存：`security add-generic-password -s <item> -a csarc-skypiea -w '<id>:<secret>'`。
+- macOS 鑰匙圈的存取權綁在程式身分上，而 `uv` 裝的 python 沒有穩定的簽章，所以每個新行程第一次讀同一個項目都會跳一次詢問，按「永遠允許」也留不住。要寫很多檔案時，不要用 shell 迴圈一個檔一個指令（`store put` 一次只處理一個檔，N 個檔就問 N 次）；用同一個 python 行程呼叫函式庫（`open_store` 讀一次金鑰，再對每個檔呼叫 `ContentStore.put_file`），只會問一次，回答「允許」就夠。GUI 的收錄與同步是同一個行程裡做的，所以一次 GUI 啟動最多問一次。
 - 寫入只寫一次：已有的物件不覆寫，上傳時帶 `If-None-Match: *`，伺服器也會用 `x-amz-content-sha256` 檢查內容；上傳後再整檔讀回驗證雜湊，才算存入。
 - 憑證讀不到時，那個 store 跳過並警告（`check`、`store verify`）；寫入目標是那個 store 時直接報錯。
 
@@ -594,6 +595,22 @@ GUI 的資料和 CLI 相同：每個 API 呼叫的都是 CLI 用的同一個函�
 5. 對一座島設定疊建到另一座島，再反過來設一次：第二次顯示成環的錯誤，檔案沒變。
 6. 在主張文字填 `<script>alert(1)</script>`：頁面照字顯示，沒有執行。
 7. 全部做完後在筆記 repo 跑 `csarc-skypiea check`：通過；用 `git status` 確認只有上面列出的檔案有變動，GUI 沒有提交任何東西。
+
+### 新檔案與同步
+
+把 PDF 直接放進工作區的本機 store 資料夾（`blobs/`、`derived/` 以外的任何位置，可以有子資料夾）。開「文獻」畫面時，「新檔案與同步」會列出：
+
+- 新檔案：沒有來源卡的檔案，顯示相對於 store 資料夾的名稱、大小和雜湊；內容相同的檔案算一筆。`blobs/` 裡沒有任何卡引用的檔案列成「孤兒 blob」。不是 PDF 的檔案只列出來，不能收錄。
+- 收錄：填標題、作者、年份和分級，按「收錄」。檔案先以雜湊寫進所有主要 store，每個 store 都讀回驗證，之後才寫來源卡；任何一步失敗都不會留下卡。分級只列出所有主要 store 都接受的等級，由使用者選，工具不猜。原本放進來的檔案不移動、不刪除。同雜湊的檔案已有卡時拒絕。
+- 待同步：版本的檔案只在部分主要 store（只算接受該卡分級的 store）時顯示，「補齊」把它複製到缺的 store 並驗證。連不上的 store 會列出來，不會讓整頁失敗。
+- 每次收錄和同步都在筆記 repo 的 `audit/intake.jsonl` 加一行（時間、動作、卡、雜湊、寫了哪些 store）；GUI 只改 `sources/` 和這個檔案，不執行 git，要自己提交。掃描不跟隨符號連結，不讀隱藏檔，回應裡不含本機絕對路徑。
+
+手動驗證清單（新檔案與同步，已在瀏覽器用複本驗過一次）：
+
+1. 用有兩個主要 store 的設定跑 `csarc-skypiea gui`，在第一個 store 資料夾放一個新 PDF：文獻畫面列出它，標題從 PDF 讀來。
+2. 填作者、年份、按「收錄」：畫面顯示完成，列表少一筆，`sources/` 多一張卡，兩個 store 都有檔案，`audit/intake.jsonl` 多一行，原檔還在。
+3. 另一個 store 缺的版本顯示「待同步」，按「補齊」後消失，audit 多一行 `sync`。
+4. 資料夾裡放一個指向別處的符號連結：畫面顯示「沒有讀取」，沒有列出那個檔案。
 
 安全設計（只給自己這台電腦用）：
 
