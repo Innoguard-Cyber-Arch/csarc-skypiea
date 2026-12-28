@@ -7,7 +7,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { landInput, labelNodes } from './scene_input.js';
 import { skyInput, islandLabelNodes, overviewDirection } from './sky_input.js';
 import { smokeInput, smokeStrength } from './smoke.js';
-import { houseLabelText, planHouseLabels, topicFocus, MAX_HOUSE_LABELS, CHAR_WIDTH } from './labels.js';
+import { houseLabelText, planHouseLabels, planRegionLabels, textWidth, topicFocus, MAX_HOUSE_LABELS, CHAR_WIDTH } from './labels.js';
 
 const SKY = 0xb9d4ee;
 const STATE_STYLE = {
@@ -328,7 +328,7 @@ export function createScene(container, layout, handlers, land = null, sky = null
       node.classList.add('scene-label-link');
       node.addEventListener('click', () => handlers.onFocusTopic?.(name));
       labelLayer.append(node);
-      labels.push({ node, at: new THREE.Vector3(input.labels[i].x, 1.5, input.labels[i].z) });
+      labels.push({ node, id: `district:${name}`, at: new THREE.Vector3(input.labels[i].x, 1.5, input.labels[i].z) });
     });
     container.append(labelLayer);
   }
@@ -380,7 +380,7 @@ export function createScene(container, layout, handlers, land = null, sky = null
     nodes.forEach((node, i) => {
       labelLayer.append(node);
       const at = skyData.islands[i];
-      const entry = { node, at: new THREE.Vector3(at.x, at.y + at.radius * 0.5 + 1, at.z) };
+      const entry = { node, id: `island:${at.code}`, code: at.code, at: new THREE.Vector3(at.x, at.y + at.radius * 0.5 + 1, at.z) };
       skyLabels.push(entry);
       labels.push(entry);
     });
@@ -547,7 +547,7 @@ export function createScene(container, layout, handlers, land = null, sky = null
   const pool = [];
   const landList = input ? [...landHouses].map(([id, at]) => ({ id, ...at })) : [];
   const texts = new Map();
-  function placeHouseLabels(w, h) {
+  function placeHouseLabels(w, h, taken) {
     if (landList.length === 0 || !handlers.cardLabel) return;
     const project = (x, y, z) => {
       projected.set(x, y, z).project(camera);
@@ -558,7 +558,7 @@ export function createScene(container, layout, handlers, land = null, sky = null
       };
     };
     const width = (id) => ((texts.get(id) ?? id).length + 1) * CHAR_WIDTH;
-    const plan = planHouseLabels(landList, camera.position, project, { width });
+    const plan = planHouseLabels(landList, camera.position, project, { width, bounds: { w, h }, taken });
     for (let i = 0; i < MAX_HOUSE_LABELS; i++) {
       if (!pool[i]) {
         const node = document.createElement('span');
@@ -593,19 +593,38 @@ export function createScene(container, layout, handlers, land = null, sky = null
       node.style.transform = `translate(${item.sx}px, ${item.sy}px) translate(-50%, -100%)`;
     }
   }
+  // District and island names are placed first, by the same rule as the
+  // house labels (labels.js): none covers another or leaves the view, a name
+  // of the focused island wins a clash, then the nearer one. The house labels
+  // then keep clear of the names that were placed.
   function placeLabels() {
     const { clientWidth: w, clientHeight: h } = container;
-    placeHouseLabels(w, h);
-    if (labels.length === 0) return;
-    for (const { node, at } of labels) {
-      projected.copy(at).project(camera);
+    const entries = [];
+    for (const entry of labels) {
+      projected.copy(entry.at).project(camera);
       const visible = projected.z < 1 && Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1;
-      node.hidden = !visible;
-      if (visible) {
-        node.style.transform =
-          `translate(${((projected.x + 1) / 2) * w}px, ${((1 - projected.y) / 2) * h}px)`;
-      }
+      entry.node.hidden = true;
+      if (!visible) continue;
+      entry.width ??= textWidth(entry.node.textContent);
+      entries.push({
+        id: entry.id,
+        sx: ((projected.x + 1) / 2) * w,
+        sy: ((1 - projected.y) / 2) * h,
+        w: entry.width,
+        depth: projected.z,
+      });
     }
+    const first = new Set(
+      smokeFocus?.island ? [`island:${smokeFocus.island}`] : [],
+    );
+    const { placed, boxes } = planRegionLabels(entries, { bounds: { w, h }, first });
+    const byId = new Map(labels.map((entry) => [entry.id, entry]));
+    for (const item of placed) {
+      const { node } = byId.get(item.id);
+      node.hidden = false;
+      node.style.transform = `translate(${item.sx}px, ${item.sy}px) translate(-50%, -100%)`;
+    }
+    placeHouseLabels(w, h, boxes);
   }
 
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;

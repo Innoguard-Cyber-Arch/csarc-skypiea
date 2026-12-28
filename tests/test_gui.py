@@ -2964,6 +2964,132 @@ def test_far_view_shows_no_house_labels() -> None:
 
 
 @needs_node
+def test_district_and_island_labels_do_not_overlap() -> None:
+    out = run_labels(
+        """
+        const entries = [
+          { id: 'district:a', sx: 300, sy: 200, w: 80, depth: 0.5 },
+          { id: 'district:b', sx: 330, sy: 205, w: 80, depth: 0.4 },
+          { id: 'island:x', sx: 600, sy: 100, w: 60, depth: 0.9 },
+        ];
+        const view = { bounds: { w: 800, h: 600 } };
+        const { placed, boxes } = m.planRegionLabels(entries, view);
+        let overlaps = 0;
+        boxes.forEach((a, i) => boxes.forEach((b, j) => {
+          if (i < j && m.boxesOverlap(a, b)) overlaps += 1;
+        }));
+        return { ids: placed.map((p) => p.id), overlaps };
+        """,
+        None,
+    )
+    # b is nearer, so it wins the clash with a; the far island is apart.
+    assert out["ids"] == ["district:b", "island:x"]
+    assert out["overlaps"] == 0
+
+
+@needs_node
+def test_a_focused_label_wins_a_clash_before_a_nearer_one() -> None:
+    out = run_labels(
+        """
+        const entries = [
+          { id: 'island:near', sx: 300, sy: 200, w: 80, depth: 0.1 },
+          { id: 'island:chosen', sx: 310, sy: 200, w: 80, depth: 0.9 },
+        ];
+        const plain = m.planRegionLabels(entries, {}).placed.map((p) => p.id);
+        const chosen = m.planRegionLabels(entries,
+          { first: new Set(['island:chosen']) }).placed.map((p) => p.id);
+        return { plain, chosen };
+        """,
+        None,
+    )
+    assert out["plain"] == ["island:near"]
+    assert out["chosen"] == ["island:chosen"]
+
+
+@needs_node
+def test_labels_without_a_clash_all_stay() -> None:
+    out = run_labels(
+        """
+        const entries = [0, 1, 2, 3].map((n) =>
+          ({ id: `district:${n}`, sx: 100 + n * 150, sy: 300, w: 80,
+             depth: n }));
+        const view = { bounds: { w: 800, h: 600 } };
+        return m.planRegionLabels(entries, view).placed.length;
+        """,
+        None,
+    )
+    assert out == 4
+
+
+@needs_node
+def test_labels_near_the_edge_move_inward_and_never_leave_the_view() -> None:
+    out = run_labels(
+        """
+        const entries = [
+          { id: 'left', sx: 2, sy: 300, w: 80, depth: 1 },
+          { id: 'right', sx: 799, sy: 300, w: 80, depth: 2 },
+          { id: 'top', sx: 400, sy: 3, w: 80, depth: 3 },
+          { id: 'low', sx: 400, sy: 700, w: 80, depth: 4 },
+        ];
+        const view = { bounds: { w: 800, h: 600 } };
+        return m.planRegionLabels(entries, view).placed;
+        """,
+        None,
+    )
+    assert out
+    for item in out:
+        assert 40 <= item["sx"] <= 760
+        assert 20 <= item["sy"] <= 600
+
+
+@needs_node
+def test_a_label_wider_than_the_view_is_dropped_not_cut() -> None:
+    out = run_labels(
+        """
+        const entries = [{ id: 'wide', sx: 100, sy: 100, w: 300, depth: 1 },
+                         { id: 'fits', sx: 100, sy: 200, w: 60, depth: 2 }];
+        const view = { bounds: { w: 200, h: 400 } };
+        return m.planRegionLabels(entries, view).placed.map((p) => p.id);
+        """,
+        None,
+    )
+    assert out == ["fits"]
+
+
+@needs_node
+def test_house_labels_keep_clear_of_the_names_placed_before_them() -> None:
+    houses = [{"id": "w:c1", "x": 0.0, "z": 0.0, "h": 1.0}]
+    out = run_labels(
+        ORTHO
+        + """
+        const free = m.planHouseLabels(data, { x: 0, y: 6, z: 0 }, project,
+          { bounds: { w: 800, h: 600 } });
+        const name = { id: 'district:d', sx: free[0].sx, sy: free[0].sy,
+                       w: 80, depth: 0.1 };
+        const names = m.planRegionLabels([name],
+          { bounds: { w: 800, h: 600 } });
+        const after = m.planHouseLabels(data, { x: 0, y: 6, z: 0 }, project,
+          { bounds: { w: 800, h: 600 }, taken: names.boxes });
+        return { free: free.length, after: after.length };
+        """,
+        houses,
+    )
+    assert out == {"free": 1, "after": 0}
+
+
+@needs_node
+def test_label_text_width_counts_wide_characters_twice() -> None:
+    out = run_labels(
+        """
+        return { latin: m.textWidth('abcd'), wide: m.textWidth('提示注入'),
+                 empty: m.textWidth('') };
+        """,
+        None,
+    )
+    assert out["wide"] > out["latin"] > out["empty"]
+
+
+@needs_node
 def test_label_visibility_is_bounded() -> None:
     houses = [
         {
