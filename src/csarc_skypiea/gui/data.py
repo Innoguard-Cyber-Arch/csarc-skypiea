@@ -39,6 +39,7 @@ from csarc_skypiea.commands.notes import check_result, inventory
 from csarc_skypiea.commands.sources import manual_queue
 from csarc_skypiea.commands.workspace import workspace_info
 from csarc_skypiea.config import Config, Workspace
+from csarc_skypiea.gui.hashes import HashCache
 from csarc_skypiea.islands import (
     IslandRepository,
     cited_work,
@@ -171,6 +172,8 @@ class GuiData:
         # threads share it, so the lock guards each lookup and fetch.
         self._copies: dict[str, Path] = {}
         self._copies_lock = threading.Lock()
+        # Hashes of scanned store-folder files, so a refresh is cheap.
+        self.hashes = HashCache()
         for store_config in config.stores_for(workspace):
             try:
                 self.stores.append(open_store(store_config, workspace))

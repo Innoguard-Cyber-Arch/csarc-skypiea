@@ -14,6 +14,8 @@ Endpoint                    Same function as
 ``document-fetch``          ``fetch`` (``missing``: ``--missing``)
 ``document-mark-manual``    ``mark-manual``
 ``document-scan``           ``scan``
+``document-take-in``        (no CLI command: takes in a file)
+``document-sync``           (no CLI command: fills stores)
 ``document-job``            (no CLI command: reads a job)
 ``document-cancel``         (no CLI command: stops a job)
 ==========================  =====================================
@@ -29,9 +31,10 @@ request that it would send fails. Every request goes through
 private, link-local and metadata addresses, also on a redirect.
 
 The only files that an action changes are the source cards below
-``sources/`` of the target notes repository (and store files, which the
-answer lists as addresses). ``scan`` reads PDFs only from a folder below the
-notes repository. This module never runs git.
+``sources/`` of the target notes repository, ``audit/intake.jsonl`` (for
+``document-take-in`` and ``document-sync``, see :mod:`csarc_skypiea.gui.files`),
+and store files, which the answer lists as addresses. ``scan`` reads PDFs
+only from a folder below the notes repository. This module never runs git.
 """
 
 import argparse
@@ -64,6 +67,7 @@ from csarc_skypiea.commands.sources import (
 )
 from csarc_skypiea.config import TLP_LABELS
 from csarc_skypiea.gui.data import GuiData
+from csarc_skypiea.gui.files import sync, take_in
 from csarc_skypiea.gui.netguard import (
     GuardedHttp,
     PublicUrllibClient,
@@ -92,7 +96,12 @@ Body = Mapping[str, Any]
 # Seconds a network action may run before it is asked to stop.
 JOB_TIMEOUT = 600.0
 NETWORK_ENDPOINTS = ("document-add", "document-fetch")
-LOCAL_ENDPOINTS = ("document-mark-manual", "document-scan")
+LOCAL_ENDPOINTS = (
+    "document-mark-manual",
+    "document-scan",
+    "document-take-in",
+    "document-sync",
+)
 JOB_ENDPOINTS = ("document-plan", "document-job", "document-cancel")
 ENDPOINTS = (*NETWORK_ENDPOINTS, *LOCAL_ENDPOINTS, *JOB_ENDPOINTS)
 SOURCES_DIR = "sources"
@@ -289,6 +298,8 @@ class DocumentService:
             return self._mark_manual(target, body)
         if endpoint == "document-scan":
             return self._scan(target, body)
+        if endpoint in ("document-take-in", "document-sync"):
+            return self._files(target, endpoint, body)
         return self._start(target, endpoint, body)
 
     # Plan: the hosts that an action will contact.
@@ -437,6 +448,22 @@ class DocumentService:
             note=_text(body, "note", required=False),
         )
         return self._local(target, lambda ctx: run_mark_manual(ctx, args))
+
+    def _files(
+        self, target: GuiData, endpoint: str, body: Body
+    ) -> dict[str, Any]:
+        """Take in or sync a file; a store failure is shown with its reason.
+
+        The message of a store error names the store and what to do, and
+        never holds a credential, so the page can show it.
+        """
+        action = take_in if endpoint == "document-take-in" else sync
+        try:
+            return action(target, body)
+        except ClassificationError:
+            raise
+        except (StoreError, NetworkError) as error:
+            raise WriteError(str(error), HTTPStatus.BAD_GATEWAY) from None
 
     def _scan(self, target: GuiData, body: Body) -> dict[str, Any]:
         _check_keys(body, ("folder",))
