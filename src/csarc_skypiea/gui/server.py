@@ -55,6 +55,7 @@ from csarc_skypiea.gui.data import PDF, FileRef, GuiData, NotFoundError
 from csarc_skypiea.gui.documents import ENDPOINTS as DOCUMENT_ENDPOINTS
 from csarc_skypiea.gui.documents import DocumentService
 from csarc_skypiea.gui.files import files_document
+from csarc_skypiea.gui.locations import locations_document
 from csarc_skypiea.gui.mounts import Mounts, TreeDeniedError
 from csarc_skypiea.gui.write import WriteError, write
 from csarc_skypiea.islands import CARD_ID, IslandError
@@ -461,6 +462,7 @@ class GuiHandler(BaseHTTPRequestHandler):
             ),
             "/api/check": data.check,
             "/api/files": lambda: files_document(data),
+            "/api/locations": lambda: locations_document(data),
             "/api/inventory": lambda: data.inventory(_one(query, "island")),
             "/api/queue": lambda: data.queue(_one(query, "island")),
             "/api/workspaces": lambda: mounts.document(

@@ -3603,3 +3603,19 @@ def test_static_export_generated_date_is_checked(
     assert status == 1
     assert "--generated-date" in err
     assert not out.exists()
+
+
+def test_locations_panel_hides_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The panel names where data lives and never a credential (#193)."""
+    from test_gui_locations import SECRET_ITEM, build
+
+    from csarc_skypiea.gui.locations import locations_document
+
+    data = build(tmp_path, monkeypatch)
+    text = json.dumps(locations_document(data))
+    assert SECRET_ITEM not in text
+    assert "hunter2" not in text
+    assert "secret-value" not in text
+    assert '"credentials": "keychain"' in text

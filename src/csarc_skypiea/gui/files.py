@@ -230,14 +230,14 @@ def new_files(
     return list(grouped.values()), skipped
 
 
-def _primary(target: GuiData) -> list[ContentStore]:
+def primary_stores(target: GuiData) -> list[ContentStore]:
     names = {
         c.name for c in target.config.stores_for(target.workspace) if c.primary
     }
     return [s for s in target.stores if s.name in names]
 
 
-def _accepts(store: ContentStore, level: str) -> bool:
+def accepts(store: ContentStore, level: str) -> bool:
     try:
         store.check_level(level)
     except ClassificationError:
@@ -249,11 +249,11 @@ def pending_sync(
     target: GuiData, cards: Sequence[SourceCard]
 ) -> tuple[list[PendingSync], list[str]]:
     """Return the card files that miss a primary store, and stores not asked."""
-    primary = _primary(target)
+    primary = primary_stores(target)
     unreachable: set[str] = set()
     result = []
     for card in cards:
-        stores = [s for s in primary if _accepts(s, card.classification)]
+        stores = [s for s in primary if accepts(s, card.classification)]
         for version in card.versions:
             for record in version.files:
                 present, missing = [], []
@@ -290,7 +290,7 @@ def files_document(target: GuiData) -> dict[str, Any]:
         writable_levels=[
             lv
             for lv in target.workspace.classification
-            if all(_accepts(s, lv) for s in _primary(target))
+            if all(accepts(s, lv) for s in primary_stores(target))
         ],
         new_files=found,
         pending_sync=pending,
@@ -427,7 +427,7 @@ def take_in(target: GuiData, body: Body) -> dict[str, Any]:
         )
     if not entry.pdf:
         raise WriteError("Only a PDF file can be taken in.")
-    stores = _primary(target)
+    stores = primary_stores(target)
     if not stores:
         raise WriteError("The workspace has no primary store to write to.")
     data = _read(target, entry)
@@ -490,7 +490,9 @@ def sync(target: GuiData, body: Body) -> dict[str, Any]:
     card = _listed(cards).get(digest)
     if card is None:
         raise WriteError("No card lists this file.", HTTPStatus.NOT_FOUND)
-    stores = [s for s in _primary(target) if _accepts(s, card.classification)]
+    stores = [
+        s for s in primary_stores(target) if accepts(s, card.classification)
+    ]
     missing = [s for s in stores if not s.has(digest)]
     if not missing:
         raise WriteError(
