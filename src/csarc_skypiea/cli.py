@@ -30,6 +30,7 @@ from csarc_skypiea.config import (
 from csarc_skypiea.identifiers import IdentifierError
 from csarc_skypiea.islands import IslandError
 from csarc_skypiea.net import HttpClient, NetworkError, UrllibClient
+from csarc_skypiea.setup import DEFAULT_NAME, InitError, run_init
 from csarc_skypiea.sources import SourceError
 from csarc_skypiea.store import StoreError
 from csarc_skypiea.topics import TopicsError
@@ -80,6 +81,18 @@ def build_parser(
             serves_mounted=command.serves_mounted,
         )
         command.configure(sub)
+    init = subparsers.add_parser(
+        "init",
+        help="write a first configuration from two answers",
+        description="Write the configuration file for one personal "
+        "workspace: the folder of the notes and the folder of the original "
+        "files. Without those flags, ask in a terminal. An existing file is "
+        "never changed.",
+    )
+    init.add_argument("--notes", type=Path, dest="init_notes", default=None)
+    init.add_argument("--sources", type=Path, default=None)
+    init.add_argument("--name", default=DEFAULT_NAME, help="workspace name")
+    init.set_defaults(handler=None)
     return parser
 
 
@@ -90,6 +103,7 @@ def main(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
     http: HttpClient | None = None,
+    stdin: TextIO | None = None,
 ) -> int:
     """Run one command and return the exit status.
 
@@ -100,6 +114,10 @@ def main(
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
     args = build_parser().parse_args(argv)
+    if args.command == "init":
+        return init_command(
+            args, env, out, err, sys.stdin if stdin is None else stdin
+        )
     try:
         levels = getattr(args, "levels", None)
         names: list[str] | None = args.workspace
@@ -148,6 +166,37 @@ def main(
         # message-pattern: allow X1 scripts read the workspace line
         ctx.out(f"workspace: {ctx.workspace.name}")
     return run_handler(ctx, args)
+
+
+def init_command(
+    args: argparse.Namespace,
+    env: Mapping[str, str] | None,
+    out: TextIO,
+    err: TextIO,
+    stdin: TextIO,
+) -> int:
+    """Write the first configuration; it needs no configuration to exist."""
+    config = args.config or config_path(env)
+    try:
+        result = run_init(
+            config,
+            notes=args.init_notes,
+            sources=args.sources,
+            name=args.name,
+            stdin=stdin,
+            stdout=out,
+        )
+    except InitError as error:
+        err.write(f"ERROR: {error}\n")
+        return EXIT_ERROR
+    except OSError as error:
+        err.write(f"ERROR: {error}\n")
+        return EXIT_ERROR
+    out.write(f"OK: Wrote '{result.config}'.\n")
+    out.write(f"notes: {result.notes}\n")
+    out.write(f"files: {result.sources}\n")
+    out.write("Next: run 'csarc-skypiea gui' to open the pages.\n")
+    return EXIT_OK
 
 
 def choose_target(
