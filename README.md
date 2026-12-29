@@ -15,6 +15,26 @@
 
 授權：[Apache-2.0](LICENSE)。
 
+## 快速開始（個人使用，兩步）
+
+```bash
+csarc-skypiea init      # 回答兩個問題：筆記放哪、原檔放哪（按 Enter 用預設值）
+csarc-skypiea gui       # 開啟畫面
+```
+
+`init` 會問筆記資料夾和原檔（PDF）資料夾，建立它們，並在 `~/.config/csarc-skypiea/config.toml` 寫出設定：一個工作區 `me`、預設四級（`public`、`personal`、`private`、`secret`）、一個本機 store。要自己指定就給旗標：`csarc-skypiea init --notes <資料夾> --sources <資料夾>`（不在終端機時兩個旗標都必須給，不會卡住等輸入）。要換設定檔路徑：`csarc-skypiea --config <檔案> init`。設定檔已經存在時，`init` 不會改它，只告訴你它在哪。
+
+之後把 PDF 放進原檔資料夾，開 GUI 的「文獻」畫面，就會列在「新檔案」，填標題和分級按「收錄」。要把原檔放在 Dropbox 之類的同步資料夾，`--sources` 就指到那裡；兩台電腦同步靠它，不需要任何線上儲存或金鑰。
+
+下面的 S3 store（Cloudflare R2 等）、鑰匙圈和多個工作區，只有要跟別人線上共用檔案時才需要，是選配。
+
+手動驗證清單（init，已用複本在終端機和瀏覽器驗過一次）：
+
+1. 用暫時的 `--config` 跑 `csarc-skypiea --config <檔案> init --notes <a> --sources <b>`：印出設定檔路徑和下一步；兩個資料夾被建立；檔案裡沒有 `credentials`、`endpoint`、`bucket`。
+2. 再跑一次同一個指令：拒絕，原檔不變。
+3. 把一個 PDF 放進 `<b>`，用同一個 `CSARC_SKYPIEA_CONFIG` 跑 `csarc-skypiea gui`：「文獻」畫面列出它，分級選單有四級；「位置」畫面顯示兩個資料夾。
+4. 在真的終端機不帶旗標跑 `init`：問兩個問題，Enter 用預設值。
+
 ## 設定與使用
 
 程式還在開發，目前可以讀設定、查看工作區，以及操作本機 store。
