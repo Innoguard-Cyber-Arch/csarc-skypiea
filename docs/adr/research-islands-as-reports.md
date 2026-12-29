@@ -3,10 +3,10 @@
 - **狀態：**Proposed
 - **日期：**2026-12-26
 - **來源 Issue：**[Issue #112](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/112)
-- **實作 PR：**[PR #113](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/113)（只有文件）；實作：Milestone 9（[#137](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/137)）在 v0.7.0 出貨，PR [#143](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/143)、[#144](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/144)、[#145](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/145)、[#146](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/146)、[#147](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/147)
+- **實作 PR：**[PR #113](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/113)（只有文件）；實作：Milestone 9（[#137](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/137)）在 v0.7.0 出貨，Milestone 10（[#150](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/150)）在 v0.8.0 出貨；Milestone 9 的 PR [#143](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/143)、[#144](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/144)、[#145](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/145)、[#146](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/146)、[#147](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/147)
 - **關係：**修訂 [research-islands-and-local-gui](research-islands-and-local-gui.md) 的決定 1 與 4；補充 [workspaces](workspaces.md) 的決定 3、4 與 [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md)。不改變工作區的隔離規則、分級，也不改變本機 GUI 與 Three.js 的決定。
 
-狀態說明：決定 1 至 4 的資料模型與決定 14、15 的本機部分已由 Milestone 9 出貨，其餘仍是建議；維護者尚未把整份 ADR 改為 Accepted。
+狀態說明：決定 1 至 4 的資料模型與決定 14、15 的本機部分已由 Milestone 9（v0.7.0）出貨。Milestone 10（v0.8.0）出貨了本機 GUI 的部分：大地版面（決定 3a）、浮空島與修訂回看、GUI 掛載多個工作區與選主題樹（決定 14、15）、報告、修訂與主張的面板與受保護的寫入。還沒出貨：MCP（決定 8）、網頁登入與託管服務、本機搜尋與 RAG（決定 10、12）、重新命名模組（決定 11）、分享與撤回（決定 7、16）、命令列讀取另一個工作區的主題樹。維護者尚未把整份 ADR 改為 Accepted。
 
 ## 問題與限制
 
@@ -25,7 +25,7 @@
 - 島只能和另一座島共用卡，畫成橋；沒有「這座島建在那座島之上」的關係。
 - 島的筆記放在 `islands/<島代號>/`，筆記屬於島；維護者的說法是筆記在大地，島引用筆記。一份筆記想被兩座島引用時，現在做不到。
 - 一次只作用在一個工作區。個人本機資料夾與團體 repo 沒有辦法同時出現在同一個畫面裡互相引用。
-- 沒有 MCP 介面；GUI 唯讀，不能從圖上建島或登島。
+- 沒有 MCP 介面；GUI 唯讀，不能從圖上建島或登島。（Milestone 10 之後：GUI 已有受保護的寫入，可以編修訂、主張與主題、加入與抓取文件、設定疊建；仍不能提交、推送或開 PR；MCP 仍然沒有。）
 
 限制：
 
@@ -57,11 +57,11 @@
    - `check` 只驗證 `evidence` 引用的卡版本與頁碼存在，不判斷主張是否成立。
    - 刻意不做：主張之間的論證圖、跨島引用主張、強制每座島都要有主張、由工具推斷 `status`（一律人填）。
 3. **島可以疊建。** 新的島由新的原始文件、新的筆記和既有的島一起建成，用 `builds-on` 關係記錄。一系列相關的研究可以組成大島（島群）。GUI 上，建在舊島之上的新島畫在舊島旁或上方，舊島不消失。
-3a. **大地的版面穩定，空島的位置不穩定。**（維護者 2026-12-27 說明；機制是建議，待確認。）
+3a. **大地的版面穩定，空島的位置不穩定。**（維護者 2026-12-27 說明；機制在 Milestone 10（v0.8.0）出貨：大地版面依到達順序與主題樹推導，見 #158；空島依引用的卡位置浮在大地上方並可依修訂回看，見 #163。）
    - 大地：來源卡與筆記組成的城邦，版面穩定。新卡加進來時，既有房子的位置不動，新房子放在空位。回看「第 N 張卡加入時的城」，看到的是現在這座城的一部分，位置相同。
    - 空島：位置不固定。島浮在它引用的大地上方，位置由它引用的卡與筆記，以及 `builds-on` 指向的島推導。證據增減、立場改變或疊建時，島可以移動、變大或變形。
    - 回看島在某次修訂的樣子：大地不動，只換那次修訂引用了哪些卡與筆記（決定 2a 的修訂紀錄），島就畫出當時的樣子。這是大地穩定換來的好處。
-   - 建議機制（待確認）：大地的版面由卡的加入順序與分類推導，不另存座標；島的位置由它引用的房子在大地上的位置推導，同一份輸入仍然逐位元組相同。
+   - 機制（已出貨，v0.8.0）：大地的版面由卡的加入順序與分類推導，不另存座標；島的位置由它引用的房子在大地上的位置推導，同一份輸入仍然逐位元組相同。
    - 與現行 layout 的差別：現行 layout 以島為單位，房子畫在島上，卡數決定島的大小與群島排列，沒有獨立於島之外的大地版面。新模型需要一個不依賴島的大地版面，島另外畫在上面。這是大改，不是調整。
 3b. **分類屬於擁有者：主題是主題，分類方式因人而異。**（維護者 2026-12-27 確認。）
    - 每個擁有者（個人或團體）有自己的主題樹，用自己的方式把卡與筆記分類。同一個主題，在不同擁有者的樹上位置可以不同。
@@ -100,15 +100,15 @@
     - 本機啟動讀取本機內容，不需要登入，也不需要身分檔案。執行本機工具不要求身分。
     - 網頁登入（需要身分的部分）另開 Milestone，在本機版完成之後（公開 demo 與登入服務的設計見 [hosted-service-and-public-demo](hosted-service-and-public-demo.md)）。身分的來源與保存位置、個人內容在網頁模式如何隔離、團體內容如何同步到本機，留在那個 Milestone 決定，並先寫威脅模型。
     - 團體內容與個人內容的呈現規則（決定 5、6）在本機模式就要成立，之後網頁模式沿用同一套規則。
-14. **擁有者就是工作區，設定可以同時掛載多個。**（Milestone 9 已在命令列出貨；GUI 的掛載在之後的 Milestone 出貨。）
+14. **擁有者就是工作區，設定可以同時掛載多個。**（Milestone 9 已在命令列出貨；GUI 的掛載在 Milestone 10（v0.8.0）出貨。）
     - 不新增「擁有者」概念：團體是一個 repo 形式的工作區，個人是一個本機資料夾形式的工作區，沿用 [workspaces](workspaces.md) 的決定 3、4、5、6。
-    - 出貨的做法：`config.toml` 新增 `default_workspaces`（列出一組預設掛載的工作區），保留原本的 `default_workspace`；兩者不能同時設定，同時設定是設定錯誤。指令接受重複的 `--workspace`。掛載只代表一起看，仍受預設拒絕與政策限制。v0.7.0 的 GUI 還不能掛載多個工作區，之後的 Milestone 才加。
+    - 出貨的做法：`config.toml` 新增 `default_workspaces`（列出一組預設掛載的工作區），保留原本的 `default_workspace`；兩者不能同時設定，同時設定是設定錯誤。指令接受重複的 `--workspace`。掛載只代表一起看，仍受預設拒絕與政策限制。v0.8.0 的 GUI 可以重複 `--workspace` 或用 `default_workspaces` 掛載多個工作區：左欄列出它們，每份資料標明工作區，寫入前要先選寫入目標（選擇只存在分頁，伺服器不記）。GUI 沒有提交、推送或開 PR 的功能。
     - 已出貨：寫入一定指定目標工作區；掛載了多個工作區時，寫入指令要用 `--target <工作區>`，沒指定就拒絕執行並說明原因，不猜，也沒有「寫到全部」。
     - 已出貨：工作區可以用 `path` 指向本機資料夾，不要求是 git repo。沒有 git 時，舊版本報告只保留修訂紀錄，是否要求個人資料夾用 git 仍未決（Unresolved 1）。
-15. **主題樹是擁有者自己的一個檔案。**（依決定 3b。Milestone 9 出貨檔案的載入與驗證；大地版面和 `uses` 的讀取沒有在 Milestone 9 出貨。）
+15. **主題樹是擁有者自己的一個檔案。**（依決定 3b。Milestone 9 出貨檔案的載入與驗證；大地版面在 Milestone 10 出貨；`uses` 的讀取只有 GUI 出貨，命令列還沒有。）
     - 已出貨：每個工作區的根目錄可以有 `topics.yaml`：`topics:` 是樹（每個節點有 `id`、`name`、選填 `children`，最多 6 層），`assign:` 是卡 ID 對主題 `id` 清單的對應。`topics` 指令列出樹，`check` 驗證它（重複 `id`、不存在的卡、不在樹裡的主題、成環、太深都是錯誤）；沒有這個檔案的工作區照常通過。沒有歸類的卡是未分類。
-    - 個人使用團體的分類：個人在自己的 `topics.yaml` 用 `uses: <工作區>` 引用團體的樹（唯讀）；個人對團體的卡的歸類，寫在個人自己的 `assign:`，不改團體的檔案。要改團體的分類，另外提交給那個團體的 repo。沒出貨的部分：v0.7.0 只讀 `uses` 欄位，`check` 對它發出警告；實際讀取另一個工作區的樹（要兩邊政策都允許）在之後才做。
-    - 大地版面（決定 3a）依選定的 `topics.yaml` 推導，每個檔案各自穩定。這一點沒有在 Milestone 9 出貨；v0.7.0 的版面還沒有讀 `topics.yaml`。現行島的 `sources` 裡的 `topic` 是遷移來源。
+    - 個人使用團體的分類：個人在自己的 `topics.yaml` 用 `uses: <工作區>` 引用團體的樹（唯讀）；個人對團體的卡的歸類，寫在個人自己的 `assign:`，不改團體的檔案。要改團體的分類，另外提交給那個團體的 repo。出貨的部分：v0.8.0 的 GUI 選到有 `uses` 的樹時，會讀被引用的工作區的樹（唯讀、不跟著它的 `uses`），條件是兩邊的政策都允許、而且那個工作區也掛載了，否則拒絕並說明原因。沒出貨的部分：命令列的 `topics` 與 `check` 仍只讀 `uses` 欄位，對它發出警告，不讀另一個工作區的樹。
+    - 大地版面（決定 3a）依選定的 `topics.yaml` 推導，每個檔案各自穩定。這一點在 Milestone 10 出貨（v0.8.0）：`layout --land` 讀 `topics.yaml`，GUI 的大地照它畫，換樹時重排（#158、#183）。現行島的 `sources` 裡的 `topic` 是遷移來源。
 16. **分享的單位與撤回沿用交換層。**（建議，待確認。）
     - 分享單位：一張卡、一份筆記或一座島，每次明確指定，預設不分享。分享卡只給清單（ID、書目、雜湊、分級），不給檔案；筆記與島依 [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md) 的決定 3，另外許可並由人確認。
     - 分享島時，給的是報告、主張與它引用的卡與筆記的 ID；對方要取得被引用的卡與筆記，要另外許可。
