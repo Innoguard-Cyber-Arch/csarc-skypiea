@@ -31,8 +31,14 @@ _ = loopback_only
 
 
 @pytest.fixture
-def setup_server(tmp_path: Path) -> Iterator[SetupServer]:
-    running = SetupServer(tmp_path / "config" / "config.toml")
+def home(isolated_home: Path) -> Path:
+    """The home folder of the test: the page makes folders only inside it."""
+    return isolated_home
+
+
+@pytest.fixture
+def setup_server(home: Path) -> Iterator[SetupServer]:
+    running = SetupServer(home / "config" / "config.toml")
     thread = threading.Thread(target=running.serve_forever, daemon=True)
     thread.start()
     try:
@@ -43,10 +49,10 @@ def setup_server(tmp_path: Path) -> Iterator[SetupServer]:
         thread.join(timeout=5)
 
 
-def answer(tmp_path: Path, **change: object) -> dict[str, Any]:
+def answer(home: Path, **change: object) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "notes": str(tmp_path / "notes"),
-        "sources": str(tmp_path / "files"),
+        "notes": str(home / "notes"),
+        "sources": str(home / "files"),
     }
     body.update(change)
     return body
@@ -69,47 +75,47 @@ def test_setup_page_shows_the_defaults_and_the_config_path(
 
 
 def test_setup_write_needs_the_session_and_origin(
-    setup_server: SetupServer, tmp_path: Path
+    setup_server: SetupServer, home: Path
 ) -> None:
     path = "/api/write/setup"
     session(setup_server)
     checks = {
-        "no cookie": post(setup_server, path, answer(tmp_path), cookie=None),
+        "no cookie": post(setup_server, path, answer(home), cookie=None),
         "wrong cookie": post(
-            setup_server, path, answer(tmp_path), cookie="skypiea_gui_1=x"
+            setup_server, path, answer(home), cookie="skypiea_gui_1=x"
         ),
-        "no origin": post(setup_server, path, answer(tmp_path), origin=None),
+        "no origin": post(setup_server, path, answer(home), origin=None),
         "other origin": post(
             setup_server,
             path,
-            answer(tmp_path),
+            answer(home),
             origin="http://evil.example",
         ),
         "other host": post(
-            setup_server, path, answer(tmp_path), host="evil.example"
+            setup_server, path, answer(home), host="evil.example"
         ),
     }
     for name, (status, _) in checks.items():
         assert status == 403, name
     status, _ = post(
-        setup_server, path, answer(tmp_path), content_type="text/plain"
+        setup_server, path, answer(home), content_type="text/plain"
     )
     assert status == 415
     assert not setup_server.config.exists()
-    assert not (tmp_path / "notes").exists()
+    assert not (home / "notes").exists()
     assert setup_server.result is None
 
 
 def test_setup_writes_the_config_and_the_folders(
-    setup_server: SetupServer, tmp_path: Path
+    setup_server: SetupServer, home: Path
 ) -> None:
-    status, document = post(setup_server, "/api/write/setup", answer(tmp_path))
+    status, document = post(setup_server, "/api/write/setup", answer(home))
     assert status == 200
     assert document == {"ok": True}
     loaded = load_config(setup_server.config)
-    assert loaded.workspaces["me"].path == tmp_path / "notes"
-    assert (tmp_path / "notes").is_dir()
-    assert (tmp_path / "files").is_dir()
+    assert loaded.workspaces["me"].path == home / "notes"
+    assert (home / "notes").is_dir()
+    assert (home / "files").is_dir()
     assert setup_server.result is not None
     text = setup_server.config.read_text(encoding="utf-8")
     for word in ("credentials", "keychain", "endpoint", "bucket"):
@@ -126,23 +132,23 @@ def test_setup_writes_the_config_and_the_folders(
     ],
 )
 def test_setup_refuses_a_bad_answer_and_writes_nothing(
-    setup_server: SetupServer, tmp_path: Path, change: dict[str, Any]
+    setup_server: SetupServer, home: Path, change: dict[str, Any]
 ) -> None:
     status, document = post(
-        setup_server, "/api/write/setup", answer(tmp_path, **change)
+        setup_server, "/api/write/setup", answer(home, **change)
     )
     assert status == 400
     assert document["error"]
     assert not setup_server.config.exists()
-    assert not (tmp_path / "files").exists()
+    assert not (home / "files").exists()
     assert setup_server.result is None
 
 
 def test_setup_refuses_folders_that_mix_notes_and_files(
-    setup_server: SetupServer, tmp_path: Path
+    setup_server: SetupServer, home: Path
 ) -> None:
-    same = str(tmp_path / "one")
-    inside = str(tmp_path / "one" / "files")
+    same = str(home / "one")
+    inside = str(home / "one" / "files")
     for notes, sources in ((same, same), (same, inside), (inside, same)):
         status, document = post(
             setup_server,
@@ -152,25 +158,25 @@ def test_setup_refuses_folders_that_mix_notes_and_files(
         assert status == 400
         assert "separate folders" in document["error"]
     assert not setup_server.config.exists()
-    assert not (tmp_path / "one").exists()
+    assert not (home / "one").exists()
 
 
 def test_setup_never_changes_an_existing_config(
-    setup_server: SetupServer, tmp_path: Path
+    setup_server: SetupServer, home: Path
 ) -> None:
     setup_server.config.parent.mkdir(parents=True)
     setup_server.config.write_text("# mine\n", encoding="utf-8")
-    status, document = post(setup_server, "/api/write/setup", answer(tmp_path))
+    status, document = post(setup_server, "/api/write/setup", answer(home))
     assert status == 400
     assert "already exists" in document["error"]
     assert setup_server.config.read_text(encoding="utf-8") == "# mine\n"
-    assert not (tmp_path / "notes").exists()
+    assert not (home / "notes").exists()
 
 
 def test_setup_has_no_other_write_endpoint(
-    setup_server: SetupServer, tmp_path: Path
+    setup_server: SetupServer, home: Path
 ) -> None:
-    status, _ = post(setup_server, "/api/write/island-new", answer(tmp_path))
+    status, _ = post(setup_server, "/api/write/island-new", answer(home))
     assert status == 404
     assert not setup_server.config.exists()
 
@@ -196,9 +202,9 @@ def read_url(out: io.StringIO) -> str:
 
 
 def test_gui_without_a_config_sets_up_then_starts_on_the_same_port(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
-    config = tmp_path / "cfg" / "config.toml"
+    config = home / "cfg" / "config.toml"
     release = threading.Event()
     served: list[int] = []
 
@@ -239,9 +245,7 @@ def test_gui_without_a_config_sets_up_then_starts_on_the_same_port(
     assert response.status == 303
     cookie = response.headers["Set-Cookie"].split(";", 1)[0]
     connection = http.client.HTTPConnection("127.0.0.1", port)
-    body = json.dumps(
-        {"notes": str(tmp_path / "n"), "sources": str(tmp_path / "f")}
-    )
+    body = json.dumps({"notes": str(home / "n"), "sources": str(home / "f")})
     connection.request(
         "POST",
         "/api/write/setup",
@@ -271,22 +275,22 @@ def test_gui_without_a_config_sets_up_then_starts_on_the_same_port(
     assert status == [0]
     assert "The GUI starts on the page that is open" in out.getvalue()
     assert err.getvalue() == ""
-    assert load_config(config).workspaces["me"].path == tmp_path / "n"
+    assert load_config(config).workspaces["me"].path == home / "n"
 
 
 def test_gui_with_a_config_does_not_show_the_setup_page(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
-    config = tmp_path / "config.toml"
+    config = home / "config.toml"
     main(
         [
             "--config",
             str(config),
             "init",
             "--notes",
-            str(tmp_path / "n"),
+            str(home / "n"),
             "--sources",
-            str(tmp_path / "f"),
+            str(home / "f"),
         ],
         stdout=io.StringIO(),
         stderr=io.StringIO(),
@@ -309,9 +313,9 @@ def test_gui_with_a_config_does_not_show_the_setup_page(
 
 
 def test_stopping_the_setup_page_writes_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
-    config = tmp_path / "config.toml"
+    config = home / "config.toml"
 
     def serve(self: SetupServer, poll_interval: float = 0.5) -> None:
         del poll_interval
@@ -327,3 +331,31 @@ def test_stopping_the_setup_page_writes_nothing(
     assert status == 0
     assert not config.exists()
     assert "Stopped before a configuration was written" in out.getvalue()
+
+
+def test_setup_refuses_a_folder_outside_the_home_folder(
+    setup_server: SetupServer, tmp_path: Path
+) -> None:
+    for change in ({"notes": str(tmp_path / "out")}, {"sources": "/etc/files"}):
+        status, document = post(
+            setup_server,
+            "/api/write/setup",
+            answer(setup_server.config.parent, **change),
+        )
+        assert status == 400
+        assert "inside your home folder" in document["error"]
+    assert not setup_server.config.exists()
+    assert not (tmp_path / "out").exists()
+
+
+def test_setup_refuses_a_path_that_leaves_home_by_dots(
+    setup_server: SetupServer, home: Path
+) -> None:
+    status, document = post(
+        setup_server,
+        "/api/write/setup",
+        {"notes": f"{home}/../escape", "sources": f"{home}/files"},
+    )
+    assert status == 400
+    assert "inside your home folder" in document["error"]
+    assert not (home.parent / "escape").exists()

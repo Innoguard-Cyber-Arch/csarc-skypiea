@@ -12,6 +12,7 @@ After the write, the server stops and the GUI starts on the same port with
 the same session, so the open page signs in again by itself.
 """
 
+import os
 import threading
 from collections.abc import Callable, Mapping
 from http import HTTPStatus
@@ -39,22 +40,33 @@ INDEX = "setup.html"
 
 
 def folder(body: dict[str, Any], key: str) -> Path:
-    """Return the absolute folder in ``body[key]``.
+    """Return the full path of the folder in ``body[key]``.
+
+    The page makes folders only inside the home folder of the user who runs
+    it; ``init`` takes any folder for a place elsewhere.
 
     Raises:
-        InitError: The value is missing, is not text, or is not absolute
-            (a leading ``~`` counts as absolute).
+        InitError: The value is missing, is not text, is not a full path
+            (a leading ``~`` counts as one), or is outside the home folder.
     """
     value = body.get(key)
     if not isinstance(value, str) or not value.strip():
         raise InitError(f"Give the '{key}' folder.")
-    path = Path(value.strip()).expanduser()
-    if not path.is_absolute():
+    given = value.strip()
+    expanded = os.path.expanduser(given)
+    if not os.path.isabs(expanded):
         raise InitError(
             f"The '{key}' folder must be a full path (it starts with '/' "
-            f"or '~'), not '{value.strip()}'."
+            f"or '~'), not '{given}'."
         )
-    return path
+    home = os.path.normpath(os.path.expanduser("~"))
+    full = os.path.normpath(expanded)
+    if not full.startswith(home + os.sep):
+        raise InitError(
+            f"The '{key}' folder must be inside your home folder '{home}'. "
+            "For a folder elsewhere, run 'csarc-skypiea init'."
+        )
+    return Path(full)
 
 
 class SetupServer(LocalServer):
