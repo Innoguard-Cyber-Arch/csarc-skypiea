@@ -18,11 +18,17 @@
 ## 快速開始（個人使用，兩步）
 
 ```bash
+csarc-skypiea gui       # 第一次：沒有設定檔就先開設定畫面，回答兩個問題，然後直接進入畫面
+```
+
+沒有設定檔時，`csarc-skypiea gui` 會在瀏覽器開一個只有設定的頁面：問筆記資料夾和原檔（PDF）資料夾（預設值已填好），按「開始使用」就寫出設定，同一個頁面接著變成一般畫面，不用再複製網址。這個頁面和一般畫面用同一套保護（一次性 token、session cookie、`Host` 與 `Origin` 檢查），只在沒有設定檔時存在，不收任何憑證，也不會改既有的設定檔；兩個資料夾必須是完整路徑、彼此分開（原檔不放進筆記資料夾裡）。想在終端機做同樣的事，用指令：
+
+```bash
 csarc-skypiea init      # 回答兩個問題：筆記放哪、原檔放哪（按 Enter 用預設值）
 csarc-skypiea gui       # 開啟畫面
 ```
 
-`init` 會問筆記資料夾和原檔（PDF）資料夾，建立它們，並在 `~/.config/csarc-skypiea/config.toml` 寫出設定：一個工作區 `me`、預設四級（`public`、`personal`、`private`、`secret`）、一個本機 store。要自己指定就給旗標：`csarc-skypiea init --notes <資料夾> --sources <資料夾>`（不在終端機時兩個旗標都必須給，不會卡住等輸入）。要換設定檔路徑：`csarc-skypiea --config <檔案> init`。設定檔已經存在時，`init` 不會改它，只告訴你它在哪。
+`init` 會問筆記資料夾和原檔（PDF）資料夾，建立它們，並在 `~/.config/csarc-skypiea/config.toml` 寫出設定：一個工作區 `me`、預設四級（`public`、`personal`、`private`、`secret`）、一個本機 store。要自己指定就給旗標：`csarc-skypiea init --notes <資料夾> --sources <資料夾>`（不在終端機時兩個旗標都必須給，不會卡住等輸入）。相對路徑會寫成完整路徑；兩個資料夾不可相同或互相包含。要換設定檔路徑：`csarc-skypiea --config <檔案> init`。設定檔已經存在時，`init` 不會改它，只告訴你它在哪。
 
 之後把 PDF 放進原檔資料夾，開 GUI 的「文獻」畫面，就會列在「新檔案」，填標題和分級按「收錄」。要把原檔放在 Dropbox 之類的同步資料夾，`--sources` 就指到那裡；兩台電腦同步靠它，不需要任何線上儲存或金鑰。
 
@@ -34,6 +40,7 @@ csarc-skypiea gui       # 開啟畫面
 2. 再跑一次同一個指令：拒絕，原檔不變。
 3. 把一個 PDF 放進 `<b>`，用同一個 `CSARC_SKYPIEA_CONFIG` 跑 `csarc-skypiea gui`：「文獻」畫面列出它，分級選單有四級；「位置」畫面顯示兩個資料夾。
 4. 在真的終端機不帶旗標跑 `init`：問兩個問題，Enter 用預設值。
+5. 設定畫面：用 `CSARC_SKYPIEA_CONFIG=<不存在的檔案> csarc-skypiea gui --no-browser` 啟動，開印出的網址：看到兩個欄位（預設值已填）和設定檔會寫到的路徑；填相對路徑、或兩個互相包含的資料夾，按鈕下方出現錯誤、什麼都沒寫；填兩個分開的完整路徑，按「開始使用」後同一個頁面變成一般畫面，「位置」畫面顯示這兩個資料夾，終端機最後一行是 `The GUI starts on the page that is open`（已用複本在瀏覽器驗過一次）。
 
 ## 設定與使用
 

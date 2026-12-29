@@ -32,15 +32,23 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
     """Serve the GUI of the notes repository until the user stops it."""
     mounted = ctx.mounted or ((ctx.workspace, ctx.notes),)
     data = [GuiData(ctx.config, w, folder, ctx.err) for w, folder in mounted]
-    server = GuiServer(data[0], port=args.port, others=data[1:])
+    session = getattr(args, "session", None)
+    server = GuiServer(
+        data[0], port=args.port, others=data[1:], session=session
+    )
     try:
-        ctx.out(
-            f"NOTICE: The GUI is at '{server.url}'. "
-            "The token in the URL works once. Press Ctrl-C to stop."
-        )
-        ctx.stdout.flush()
-        if not args.no_browser:
-            webbrowser.open(server.url)
+        if session is None:
+            ctx.out(
+                f"NOTICE: The GUI is at '{server.url}'. "
+                "The token in the URL works once. Press Ctrl-C to stop."
+            )
+            ctx.stdout.flush()
+            if not args.no_browser:
+                webbrowser.open(server.url)
+        else:
+            # The setup page is open in the browser; it reloads by itself.
+            ctx.out("NOTICE: The GUI starts on the page that is open.")
+            ctx.stdout.flush()
         with contextlib.suppress(KeyboardInterrupt):
             server.serve_forever()
     finally:

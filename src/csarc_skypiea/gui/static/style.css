@@ -254,3 +254,37 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .stale { margin: 6px 0; }
 .stale .stale-badge { cursor: pointer; border: 0; background: #fff1a8; color: #5c4a00; }
 .stale .stale-list { margin: 4px 0 0; padding-left: 16px; }
+
+/* The first-run setup page (setup.html). */
+.setup-page { background: var(--bg); }
+.setup {
+  max-width: 560px;
+  margin: 8vh auto 0;
+  padding: 24px 28px;
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.setup h1 { margin: 0 0 8px; font-size: 20px; }
+.setup label { display: block; margin-top: 16px; font-weight: 600; }
+.setup input[type="text"] {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.setup .hint, .setup .setup-config { color: var(--muted); margin: 6px 0 0; }
+.setup .setup-error { color: var(--warning); min-height: 1.5em; margin: 12px 0 0; }
+.setup button {
+  margin-top: 8px;
+  padding: 8px 18px;
+  font: inherit;
+  color: #fff;
+  background: var(--accent);
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.setup button:disabled { opacity: 0.6; cursor: default; }

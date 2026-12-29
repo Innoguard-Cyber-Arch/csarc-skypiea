@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import webbrowser
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO, cast
@@ -27,6 +28,7 @@ from csarc_skypiea.config import (
     levels_config,
     load_config,
 )
+from csarc_skypiea.gui.first_run import serve_setup
 from csarc_skypiea.identifiers import IdentifierError
 from csarc_skypiea.islands import IslandError
 from csarc_skypiea.net import HttpClient, NetworkError, UrllibClient
@@ -114,10 +116,11 @@ def main(
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
     args = build_parser().parse_args(argv)
-    if args.command == "init":
-        return init_command(
-            args, env, out, err, sys.stdin if stdin is None else stdin
-        )
+    status = before_config(
+        args, env, out, err, sys.stdin if stdin is None else stdin
+    )
+    if status is not None:
+        return status
     try:
         levels = getattr(args, "levels", None)
         names: list[str] | None = args.workspace
@@ -166,6 +169,65 @@ def main(
         # message-pattern: allow X1 scripts read the workspace line
         ctx.out(f"workspace: {ctx.workspace.name}")
     return run_handler(ctx, args)
+
+
+def before_config(
+    args: argparse.Namespace,
+    env: Mapping[str, str] | None,
+    out: TextIO,
+    err: TextIO,
+    stdin: TextIO,
+) -> int | None:
+    """Run what needs no configuration file yet; return its status.
+
+    ``init`` writes the file. ``gui`` shows the setup page if there is no
+    file. Any other command returns ``None`` and goes on.
+    """
+    if args.command == "init":
+        return init_command(args, env, out, err, stdin)
+    if (
+        args.command == "gui"
+        and getattr(args, "levels", None) is None
+        and not first_run(args, env, out)
+    ):
+        return EXIT_OK
+    return None
+
+
+def first_run(
+    args: argparse.Namespace,
+    env: Mapping[str, str] | None,
+    out: TextIO,
+) -> bool:
+    """Show the setup page if there is no configuration file yet.
+
+    Returns:
+        ``False`` if the user stopped before the file was written, so the
+        command is over. ``True`` otherwise; after a setup, ``args`` holds
+        the port and session that the GUI takes over.
+    """
+    config = args.config or config_path(env)
+    if config.exists():
+        return True
+
+    def announce(url: str) -> None:
+        # message-pattern: allow X1 scripts read the notice
+        out.write(
+            f"NOTICE: No configuration file yet. The setup page is at "
+            f"'{url}'. The token in the URL works once. Press Ctrl-C to "
+            "stop.\n"
+        )
+        out.flush()
+        if not args.no_browser:
+            webbrowser.open(url)
+
+    outcome = serve_setup(config, args.port, announce)
+    if outcome is None:
+        out.write("OK: Stopped before a configuration was written.\n")
+        return False
+    args.config = config
+    args.session, args.port = outcome
+    return True
 
 
 def init_command(
