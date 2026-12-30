@@ -1,8 +1,8 @@
 """Tests for the skeleton of the read-only login service (Issue #224).
 
 The service answers only ``GET`` and ``HEAD``, does not start without the
-gateway key, listens on loopback unless asked, and gives a credential-less
-request nothing but ``/health``. Threats T1 and T13 of
+identity mode and a loopback address, and gives a request without an
+identity nothing but ``/health``. Threats T1 and T13 of
 ``docs/threat-models/hosted-service.md``. Every test uses temporary folders.
 """
 
@@ -38,16 +38,13 @@ from csarc_skypiea.service import (
 _ = loopback_only
 
 
-@pytest.fixture
-def key(tmp_path: Path) -> Path:
-    path = tmp_path / "gateway.pub"
-    path.write_text("not a real key, only a file that is not empty\n")
-    return path
+IDENTITY = "trusted-headers"
+SET = f'[service]\nidentity = "{IDENTITY}"\n'
 
 
 @pytest.fixture
-def running(key: Path) -> Iterator[ServiceServer]:
-    server = ServiceServer(ServiceSettings("127.0.0.1", 0, key))
+def running() -> Iterator[ServiceServer]:
+    server = ServiceServer(ServiceSettings("127.0.0.1", 0, IDENTITY))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -117,13 +114,12 @@ def test_service_defaults_when_the_section_is_absent(tmp_path: Path) -> None:
 
 
 def test_service_section_is_read(tmp_path: Path) -> None:
-    key = tmp_path / "gateway.pub"
     text = (
-        '[service]\nlisten = "192.0.2.10"\nport = 9000\n'
-        f'gateway_key = "{key}"\n'
+        '[service]\nlisten = "127.0.0.2"\nport = 9000\n'
+        f'identity = "{IDENTITY}"\n'
     )
     config = load_config(config_with(tmp_path, text))
-    assert config.service == ServiceConfig("192.0.2.10", 9000, key)
+    assert config.service == ServiceConfig("127.0.0.2", 9000, IDENTITY)
 
 
 @pytest.mark.parametrize(
@@ -133,7 +129,9 @@ def test_service_section_is_read(tmp_path: Path) -> None:
         ("[service]\nport = 70000\n", "service.port"),
         ('[service]\nport = "80"\n', "service.port"),
         ('[service]\nlisten = ""\n', "service.listen"),
-        ('[service]\ngateway_key = "relative.pub"\n', "service.gateway_key"),
+        ('[service]\nidentity = "jwt"\n', "service.identity"),
+        ("[service]\nidentity = 1\n", "service.identity"),
+        ('[service]\ngateway_key = "/x.pub"\n', "service"),
         ('[service]\nsecret = "x"\n', "service"),
     ],
 )
@@ -156,54 +154,58 @@ def test_service_section_must_be_a_table(tmp_path: Path) -> None:
 # The checks before it starts.
 
 
-def test_refuses_to_start_without_a_gateway_key(tmp_path: Path) -> None:
+def test_refuses_to_start_without_the_identity_mode(tmp_path: Path) -> None:
     config = config_with(tmp_path, "")
     status, out, err = serve(config, "--port", "0")
     assert status == 1
-    assert "No gateway key is set" in err
-    assert "gateway_key" in err
+    assert "No identity mode is set" in err
+    assert "trusted-headers" in err
     assert "answers at" not in out
 
 
-@pytest.mark.parametrize("kind", ["missing", "folder", "empty"])
-def test_refuses_to_start_with_a_key_that_cannot_be_used(
-    tmp_path: Path, kind: str
-) -> None:
-    path = tmp_path / "gateway.pub"
-    if kind == "folder":
-        path.mkdir()
-    elif kind == "empty":
-        path.write_text("")
-    config = config_with(tmp_path, f'[service]\ngateway_key = "{path}"\n')
-    status, _, err = serve(config, "--port", "0")
+def test_refuses_to_start_when_the_bind_is_not_loopback(tmp_path: Path) -> None:
+    config = config_with(tmp_path, SET)
+    status, out, err = serve(config, "--listen", "192.0.2.10", "--port", "0")
     assert status == 1
-    assert str(path) in err
-    assert "does not start" in err
+    assert "not a loopback address" in err
+    assert "answers at" not in out
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", ""])  # noqa: S104
-def test_never_listens_on_every_address(key: Path, host: str) -> None:
+def test_never_listens_on_every_address(host: str) -> None:
     for allow in (False, True):
         with pytest.raises(ServiceError, match="never listens on every"):
             settings(
-                ServiceConfig(gateway_key=key),
+                ServiceConfig(identity=IDENTITY),
                 listen=host,
                 allow_non_loopback=allow,
             )
 
 
-def test_another_address_needs_the_explicit_flag(key: Path) -> None:
-    config = ServiceConfig(listen="192.0.2.10", gateway_key=key)
-    with pytest.raises(ServiceError, match="allow-non-loopback"):
+def test_non_loopback_bind_is_refused_in_this_mode(tmp_path: Path) -> None:
+    config = ServiceConfig(listen="192.0.2.10", identity=IDENTITY)
+    with pytest.raises(ServiceError, match="not a loopback"):
         settings(config)
-    checked = settings(config, allow_non_loopback=True)
-    assert checked.host == "192.0.2.10"
+    with pytest.raises(ServiceError, match="does not change this"):
+        settings(config, allow_non_loopback=True)
+    path = config_with(tmp_path, SET)
+    status, out, err = serve(
+        path,
+        "--listen",
+        "192.0.2.10",
+        "--allow-non-loopback",
+        "--port",
+        "0",
+    )
+    assert status == 1
+    assert "does not change this" in err
+    assert "answers at" not in out
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.9.9.9", "::1", "localhost"])
-def test_loopback_needs_no_flag(key: Path, host: str) -> None:
+def test_loopback_needs_no_flag(host: str) -> None:
     assert is_loopback(host)
-    assert settings(ServiceConfig(gateway_key=key), listen=host).host == host
+    assert settings(ServiceConfig(identity=IDENTITY), listen=host).host == host
 
 
 @pytest.mark.parametrize("host", ["192.0.2.10", "198.51.100.5", "example.test"])
@@ -212,20 +214,20 @@ def test_a_name_is_not_resolved_into_loopback(host: str) -> None:
     assert not is_wildcard(host)
 
 
-def test_the_address_defaults_to_loopback(key: Path) -> None:
-    assert settings(ServiceConfig(gateway_key=key)).host == "127.0.0.1"
+def test_the_address_defaults_to_loopback() -> None:
+    assert settings(ServiceConfig(identity=IDENTITY)).host == "127.0.0.1"
 
 
-def test_a_port_out_of_range_is_refused(key: Path) -> None:
+def test_a_port_out_of_range_is_refused() -> None:
     with pytest.raises(ServiceError, match="port"):
-        settings(ServiceConfig(gateway_key=key), port=70000)
+        settings(ServiceConfig(identity=IDENTITY), port=70000)
 
 
 def test_a_busy_port_is_an_error_not_a_crash(
-    tmp_path: Path, key: Path, running: ServiceServer
+    tmp_path: Path, running: ServiceServer
 ) -> None:
     busy = running.server_address[1]
-    config = config_with(tmp_path, f'[service]\ngateway_key = "{key}"\n')
+    config = config_with(tmp_path, SET)
     status, _, err = serve(config, "--port", str(busy))
     assert status == 1
     assert "Cannot listen on" in err
@@ -233,7 +235,6 @@ def test_a_busy_port_is_an_error_not_a_crash(
 
 def test_the_command_starts_and_stops(
     tmp_path: Path,
-    key: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[str] = []
@@ -243,12 +244,12 @@ def test_the_command_starts_and_stops(
         raise KeyboardInterrupt
 
     monkeypatch.setattr(ServiceServer, "serve_forever", stop)
-    config = config_with(tmp_path, f'[service]\ngateway_key = "{key}"\n')
+    config = config_with(tmp_path, SET)
     status, out, _ = serve(config, "--port", "0")
     assert status == 0
     assert seen[0].startswith("http://127.0.0.1:")
     assert out.startswith("workspace: ")
-    assert "Only '/health' answers" in out
+    assert "Only '/health' answers without an identity" in out
     assert "OK: Stopped the service." in out
 
 
@@ -283,13 +284,12 @@ def test_head_has_the_headers_and_no_body(running: ServiceServer) -> None:
         "/../../etc/passwd",
     ],
 )
-def test_every_other_path_asks_for_a_credential(
+def test_every_other_path_needs_an_identity(
     running: ServiceServer, path: str
 ) -> None:
     for method in ("GET", "HEAD"):
         response, _ = call(running, method, path)
         assert response.status == 401
-        assert response.getheader("WWW-Authenticate") == "Bearer"
 
 
 def test_a_credential_like_header_is_not_enough(running: ServiceServer) -> None:
@@ -389,7 +389,7 @@ def test_a_request_that_does_not_parse_logs_no_query(
 
 
 def test_no_store_or_workspace_is_read(
-    tmp_path: Path, key: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Starting the service asks for no store and no workspace content."""
 
@@ -403,6 +403,6 @@ def test_no_store_or_workspace_is_read(
         "serve_forever",
         lambda self, *args, **kwargs: (_ for _ in ()).throw(KeyboardInterrupt),
     )
-    config = config_with(tmp_path, f'[service]\ngateway_key = "{key}"\n')
+    config = config_with(tmp_path, SET)
     status, _, _ = serve(config, "--port", "0")
     assert status == 0

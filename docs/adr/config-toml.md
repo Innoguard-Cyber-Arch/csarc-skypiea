@@ -61,16 +61,15 @@ send_tlp = ["TLP:CLEAR", "TLP:GREEN"]
 [service]
 listen = "127.0.0.1"          # 預設；只有回環位址不需要旗標
 port = 8080
-gateway_key = "~/path/to/gateway.pub"   # 驗證身分閘道簽發憑證的金鑰檔
-roster = "~/path/to/roster.toml"        # 使用者、角色與每個角色的等級上限（Issue #225）
+identity = "trusted-headers"   # 身分來自同機閘道的標頭；只收回環連線
+roster = "~/path/to/roster.toml"        # 角色與每個角色的等級上限（Issue #225；可信標頭模式不用使用者表）
 audit_log = "~/path/to/audit.jsonl"     # 稽核鏈的附加專用檔案（Issue #231）
 content_branch = "main"                 # 內容更新只追這個分支（Issue #234）
 content_interval = 300                  # 秒；沒設就不自動更新
 ```
 
-   - 沒有 `gateway_key`、檔案不存在、不是檔案或是空的，`serve` 就不啟動，並說明缺什麼。檔案內容不印出。
-   - `listen` 不是回環位址時，`serve` 需要明確的 `--allow-non-loopback`；代表所有位址的 `0.0.0.0`、`::` 與空字串一律拒絕，要寫出閘道連到服務的那一個位址。
-   - 金鑰檔只放驗證用的公開金鑰，不放任何 store 的金鑰；store 的金鑰仍只用參照（決定 4）。
+   - 沒有 `identity = "trusted-headers"`，或綁的不是回環位址，`serve` 就不啟動，並說明缺什麼；這個模式下 `--allow-non-loopback` 無效。
+   - `listen` 只能是回環位址；`0.0.0.0`、`::` 與空字串一律拒絕。身分標頭沒有金鑰；store 的金鑰仍只用參照（決定 4）。
    - `roster` 是名冊檔的絕對路徑（或 `~` 開頭）。名冊檔放使用者、角色與每個角色在各工作區的等級上限，不放任何金鑰；沒有設定時，沒有使用者看得到任何東西。名冊每次請求都核對，同一次讀取最多用 60 秒，讀不到就拒絕。規則與格式見 README 的〈誰看得到什麼〉。
    - `audit_log` 是稽核鏈檔案的絕對路徑（或 `~` 開頭），內容是雜湊鏈的紀錄，不放任何金鑰或連結；沒有設定時，服務不提供任何原文。格式、檢查與錨點見 README 的〈稽核鏈〉。
    - `content_branch`（預設 `main`）與 `content_interval`（60 到 86400 秒，沒設就不自動更新）管內容更新：`serve` 在設了間隔時於背景快轉服務掛載的工作區資料夾，`service-content update` 手動更新一次。分支名稱只接受英數與 `.`、`_`、`-`、`/`。做法與限制見 README 的〈內容更新〉。

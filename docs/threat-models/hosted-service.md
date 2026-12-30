@@ -3,16 +3,16 @@
 ## 範圍與日期
 
 - 功能：[hosted-service-and-public-demo](../adr/hosted-service-and-public-demo.md) 決定 5、6、7 的登入後唯讀服務：組織成員打開網址、經身分閘道登入，看到依角色與分級篩選的大地、島、筆記，並在稽核下取得原文。
-- Issue：[#218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)。分析日期：2026-12-30。狀態：草案，服務還沒有任何程式；每個實作 Issue 都要引用本檔，改到下面的信任邊界時回來更新。
+- Issue：[#218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)。分析日期：2026-12-30。狀態：草案，服務有骨架、身分、可見性與稽核，還沒有內容端點；每個實作 Issue 都要引用本檔，改到下面的信任邊界時回來更新。
 - 不涵蓋：靜態公開 demo（它沒有登入、伺服器與 store，風險在匯出前的檢查，見 [#217](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/217)）、網頁寫入、聯合搜尋、虛擬機與閘道本身的加固（屬部署，由組織的部署規範管）。
-- 本檔用到的設計：以短期連結提供原文、每次請求都對名冊、稽核寫不進去就拒絕。擁有者在 2026-12-30 對 [docs/hosted-service-plan.md](../hosted-service-plan.md) 的決定項回答「照建議」，這幾項已決定；仍待決定的是閘道選型、主機與網域、各項上限的實際數字。
+- 本檔用到的設計：以短期連結提供原文、每次請求都對名冊、稽核寫不進去就拒絕。擁有者在 2026-12-30 對 [docs/hosted-service-plan.md](../hosted-service-plan.md) 的決定項回答「照建議」，這幾項已決定；身分改走可信標頭路線（擁有者 2026-12-31）；仍待決定的是閘道選型、主機與網域、各項上限的實際數字。
 
 ## 資產
 
 - 原文與檔案：非公開版本的原檔，被不該看到的人取得就是外洩，也可能有版權問題。
 - 分級高於使用者上限的卡、筆記、島：連它們存在、數量、位置、被引用的次數都不該被推測出來。
 - store 的讀取金鑰：服務持有的唯讀金鑰；被取走就等於繞過整個服務的篩選與稽核。成員永遠不持有任何 bucket 金鑰。
-- 閘道簽發的身分憑證與其驗證用的公開金鑰：被偽造就能冒充任何人。
+- 身分標頭：偽造 `X-CSARC-Email` 與 `X-CSARC-Role` 就能冒充任何人；它們沒有簽章，保護它們的只有回環限制與主機的存取控制。
 - 名冊與角色對應：決定誰能看到哪一級。
 - 稽核鏈：事後追查誰取得了什麼的唯一依據；被刪改、或寫不進去而仍然提供原文，都會讓追查失效。
 - 內容 repo 的讀取憑證：服務用來更新內容的唯讀憑證。
@@ -20,7 +20,7 @@
 
 ## 信任邊界與資料流
 
-- 使用者的瀏覽器 -> 身分閘道（驗證身分，含組織的多因素驗證）-> 服務（只收閘道轉來的請求）。邊界 B1：閘道與服務之間。服務只監聽內部網路，並驗證閘道簽發的憑證，不信任請求裡任何沒有簽章的身分資訊。
+- 使用者的瀏覽器 -> 身分閘道（驗證身分，含組織的多因素驗證）-> 服務（只收閘道轉來的請求）。邊界 B1：閘道與服務之間，在同一台主機上。服務只監聽回環位址，只信任來自回環位址的連線，並且只讀 `X-CSARC-Email` 與 `X-CSARC-Role` 兩個標頭；沒有憑證，沒有簽章，標頭本身不能防偽造，防偽造靠的是只收回環連線與主機的存取控制。
 - 服務 -> 內容 repo（唯讀拉取 main）與 store（唯讀讀取）。邊界 B2：服務與資料來源。金鑰只存在服務所在的主機。
 - 服務 -> 使用者的瀏覽器：回應內容。邊界 B3：這是分級篩選必須發生的地方，只在伺服器端，前端隱藏不算。
 - 原文走兩條路徑之一：服務自己串流（所有 store 種類都可用），或對支援的 store 發短期連結讓瀏覽器直接取（沿用 `store link` 已實測的簽章與過期行為）。邊界 B4：短期連結離開服務，成為持有者就能用的憑證。
@@ -32,9 +32,9 @@
 | 威脅 | STRIDE | 進入點 |
 | --- | --- | --- |
 | T1 繞過閘道直接連服務，或在請求裡偽造身分欄位 | Spoofing | 服務的監聽位址、身分標頭 |
-| T2 閘道憑證被重放、過期仍被接受、或用不同演算法欺騙驗證 | Spoofing | 憑證驗證 |
+| T2 身分標頭的內容被操弄：重複、為空、格式不對、未知角色，或用其他標頭（群組、應用角色）夾帶角色 | Spoofing、Elevation of privilege | 標頭解析 |
 | T3 成員帳號被盜，攻擊者用該角色的權限瀏覽並大量下載原文 | Spoofing、Information disclosure | 登入後的所有端點 |
-| T4 已離職或被撤權的人，在名冊更新前仍然有權限 | Elevation of privilege | 名冊快取 |
+| T4 已離職或被撤權的人，在設定更新前仍然有權限 | Elevation of privilege | 角色設定與名冊快取 |
 | T5 某個端點漏了分級篩選，回應含超過使用者上限的內容 | Information disclosure | 版面、卡片、筆記、島、搜尋、錯誤訊息 |
 | T6 從版面、數量、錯誤碼（403 與 404 的差別）或引用關係推測被隱藏的內容 | Information disclosure | 版面與清單端點 |
 | T7 筆記或島引用了高分級的卡，自己的分級卻標得比較低 | Information disclosure | 筆記、島的篩選 |
@@ -54,10 +54,10 @@
 
 | 威脅 | 控制 |
 | --- | --- |
-| T1 | 已有（S1，[#224](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/224)）：預設只綁回環位址，其他位址要 `--allow-non-loopback`，代表所有位址的位址一律拒絕；沒有閘道金鑰檔就不啟動；`/health` 以外的路徑一律 401，不看 `Authorization` 或任何身分標頭；只接受 GET 與 HEAD。測試：`tests/test_service.py::test_refuses_to_start_without_a_gateway_key`、`test_never_listens_on_every_address`、`test_another_address_needs_the_explicit_flag`、`test_every_other_path_asks_for_a_credential`、`test_a_credential_like_header_is_not_enough`、`test_only_get_and_head_are_accepted`。計畫（S2）：驗證憑證的簽章、簽發者、受眾與有效期，測試涵蓋「憑證簽章錯」「過期」「演算法被換掉」。 |
-| T2 | 計畫（S2）：只接受事先設定的非對稱演算法，不接受 `none` 或對稱演算法；檢查簽發者、受眾、過期與生效時間（容許很小的時鐘誤差）；驗證金鑰可以輪替；憑證有效期要短。 |
+| T1 | 已有（S1、S2）：只綁回環位址，其他位址一律拒絕，`--allow-non-loopback` 在可信標頭模式無效，代表所有位址的位址也拒絕；沒有設定身分模式 `trusted-headers` 就不啟動；`/health` 以外的路徑，連線對端不是回環位址就回 401 並寫稽核（對端位址本身不可偽造，不看任何標頭）；只接受 GET 與 HEAD。測試：`tests/test_service.py::test_refuses_to_start_without_the_identity_mode`、`test_refuses_to_start_when_the_bind_is_not_loopback`、`test_non_loopback_bind_is_refused_in_this_mode`、`test_never_listens_on_every_address`、`test_every_other_path_needs_an_identity`、`test_a_credential_like_header_is_not_enough`、`test_only_get_and_head_are_accepted`；`tests/test_service_identity.py::test_forged_header_from_a_non_loopback_peer`、`test_the_peer_must_be_loopback`、`test_health_is_open_without_headers_and_leaves_no_record`。已接受（擁有者 2026-12-31）：主機上的本機管理者可以自己從回環連線送出這兩個標頭而冒充任何人，第一版不處理；之後再評估主機防火牆規則（見殘餘風險）。 |
+| T2 | 已有（S2）：沒有憑證可重放，也沒有演算法可被換掉；剩下的風險在標頭內容。`X-CSARC-Email` 與 `X-CSARC-Role` 各必須剛好出現一次（缺少、重複、為空都回 401），電子郵件必須合格式，角色必須是 admins、developers、testers、users 之一（大小寫、逗號串接都算未知）；`X-CSARC-Groups`、`X-CSARC-App-Role`、`Authorization`、`X-Forwarded-User` 與其他標頭都不看，角色只來自 `X-CSARC-Role`；每種拒絕都寫稽核，電子郵件寫成「宣稱的」身分（`asserted:<email>`）。測試：`tests/test_service_identity.py::test_a_bad_identity_header_is_refused_and_recorded`（缺少、重複、為空、格式不對、未知角色）、`test_the_audit_record_names_the_email_as_asserted`、`test_the_groups_header_is_ignored`、`test_the_app_role_header_is_ignored`、`test_a_duplicate_is_found_whatever_the_case_of_the_name`、`test_the_role_gives_the_ceiling_to_the_visibility_function`、`test_a_role_without_a_grant_sees_nothing`。 |
 | T3 | 已有（S3）：工作區要明確授權，沒有授權的角色與使用者什麼都看不到（測試：`tests/test_service_policy.py::test_a_user_without_a_grant_sees_nothing`、`test_a_user_with_no_roles_sees_nothing`）。計畫（S7、S8）：每人每日原文取得量與頻率上限，超過就拒絕並寫稽核；原文提供全部留稽核，可事後查某人的取得紀錄。帳號驗證本身（多因素驗證）屬閘道，不在服務內。 |
-| T4 | 已有（S3，[#225](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/225)）：每次請求都對照名冊，同一次讀取最多用 60 秒（`MAX_CACHE_SECONDS`，更長的設定被拒絕）；名冊讀不到、不是 TOML 或形狀不對時拒絕，不沿用舊結果。測試：`tests/test_service_policy.py::test_a_change_in_the_roster_shows_after_the_cache_runs_out`、`test_an_unreadable_roster_denies`、`test_a_roster_that_breaks_later_denies_and_is_not_reused`、`test_the_cache_cannot_last_more_than_60_seconds`。 |
+| T4 | 已有（S3，[#225](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/225)）：每次請求都對照角色設定（名冊檔的 `[roles]`），同一次讀取最多用 60 秒（`MAX_CACHE_SECONDS`，更長的設定被拒絕）；名冊讀不到、不是 TOML 或形狀不對時拒絕，不沿用舊結果。測試：`tests/test_service_policy.py::test_a_change_in_the_roster_shows_after_the_cache_runs_out`、`test_an_unreadable_roster_denies`、`test_a_roster_that_breaks_later_denies_and_is_not_reused`、`test_the_cache_cannot_last_more_than_60_seconds`。已接受（擁有者 2026-12-31）：沒有人員名冊，移除一個人的角色要等閘道那邊的下一次套用設定，再加上最多 60 秒的快取才生效。 |
 | T5 | 已有（S3）：單一函式 `visible(user, item)`（`service_policy.py`）決定可見性，預設拒絕，沒有授權的工作區一律看不到。測試：`tests/test_service_policy.py::test_a_user_never_sees_a_level_above_the_ceiling`（每個等級對每個上限）、`test_a_user_without_a_grant_sees_nothing`、`test_a_grant_on_another_workspace_gives_nothing_here`。計畫（S4）：所有端點都經過它，並有一個測試列舉所有路由，確認每個路由都通過篩選。 |
 | T6 | 計畫（S4）：被隱藏的內容一律回 404，與不存在的相同；版面沿用「取子集、不重排」，回應內不含被隱藏項目的 ID 與數量；沿用公開匯出的邊界檢查程式（`public_filter.py` 的做法）寫同類測試。 |
 | T7 | 已有：筆記分級不得低於所引用的文件，由 `check` 檢查。已有（S3）：服務不信任標記，自己計算有效分級（筆記與島取所引用卡、列出的筆記、結論與 `builds-on` 的島裡最高的等級；自己標的等級只能拉高），任何引用到使用者看不到的卡的筆記或島整個隱藏；沒有分類、未知等級、引用或列出不存在的項目與繞圈都算最高等級。測試：`tests/test_service_policy.py::test_a_note_that_labels_itself_low_takes_the_level_of_its_cards`、`test_a_note_hides_whole_when_one_cited_card_is_above_the_ceiling`、`test_an_island_that_cites_one_hidden_card_is_hidden_as_a_whole`、`test_islands_that_build_on_each_other_count_as_the_top`。 |
@@ -75,7 +75,8 @@
 
 - 帳號被盜後在角色權限內的瀏覽與下載（T3）：多因素驗證與帳號管理屬閘道。服務側用頻率與每日上限、稽核與事後追查降低。處置：降低。擁有者 2026-12-30 核准「先設保守預設值並可調整」；實際數字在 S8 定，屆時回來更新本檔。
 - 短期連結在有效期內被轉傳或被中間人取得（T8）：連結是持有者憑證，有效期內任何持有者都能取得那一個物件。降低：有效期 60 秒、單一物件、只經加密連線。接受的前提是稽核只記到「發出連結」，不記實際下載；若擁有者不接受，改走串流（S7 的另一條路徑），代價是服務要承擔流量。擁有者 2026-12-30 選了「支援連結的 store 用連結，其餘串流」，接受這個殘餘風險。
-- 名冊更新延遲（T4）：最長 60 秒。接受，理由是即時撤權需要閘道推送，成本過高；擁有者 2026-12-30 核准。
+- 本機管理者偽造標頭（T1、T2，擁有者 2026-12-31 接受，第一版）：主機上能連到回環位址的人可以自己送出 `X-CSARC-Email` 與 `X-CSARC-Role`，冒充任何人與角色，服務無法分辨；標頭沒有簽章也沒有金鑰。降低：只收回環連線，每個被拒絕的請求都有稽核；之後再評估主機防火牆規則（例如只讓閘道的行程連到服務的埠）。
+- 撤權延遲（T4）：移除一個人的角色，要等下一次套用設定再加上最多 60 秒的快取（擁有者 2026-12-31 接受）。名冊更新延遲最長 60 秒。接受，理由是即時撤權需要閘道推送，成本過高；擁有者 2026-12-30 核准。
 - 分級標錯（標太低）：資料分級的錯誤，服務依標記篩選，不猜。降低：沒標一律最高，`check` 與人工審查負責。
 - 服務主機被入侵時，攻擊者取得唯讀金鑰與全部可讀內容：屬主機與閘道的加固，在本模型之外；金鑰限唯讀、單一 bucket，可輪替；入侵後的處置寫進部署文件。
 - 稽核儲存在同一台主機：主機被入侵可以刪改。降低：定期把鏈的最新雜湊寫到另一處（例如內容 repo 的 PR）；稽核儲存的位置是決定項。

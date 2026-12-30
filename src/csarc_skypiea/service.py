@@ -1,38 +1,58 @@
 """The read-only login service: the skeleton that every endpoint will join.
 
 This is the first step of the second milestone of the
-``hosted-service-and-public-demo`` ADR; the threat model is
-``docs/threat-models/hosted-service.md``. The skeleton fixes four things
+``hosted-service-and-public-demo`` ADR, with the identity of S2; the threat
+model is ``docs/threat-models/hosted-service.md``. The service fixes these
 before any content is served, so that each later endpoint is behind them:
 
 - It answers only ``GET`` and ``HEAD``; every other method gets 405.
-- It does not start without the key that verifies the identity gateway, and
-  it listens on a loopback address unless the operator asks for another
-  specific address. It never listens on every address.
-- Only ``/health`` answers without a credential, and it holds no content.
-  Every other path gets 401, whatever it asks for; no store and no
-  workspace is read.
+- It does not start without the identity mode ``trusted-headers`` and a
+  loopback address. ``--allow-non-loopback`` does not work in this mode, and
+  the service never listens on every address.
+- Only ``/health`` answers without an identity, and it holds no content.
+  Every other request needs a loopback peer and exactly one
+  ``X-CSARC-Email`` and one ``X-CSARC-Role`` header with a valid email and a
+  known role; else it gets 401 and an audit record. No other header counts.
 - Nothing in a request names an address to connect to, and nothing in a
   request is logged beyond the method and the path without its query.
+
+Accepted risk (owner decision): a local administrator of the host can send
+these headers, and a person removed from a role loses access only at the
+next apply plus the 60 second cache of the roster.
 """
 
 import ipaddress
 import json
+import re
 import socket
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from email.message import Message
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from typing import cast
 
-from csarc_skypiea.config import ServiceConfig
+from csarc_skypiea.config import SERVICE_IDENTITY_HEADERS, ServiceConfig
+from csarc_skypiea.service_audit import (
+    RESULT_REFUSED,
+    AuditError,
+    AuditLog,
+    Entry,
+)
+from csarc_skypiea.service_policy import Roster, RosterError, User
 
 HEALTH_PATH = "/health"
 ALLOWED_METHODS = ("GET", "HEAD")
 # The names that mean this machine only. A name is never resolved: it is
 # either one of these or it counts as another address.
 LOOPBACK_NAMES = ("localhost",)
+EMAIL_HEADER = "X-CSARC-Email"
+ROLE_HEADER = "X-CSARC-Role"
+ROLES = ("admins", "developers", "testers", "users")
+MAX_EMAIL = 254
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+UNKNOWN_WHO = "unknown"
 
 
 class ServiceError(Exception):
@@ -46,12 +66,12 @@ class ServiceSettings:
     Attributes:
         host: The address to listen on.
         port: The port; ``0`` lets the system pick a free one.
-        gateway_key: The file with the key that verifies the gateway.
+        identity: The identity mode; only ``trusted-headers``.
     """
 
     host: str
     port: int
-    gateway_key: Path
+    identity: str
 
 
 def is_loopback(host: str) -> bool:
@@ -72,45 +92,6 @@ def is_wildcard(host: str) -> bool:
         return False
 
 
-def check_key(path: Path | None) -> Path:
-    """Return the gateway key file, or explain why there is none.
-
-    Only the file is checked here: it must exist, be a file, be readable and
-    not be empty. What is in it is not shown.
-
-    Raises:
-        ServiceError: The key is not set or cannot be used.
-    """
-    if path is None:
-        raise ServiceError(
-            "No gateway key is set, so the service does not start. Set "
-            "'gateway_key' in [service] to the file with the key that "
-            "verifies the identity gateway."
-        )
-    try:
-        size = path.stat().st_size if path.is_file() else None
-        if size is not None:
-            with path.open("rb") as handle:
-                handle.read(1)
-    except OSError as error:
-        raise ServiceError(
-            f"The gateway key '{path}' cannot be read ({error.strerror}). "
-            "Fix 'gateway_key' in [service]; the service does not start "
-            "without it."
-        ) from error
-    if size is None:
-        raise ServiceError(
-            f"The gateway key '{path}' is not a file. Fix 'gateway_key' in "
-            "[service]; the service does not start without it."
-        )
-    if size == 0:
-        raise ServiceError(
-            f"The gateway key '{path}' is empty. Fix 'gateway_key' in "
-            "[service]; the service does not start without it."
-        )
-    return path
-
-
 def settings(
     config: ServiceConfig,
     *,
@@ -121,27 +102,93 @@ def settings(
     """Check the configuration and the options of ``serve``.
 
     Raises:
-        ServiceError: The key is missing, the address is every address, the
-            address is not loopback and the operator did not ask for it, or
-            the port is out of range.
+        ServiceError: The identity mode is not set, the address is every
+            address or is not loopback, or the port is out of range.
     """
-    key = check_key(config.gateway_key)
+    if config.identity != SERVICE_IDENTITY_HEADERS:
+        raise ServiceError(
+            "No identity mode is set, so the service does not start. Set "
+            f"'identity = \"{SERVICE_IDENTITY_HEADERS}\"' in [service]."
+        )
     host = config.listen if listen is None else listen
     number = config.port if port is None else port
     if is_wildcard(host):
         raise ServiceError(
-            "The service never listens on every address. Name the one "
-            "address the gateway reaches it on with '--listen'."
+            "The service never listens on every address. Name a loopback "
+            "address with '--listen'."
         )
-    if not is_loopback(host) and not allow_non_loopback:
+    if not is_loopback(host):
+        extra = (
+            " '--allow-non-loopback' does not change this."
+            if allow_non_loopback
+            else ""
+        )
         raise ServiceError(
-            f"'{host}' is not a loopback address. Listen on it only on "
-            "purpose: add '--allow-non-loopback', and keep the port behind "
-            "the gateway."
+            f"'{host}' is not a loopback address. In the "
+            f"'{SERVICE_IDENTITY_HEADERS}' mode the service listens on "
+            f"loopback only, behind the gateway on this machine.{extra}"
         )
     if not 0 <= number <= 65535:
         raise ServiceError(f"'{number}' is not a port from 0 to 65535.")
-    return ServiceSettings(host, number, key)
+    return ServiceSettings(host, number, config.identity)
+
+
+def peer_is_loopback(address: str) -> bool:
+    """Tell whether the peer of a connection is on this machine."""
+    try:
+        peer = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(peer, ipaddress.IPv6Address) and peer.ipv4_mapped:
+        peer = peer.ipv4_mapped
+    return peer.is_loopback
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why a request has no identity.
+
+    Attributes:
+        reason: The code written to the audit record.
+        who: The asserted email when it parsed, else ``unknown``.
+    """
+
+    reason: str
+    who: str = UNKNOWN_WHO
+
+
+def _one_header(headers: Message, name: str, word: str) -> str | Refusal:
+    values = headers.get_all(name) or []
+    if not values:
+        return Refusal(f"{word}-missing")
+    if len(values) > 1:
+        return Refusal(f"{word}-duplicate")
+    value = str(values[0]).strip()
+    if not value:
+        return Refusal(f"{word}-empty")
+    return value
+
+
+def identify(peer: str, headers: Message) -> tuple[str, str] | Refusal:
+    """Return the asserted ``(email, role)`` of a request, or why not.
+
+    Only the peer address, ``X-CSARC-Email`` and ``X-CSARC-Role`` count. A
+    groups header, an application role header and every other header are
+    never read.
+    """
+    if not peer_is_loopback(peer):
+        return Refusal("peer-not-loopback")
+    email = _one_header(headers, EMAIL_HEADER, "email")
+    if isinstance(email, Refusal):
+        return email
+    if len(email) > MAX_EMAIL or not _EMAIL.fullmatch(email):
+        return Refusal("email-invalid")
+    role = _one_header(headers, ROLE_HEADER, "role")
+    if isinstance(role, Refusal):
+        return Refusal(role.reason, email)
+    if role not in ROLES:
+        return Refusal("role-unknown", email)
+    return email, role
 
 
 class ServiceHandler(BaseHTTPRequestHandler):
@@ -149,10 +196,15 @@ class ServiceHandler(BaseHTTPRequestHandler):
 
     server_version = "csarc-skypiea"
     sys_version = ""
+    user: User | None = None
 
     def version_string(self) -> str:
         """Name the program only: no Python version, no trailing space."""
         return self.server_version
+
+    @property
+    def _service(self) -> ServiceServer:
+        return cast(ServiceServer, self.server)
 
     def do_GET(self) -> None:
         """Answer a GET."""
@@ -174,12 +226,60 @@ class ServiceHandler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == HEALTH_PATH:
             self._send(HTTPStatus.OK, {"status": "ok"}, send_body)
+            return
+        found = identify(self.client_address[0], self.headers)
+        if isinstance(found, Refusal):
+            self._refuse(found.reason, found.who, send_body)
+            return
+        email, role = found
+        roster = self._service.roster
+        try:
+            self.user = (
+                roster.asserted(email, role)
+                if roster is not None
+                else User(email, (role,))
+            )
+        except RosterError:
+            self._refuse(
+                "roster-unreadable", email, send_body, unavailable=True
+            )
+            return
+        # No endpoint yet: whoever is known sees only that nothing is here.
+        self._send(HTTPStatus.NOT_FOUND, {"error": "No such path."}, send_body)
+
+    def _refuse(
+        self,
+        reason: str,
+        who: str,
+        send_body: bool,
+        *,
+        unavailable: bool = False,
+    ) -> None:
+        audit = self._service.audit
+        if audit is not None:
+            entry = Entry(
+                f"asserted:{who}" if who != UNKNOWN_WHO else who,
+                "request",
+                "none",
+                "none",
+                RESULT_REFUSED,
+                reason,
+            )
+            try:
+                audit.record(entry)
+            except AuditError:
+                sys.stderr.write("audit record not written\n")
+        if unavailable:
+            self._send(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "The roster cannot be read."},
+                send_body,
+            )
         else:
             self._send(
                 HTTPStatus.UNAUTHORIZED,
-                {"error": "A credential from the gateway is required."},
+                {"error": "A verified identity is required."},
                 send_body,
-                {"WWW-Authenticate": "Bearer"},
             )
 
     def _refuse_method(self) -> None:
@@ -239,12 +339,26 @@ class ServiceServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, checked: ServiceSettings) -> None:
-        """Bind to the checked address and port."""
+    def __init__(
+        self,
+        checked: ServiceSettings,
+        audit: AuditLog | None = None,
+        roster: Roster | None = None,
+    ) -> None:
+        """Bind to the checked address and port.
+
+        Args:
+            checked: The settings after every check.
+            audit: Where refusals are recorded; ``None`` records nothing.
+            roster: The roles and their ceilings; ``None`` gives every
+                user no grant.
+        """
         if ":" in checked.host:
             self.address_family = socket.AF_INET6
         super().__init__((checked.host, checked.port), ServiceHandler)
         self.checked = checked
+        self.audit = audit
+        self.roster = roster
 
     @property
     def url(self) -> str:
