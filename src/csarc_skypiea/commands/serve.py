@@ -8,7 +8,9 @@ import argparse
 import contextlib
 
 from csarc_skypiea.commands.base import Command, Context
+from csarc_skypiea.commands.service_content import describe
 from csarc_skypiea.service import ServiceError, ServiceServer, settings
+from csarc_skypiea.service_content import ContentUpdater, WorkspaceUpdate
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -34,6 +36,32 @@ def configure(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def content_updater(ctx: Context) -> ContentUpdater | None:
+    """Return the updater for the mounted folders, or None when it is off.
+
+    It is on only when ``content_interval`` is set in ``[service]``. It
+    prints a line when a workspace fails or recovers, not at every check.
+    """
+    interval = ctx.config.service.content_interval
+    if interval is None:
+        return None
+    mounted = ctx.mounted or ((ctx.workspace, ctx.notes),)
+
+    def report(now: WorkspaceUpdate, before: WorkspaceUpdate | None) -> None:
+        if not now.ok:
+            if before is None or before.ok or before.reason != now.reason:
+                ctx.err(f"WARNING: {describe(now)} The old content stays.")
+        elif before is None or not before.ok or now.changed:
+            ctx.out(f"NOTICE: {describe(now)}")
+
+    return ContentUpdater(
+        [(w.name, folder) for w, folder in mounted],
+        ctx.config.service.content_branch,
+        interval,
+        on_result=report,
+    )
+
+
 def run(ctx: Context, args: argparse.Namespace) -> int:
     """Start the service and serve until the operator stops it."""
     try:
@@ -54,7 +82,15 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
             f"{error.strerror}."
         )
         return 1
+    updater = content_updater(ctx)
     try:
+        if updater is not None:
+            updater.start()
+            ctx.out(
+                "NOTICE: The content is updated from branch "
+                f"'{ctx.config.service.content_branch}' every "
+                f"{ctx.config.service.content_interval} seconds."
+            )
         ctx.out(
             f"NOTICE: The service answers at '{server.url}'. Only '/health' "
             "answers without a credential; every other path gets 401 until "
@@ -64,6 +100,8 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
         with contextlib.suppress(KeyboardInterrupt):
             server.serve_forever()
     finally:
+        if updater is not None:
+            updater.stop()
         server.server_close()
     ctx.out("OK: Stopped the service.")
     return 0
@@ -74,4 +112,5 @@ COMMAND = Command(
     help="start the read-only login service (skeleton: /health only)",
     configure=configure,
     run=run,
+    serves_mounted=True,
 )

@@ -517,6 +517,8 @@ port = 8080
 gateway_key = "~/path/to/gateway.pub"
 roster = "~/path/to/roster.toml"
 audit_log = "~/path/to/audit.jsonl"
+content_branch = "main"
+content_interval = 300
 ```
 
 ```bash
@@ -528,6 +530,12 @@ csarc-skypiea serve --listen 192.0.2.10 --allow-non-loopback --port 9000
 - 預設只綁回環位址。綁其他位址要 `--allow-non-loopback`，並且要寫出那一個位址；`0.0.0.0`、`::` 與空字串一律拒絕。
 - 日誌只寫方法、路徑與狀態，不寫查詢字串。
 - 驗證閘道憑證（S2）和篩選後的內容端點之後才加；現在 `gateway_key` 只檢查檔案存在，`roster` 也還沒有端點讀它。
+
+手動驗證：
+
+1. 設定 `gateway_key` 指向任一非空檔案，跑 `csarc-skypiea serve --port 8824`；另一個終端機 `curl -i http://127.0.0.1:8824/health` 回 200 與 `{"status": "ok"}`，`curl -i http://127.0.0.1:8824/api/layout?x=1` 回 401，`curl -i -X POST http://127.0.0.1:8824/health` 回 405 並有 `Allow: GET, HEAD`。
+2. 服務的終端機只有 `GET /health 200` 這種行，沒有 `?x=1`。
+3. 拿掉 `[service]` 再跑一次：印出缺少閘道金鑰的錯誤，沒有監聽；`--listen 0.0.0.0` 與 `--listen 192.0.2.10`（沒有旗標）各自被拒絕（已用複本驗過一次）。
 
 ### 誰看得到什麼（S3）
 
@@ -564,11 +572,20 @@ csarc-skypiea service-audit anchor
 
   `verify` 逐行檢查格式、序號連續、`prev` 與 `hash`，第一個壞的行就停下並指出行號，結束碼為 1。鏈本身看不出尾巴被截掉，所以要定期把 `anchor` 輸出的最後一行（序號、雜湊、時間）貼進內容 repo `audit/` 的 PR；`verify --anchors` 會確認檔裡每個錨點都在鏈上。建議每 24 小時一次，排程與開 PR 屬部署（S9）。
 
-手動驗證：
+### 內容更新（S5）
 
-1. 設定 `gateway_key` 指向任一非空檔案，跑 `csarc-skypiea serve --port 8824`；另一個終端機 `curl -i http://127.0.0.1:8824/health` 回 200 與 `{"status": "ok"}`，`curl -i http://127.0.0.1:8824/api/layout?x=1` 回 401，`curl -i -X POST http://127.0.0.1:8824/health` 回 405 並有 `Allow: GET, HEAD`。
-2. 服務的終端機只有 `GET /health 200` 這種行，沒有 `?x=1`。
-3. 拿掉 `[service]` 再跑一次：印出缺少閘道金鑰的錯誤，沒有監聽；`--listen 0.0.0.0` 與 `--listen 192.0.2.10`（沒有旗標）各自被拒絕（已用複本驗過一次）。
+服務讀的是內容 repo 的檢出資料夾（工作區的 `path`，用 `--workspace` 掛載的每一個）。`service_content` 讓它跟上設定的分支，並在失敗時說「內容過期」。資料夾應該是服務專用的，不要指到個人的開發工作目錄。
+
+```bash
+csarc-skypiea service-content update
+```
+
+- 只抓 `content_branch`（預設 `main`），不抓其他分支與標籤，用 `merge --ff-only` 前進。遠端不是目前的快轉（歷史被改寫，或檢出有自己的提交）、檢出不在那個分支、有未提交的變更、不是 git 檢出、抓取失敗或逾時，資料夾都不動，回報固定的原因。
+- 內容 repo 的檔案不會被執行：git 用參數串列呼叫（不經 shell）、關掉 hook 路徑、不遞迴子模組、不互動詢問憑證。憑證是主機給的唯讀設定（例如部署金鑰），程式不收、不存、不印；git 的輸出不會進狀態或日誌，只留原因代碼。
+- 設了 `content_interval`（秒，60 到 86400，建議 300）時，`serve` 啟動先更新一次，之後每個間隔更新一次，結束時停止；失敗或恢復時印一行，不是每次都印。沒設就不自動更新，只能手動跑 `service-content update`。有任何工作區失敗時，指令結束碼為 1。
+- 過期的定義：還沒檢查過、上次檢查有失敗、或超過 3 個間隔沒有成功，都算「內容過期」。舊內容照常提供，成功一次就解除。狀態在 `ContentUpdater.status()`；顯示給使用者是 S4 與 S10 的事。
+- 快轉不是原子替換：更新當下端點可能讀到新舊混合的檔案；每次讀檔仍都過 `visible`，不會因此多給內容。
+
 
 ## 本機 GUI
 

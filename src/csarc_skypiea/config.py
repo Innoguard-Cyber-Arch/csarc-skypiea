@@ -14,6 +14,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from csarc_skypiea.service_content import (
+    DEFAULT_BRANCH as DEFAULT_CONTENT_BRANCH,
+)
+from csarc_skypiea.service_content import (
+    ContentError,
+    check_branch,
+    check_interval,
+)
+
 CONFIG_ENV = "CSARC_SKYPIEA_CONFIG"
 DEFAULT_CONFIG_PATH = "~/.config/csarc-skypiea/config.toml"
 STORE_KINDS = ("local", "s3")
@@ -103,6 +112,10 @@ class ServiceConfig:
             then sees nothing.
         audit_log: The append-only file of the audit chain. ``None`` while
             it is not set; the service then provides no original.
+        content_branch: The branch of the content repository the service
+            follows; only that branch is fetched.
+        content_interval: Seconds between content updates, 60 to 86400.
+            ``None`` means ``serve`` does not update content by itself.
     """
 
     listen: str = DEFAULT_SERVICE_LISTEN
@@ -110,6 +123,8 @@ class ServiceConfig:
     gateway_key: Path | None = None
     roster: Path | None = None
     audit_log: Path | None = None
+    content_branch: str = DEFAULT_CONTENT_BRANCH
+    content_interval: int | None = None
 
 
 @dataclass(frozen=True)
@@ -456,7 +471,15 @@ class _Validator:
         self.known(
             raw,
             "service",
-            ("listen", "port", "gateway_key", "roster", "audit_log"),
+            (
+                "listen",
+                "port",
+                "gateway_key",
+                "roster",
+                "audit_log",
+                "content_branch",
+                "content_interval",
+            ),
         )
         listen = DEFAULT_SERVICE_LISTEN
         port = DEFAULT_SERVICE_PORT
@@ -475,7 +498,25 @@ class _Validator:
         key = self.service_path(raw, "gateway_key")
         roster = self.service_path(raw, "roster")
         audit = self.service_path(raw, "audit_log")
-        return ServiceConfig(listen, port, key, roster, audit)
+        branch, interval = self.service_content(raw)
+        return ServiceConfig(listen, port, key, roster, audit, branch, interval)
+
+    def service_content(self, raw: Mapping[str, Any]) -> tuple[str, int | None]:
+        branch = DEFAULT_CONTENT_BRANCH
+        interval: int | None = None
+        if "content_branch" in raw:
+            text = self.string(raw["content_branch"], "service.content_branch")
+            if text:
+                try:
+                    branch = check_branch(text)
+                except ContentError as error:
+                    self.add("service.content_branch", str(error))
+        if "content_interval" in raw:
+            try:
+                interval = check_interval(raw["content_interval"])
+            except ContentError as error:
+                self.add("service.content_interval", str(error))
+        return branch, interval
 
     def service_path(self, raw: Mapping[str, Any], name: str) -> Path | None:
         if name not in raw:
