@@ -1,13 +1,16 @@
-# Base SDLC (Issue #2152): the one workflow. It runs on pull_request and on
-# push to main, never on a target event, and no job holds more than read
-# access. Jobs: verify (the product test hook), pr-policy (Issue link and
-# acceptance criteria), merge-check (the pinned merge checker), audit (push
-# to main, dry run: it lists untraced merges and does not open Issues).
+# Base SDLC (Issue #2152, #2231): the one workflow. It runs on pull_request,
+# merge_group, workflow_dispatch and on push to main, never on a target event,
+# and no job holds more than read access. Jobs: verify (the product test hook;
+# every event but push), pr-policy (Issue link and acceptance criteria) and
+# merge-check (the pinned merge checker), both pull_request only: they read the
+# pull request, which a merge group or a manual run does not have. audit (push
+# to main, dry run: it lists untraced merges and does not open Issues). A
+# manual run is never merge evidence.
 name: CI
 run-name: "CI ${{ github.event_name }} ${{ github.event.pull_request.number || github.sha }}"
 
 # Flow style keeps the shared template guards on the full workflow's triggers.
-on: {pull_request: {branches: [main]}, "push": {branches: [main]}}
+on: {pull_request: {branches: [main]}, merge_group: {types: [checks_requested]}, workflow_dispatch: {}, "push": {branches: [main]}}
 
 permissions:
   contents: read
@@ -19,7 +22,7 @@ concurrency:
 jobs:
   verify:
     name: verify
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'push'
     runs-on: [ubuntu-24.04]
     timeout-minutes: 30
     steps:
@@ -93,7 +96,7 @@ jobs:
 
   merge-check:
     name: merge-check
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request'
     runs-on: [ubuntu-24.04]
     timeout-minutes: 15
     permissions:

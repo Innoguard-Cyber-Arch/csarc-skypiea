@@ -326,13 +326,13 @@ def fetch(
     targets = _select(repository.load_all(), wanted)
     if not targets:
         return FetchReport([])
-    stores = ctx.primary_stores()
+    router = ctx.router()
     items = []
     for card in targets:
         result = fetch_card(
             card,
             ctx.http,
-            stores,
+            router,
             now=utc_now(),
             accept_new_hash=accept_new_hash,
         )
@@ -424,10 +424,10 @@ def restore(
         targets = _select(cards, wanted)
     else:
         targets = [c for c in cards if c.status == "downloaded"]
-    stores = ctx.primary_stores()
+    router = ctx.router()
     items = []
     for card in targets:
-        pending = missing_files(card, stores)
+        pending = missing_files(card, router)
         if not pending:
             continue
         result = restore_card(card, pending, ctx.http)
@@ -816,11 +816,11 @@ def scan(
     files = sorted(p for p in folder.iterdir() if p.suffix.lower() == ".pdf")
     if not files:
         return ScanReport([])
-    stores = ctx.primary_stores()
+    router = ctx.router()
     items = []
     for path in files:
         result = scan_file(
-            path, cards, stores, now=utc_now(), save=repository.save
+            path, cards, router, now=utc_now(), save=repository.save
         )
         item = ScanItem(
             file=path.name,

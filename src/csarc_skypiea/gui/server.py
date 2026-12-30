@@ -54,6 +54,8 @@ from csarc_skypiea.cards import CardError
 from csarc_skypiea.gui.data import PDF, FileRef, GuiData, NotFoundError
 from csarc_skypiea.gui.documents import ENDPOINTS as DOCUMENT_ENDPOINTS
 from csarc_skypiea.gui.documents import DocumentService
+from csarc_skypiea.gui.files import files_document
+from csarc_skypiea.gui.locations import locations_document
 from csarc_skypiea.gui.mounts import Mounts, TreeDeniedError
 from csarc_skypiea.gui.write import WriteError, write
 from csarc_skypiea.islands import CARD_ID, IslandError
@@ -214,31 +216,33 @@ def _same(given: str, expected: str) -> bool:
     return hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8"))
 
 
-class GuiServer(ThreadingHTTPServer):
-    """The GUI server for one workspace, bound to ``127.0.0.1``."""
+class LocalServer(ThreadingHTTPServer):
+    """A server bound to ``127.0.0.1`` with the token, cookie and CSP checks.
+
+    The GUI and the first-run setup page both use it, so both pass the
+    same checks before they answer.
+    """
 
     daemon_threads = True
 
     def __init__(
         self,
-        data: GuiData,
+        handler: type[BaseHTTPRequestHandler],
         port: int = 0,
         *,
-        others: Sequence[GuiData] = (),
+        index: str = "index.html",
+        session: Session | None = None,
     ) -> None:
         """Bind ``127.0.0.1:port``; port 0 lets the system choose one.
 
-        ``others`` are more mounted workspaces; a write then names its
-        target. Reads use ``data``.
+        ``handler`` answers the requests. ``index`` is the page of ``/``.
+        ``session`` keeps the token and cookie of an earlier server on the
+        same port, so that the page the browser has open stays signed in.
         """
-        self.data = data
-        self.mounted = (data, *others)
-        self.mounts = Mounts(data.config, self.mounted)
-        self.session = Session()
-        self.documents = DocumentService()
-        self.index = (STATIC / "index.html").read_bytes()
+        self.session = Session() if session is None else session
+        self.index = (STATIC / index).read_bytes()
         self.csp = content_security_policy(self.index)
-        super().__init__((LOOPBACK, port), GuiHandler)
+        super().__init__((LOOPBACK, port), handler)
         self.port = int(self.server_address[1])
 
     @property
@@ -265,6 +269,29 @@ class GuiServer(ThreadingHTTPServer):
             f"http://{LOOPBACK}:{self.port}",
             f"http://localhost:{self.port}",
         )
+
+
+class GuiServer(LocalServer):
+    """The GUI server for one workspace, bound to ``127.0.0.1``."""
+
+    def __init__(
+        self,
+        data: GuiData,
+        port: int = 0,
+        *,
+        others: Sequence[GuiData] = (),
+        session: Session | None = None,
+    ) -> None:
+        """Bind ``127.0.0.1:port``; port 0 lets the system choose one.
+
+        ``others`` are more mounted workspaces; a write then names its
+        target. Reads use ``data``.
+        """
+        self.data = data
+        self.mounted = (data, *others)
+        self.mounts = Mounts(data.config, self.mounted)
+        self.documents = DocumentService()
+        super().__init__(GuiHandler, port, session=session)
 
 
 def _log(line: str) -> None:
@@ -459,6 +486,8 @@ class GuiHandler(BaseHTTPRequestHandler):
                 else None,
             ),
             "/api/check": data.check,
+            "/api/files": lambda: files_document(data),
+            "/api/locations": lambda: locations_document(data),
             "/api/inventory": lambda: data.inventory(_one(query, "island")),
             "/api/queue": lambda: data.queue(_one(query, "island")),
             "/api/workspaces": lambda: mounts.document(

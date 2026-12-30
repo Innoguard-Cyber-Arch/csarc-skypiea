@@ -19,13 +19,17 @@ import socket
 import subprocess
 import threading
 from collections.abc import Callable, Iterator
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from conftest import FakeHttp, NetworkBlockedError, make_pages_pdf
+from test_export_public import card_yaml, fill
+from test_export_public import export as export_public_run
 from test_layout import make_card, write, write_island
 
+from csarc_skypiea import public_export
 from csarc_skypiea.cards import CardRepository, FileRecord
 from csarc_skypiea.cli import main
 from csarc_skypiea.commands import gui as gui_command
@@ -38,6 +42,7 @@ from csarc_skypiea.gui.server import (
     SERVER_ERROR,
     GuiHandler,
     GuiServer,
+    LocalServer,
     UnsatisfiableRangeError,
     byte_range,
 )
@@ -195,7 +200,7 @@ def server(example_config: Path, notes: Path) -> Iterator[GuiServer]:
 
 
 def request(
-    server: GuiServer,
+    server: LocalServer,
     path: str,
     *,
     method: str = "GET",
@@ -218,7 +223,7 @@ def request(
 
 
 def get_body(
-    server: GuiServer, path: str, cookie: str
+    server: LocalServer, path: str, cookie: str
 ) -> tuple[http.client.HTTPResponse, bytes]:
     connection = http.client.HTTPConnection("127.0.0.1", server.port)
     connection.request("GET", path, headers={"Cookie": cookie})
@@ -228,7 +233,7 @@ def get_body(
     return response, body
 
 
-def login(server: GuiServer) -> str:
+def login(server: LocalServer) -> str:
     """Spend the token and return the Cookie header value."""
     response = request(server, f"/?token={server.session.token}")
     assert response.status == 303
@@ -2960,6 +2965,132 @@ def test_far_view_shows_no_house_labels() -> None:
 
 
 @needs_node
+def test_district_and_island_labels_do_not_overlap() -> None:
+    out = run_labels(
+        """
+        const entries = [
+          { id: 'district:a', sx: 300, sy: 200, w: 80, depth: 0.5 },
+          { id: 'district:b', sx: 330, sy: 205, w: 80, depth: 0.4 },
+          { id: 'island:x', sx: 600, sy: 100, w: 60, depth: 0.9 },
+        ];
+        const view = { bounds: { w: 800, h: 600 } };
+        const { placed, boxes } = m.planRegionLabels(entries, view);
+        let overlaps = 0;
+        boxes.forEach((a, i) => boxes.forEach((b, j) => {
+          if (i < j && m.boxesOverlap(a, b)) overlaps += 1;
+        }));
+        return { ids: placed.map((p) => p.id), overlaps };
+        """,
+        None,
+    )
+    # b is nearer, so it wins the clash with a; the far island is apart.
+    assert out["ids"] == ["district:b", "island:x"]
+    assert out["overlaps"] == 0
+
+
+@needs_node
+def test_a_focused_label_wins_a_clash_before_a_nearer_one() -> None:
+    out = run_labels(
+        """
+        const entries = [
+          { id: 'island:near', sx: 300, sy: 200, w: 80, depth: 0.1 },
+          { id: 'island:chosen', sx: 310, sy: 200, w: 80, depth: 0.9 },
+        ];
+        const plain = m.planRegionLabels(entries, {}).placed.map((p) => p.id);
+        const chosen = m.planRegionLabels(entries,
+          { first: new Set(['island:chosen']) }).placed.map((p) => p.id);
+        return { plain, chosen };
+        """,
+        None,
+    )
+    assert out["plain"] == ["island:near"]
+    assert out["chosen"] == ["island:chosen"]
+
+
+@needs_node
+def test_labels_without_a_clash_all_stay() -> None:
+    out = run_labels(
+        """
+        const entries = [0, 1, 2, 3].map((n) =>
+          ({ id: `district:${n}`, sx: 100 + n * 150, sy: 300, w: 80,
+             depth: n }));
+        const view = { bounds: { w: 800, h: 600 } };
+        return m.planRegionLabels(entries, view).placed.length;
+        """,
+        None,
+    )
+    assert out == 4
+
+
+@needs_node
+def test_labels_near_the_edge_move_inward_and_never_leave_the_view() -> None:
+    out = run_labels(
+        """
+        const entries = [
+          { id: 'left', sx: 2, sy: 300, w: 80, depth: 1 },
+          { id: 'right', sx: 799, sy: 300, w: 80, depth: 2 },
+          { id: 'top', sx: 400, sy: 3, w: 80, depth: 3 },
+          { id: 'low', sx: 400, sy: 700, w: 80, depth: 4 },
+        ];
+        const view = { bounds: { w: 800, h: 600 } };
+        return m.planRegionLabels(entries, view).placed;
+        """,
+        None,
+    )
+    assert out
+    for item in out:
+        assert 40 <= item["sx"] <= 760
+        assert 20 <= item["sy"] <= 600
+
+
+@needs_node
+def test_a_label_wider_than_the_view_is_dropped_not_cut() -> None:
+    out = run_labels(
+        """
+        const entries = [{ id: 'wide', sx: 100, sy: 100, w: 300, depth: 1 },
+                         { id: 'fits', sx: 100, sy: 200, w: 60, depth: 2 }];
+        const view = { bounds: { w: 200, h: 400 } };
+        return m.planRegionLabels(entries, view).placed.map((p) => p.id);
+        """,
+        None,
+    )
+    assert out == ["fits"]
+
+
+@needs_node
+def test_house_labels_keep_clear_of_the_names_placed_before_them() -> None:
+    houses = [{"id": "w:c1", "x": 0.0, "z": 0.0, "h": 1.0}]
+    out = run_labels(
+        ORTHO
+        + """
+        const free = m.planHouseLabels(data, { x: 0, y: 6, z: 0 }, project,
+          { bounds: { w: 800, h: 600 } });
+        const name = { id: 'district:d', sx: free[0].sx, sy: free[0].sy,
+                       w: 80, depth: 0.1 };
+        const names = m.planRegionLabels([name],
+          { bounds: { w: 800, h: 600 } });
+        const after = m.planHouseLabels(data, { x: 0, y: 6, z: 0 }, project,
+          { bounds: { w: 800, h: 600 }, taken: names.boxes });
+        return { free: free.length, after: after.length };
+        """,
+        houses,
+    )
+    assert out == {"free": 1, "after": 0}
+
+
+@needs_node
+def test_label_text_width_counts_wide_characters_twice() -> None:
+    out = run_labels(
+        """
+        return { latin: m.textWidth('abcd'), wide: m.textWidth('提示注入'),
+                 empty: m.textWidth('') };
+        """,
+        None,
+    )
+    assert out["wide"] > out["latin"] > out["empty"]
+
+
+@needs_node
 def test_label_visibility_is_bounded() -> None:
     houses = [
         {
@@ -3294,3 +3425,349 @@ def test_change_tree_places_the_sky_over_the_new_land() -> None:
     skypath = app.split("function skyPath(", 1)[1].split("\n}\n", 1)[0]
     assert "tree=${encodeURIComponent(state.tree)}" in skypath
     assert "getJson(skyPath())" in app
+
+
+# Issue #182 (read-only static front end): the bundle that export-public
+# writes runs in node with a small fake document. A write to innerHTML throws
+# in the fake, so a label that reached markup would fail the test.
+
+PUBLIC_BUNDLE = {"index.html", "public.js", "public.css"}
+SCRIPT_TEXT = "<script>alert(1)</script>"
+FAKE_DOM = """
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+class Text {
+  constructor(t) {
+    this.tag = '#text'; this.text = String(t);
+    this.attrs = {}; this.children = [];
+  }
+}
+class Node {
+  constructor(tag) {
+    this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {};
+    this.hidden = false;
+  }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  append(...c) { this.children.push(...c); }
+  replaceChildren(...c) { this.children = c; }
+  addEventListener(t, f) { this.listeners[t] = f; }
+  set innerHTML(v) { throw new Error('innerHTML is not allowed'); }
+  set textContent(v) { this.children = [new Text(v)]; }
+}
+const all = (n) => [n, ...(n.children ?? []).flatMap(all)];
+const texts = (n) => all(n).filter((x) => x.tag === '#text').map((x) => x.text);
+const text = (n) => texts(n).join('');
+const ids = {};
+const doc = {
+  createElement: (t) => new Node(t),
+  createElementNS: (ns, t) => new Node(t),
+  createTextNode: (t) => new Text(t),
+  getElementById: (id) => (ids[id] ??= new Node(id)),
+};
+const fetchFrom = (dir, calls) => async (path) => {
+  calls.push(path);
+  const file = join(dir, path);
+  if (!existsSync(file)) return { ok: false, json: async () => ({}) };
+  const body = readFileSync(file, 'utf8');
+  return { ok: true, json: async () => JSON.parse(body) };
+};
+"""
+
+
+def run_public(out: Path, body: str) -> Any:  # noqa: ANN401
+    """Run ``body`` in node with public.js of ``out`` as ``m``, fake DOM."""
+    script = (
+        f"import * as m from {json.dumps((out / 'public.js').as_uri())};\n"
+        f"{FAKE_DOM}\n"
+        f"const dir = {json.dumps(str(out))};\n"
+        f"const out = await (async () => {{ {body} }})();\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [
+            cast("str", shutil.which("node")),
+            "--input-type=module",
+            "-e",
+            script,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-800:]
+    return json.loads(done.stdout)
+
+
+@pytest.fixture
+def demo(tmp_path: Path, example_config: Path) -> Path:
+    """An exported public folder of fake data, one title holding script text."""
+    del example_config
+    root = tmp_path / "notes-repo"
+    fill(root)
+    write(
+        root,
+        "sources/tag.yaml",
+        card_yaml("tag", f"Tag {SCRIPT_TEXT}", added="2026-12-05"),
+    )
+    out = tmp_path / "site"
+    status, _, err = export_public_run(root, out)
+    assert status == 0, err
+    return out
+
+
+def shipped(out: Path) -> dict[str, str]:
+    return {
+        n: (out / n).read_text("utf-8")
+        for n in PUBLIC_BUNDLE
+        if (out / n).is_file()
+    }
+
+
+def test_static_export_is_read_only(demo: Path) -> None:
+    names = {p.name for p in demo.iterdir() if p.is_file()}
+    assert names >= PUBLIC_BUNDLE
+    # No GUI file is copied: none of the write code can be in the output.
+    assert not (demo / "vendor").exists()
+    for old in ("app.js", "edit.js", "documents.js", "panels.js", "reports.js"):
+        assert not (demo / old).exists()
+    for name, body in shipped(demo).items():
+        assert not re.search(r"/api/", body), name
+        assert not re.search(
+            r"\bPOST\b|\bPUT\b|\bDELETE\b|\bPATCH\b", body, re.I
+        )
+        assert not re.search(r"method\s*:", body), name
+        assert not re.search(r"<(form|input|textarea|select)\b", body, re.I)
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML", body)
+        # The SVG namespace is a name, not an address that is called.
+        plain = body.replace("http://www.w3.org/2000/svg", "")
+        assert not re.search(r"https?://|wss?://", plain), name
+    # Every fetch has one argument: a relative path, so it is a plain GET.
+    for call in re.findall(r"fetchFn\(([^)]*)\)", shipped(demo)["public.js"]):
+        assert "," not in call
+    # The page loads only its own relative files.
+    html = shipped(demo)["index.html"]
+    assert re.findall(r'(?:src|href)="([^"]+)"', html) == [
+        "public.css",
+        "public.js",
+    ]
+    if shutil.which("node") is None:
+        return
+    seen = run_public(
+        demo,
+        """
+        const calls = [];
+        await m.start(doc, fetchFrom(dir, calls));
+        const tags = all(doc.getElementById('list'))
+          .concat(all(doc.getElementById('map')))
+          .map((n) => n.tag);
+        return { calls, tags };
+        """,
+    )
+    assert seen["calls"][:3] == [
+        "data/index.json",
+        "data/land.json",
+        "data/sky.json",
+    ]
+    assert all(c.startswith("data/") for c in seen["calls"])
+    assert not {"form", "input", "textarea", "select"} & set(seen["tags"])
+
+
+@needs_node
+def test_static_labels_are_text(demo: Path) -> None:
+    seen = run_public(
+        demo,
+        """
+        await m.start(doc, fetchFrom(dir, []));
+        const card = JSON.parse(
+          readFileSync(join(dir, 'data/cards/w_tag.json'), 'utf8'));
+        const detail = m.renderCard(doc, card);
+        const nodes = [
+          ...all(doc.getElementById('list')),
+          ...all(doc.getElementById('map')),
+          ...detail.flatMap(all),
+        ];
+        return {
+          tags: nodes.map((n) => n.tag),
+          texts: nodes.filter((n) => n.tag === '#text').map((n) => n.text),
+          attrs: nodes.flatMap((n) => Object.values(n.attrs)),
+        };
+        """,
+    )
+    assert "script" not in seen["tags"]
+    assert any(SCRIPT_TEXT in t for t in seen["texts"])
+    # The label is a text node only; no attribute carries it.
+    assert not any("<script" in str(a) for a in seen["attrs"])
+    source = shipped(demo)["public.js"]
+    assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML", source)
+    assert not re.search(r"document\.write|\beval\s*\(|new\s+Function", source)
+
+
+@needs_node
+def test_static_export_shows_mark_date_and_login_note(demo: Path) -> None:
+    index = json.loads((demo / "data" / "index.json").read_text("utf-8"))
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", index["generated"])
+    seen = run_public(
+        demo,
+        """
+        await m.start(doc, fetchFrom(dir, []));
+        return ['mark', 'generated', 'login-note', 'error'].map(
+          (id) => [text(doc.getElementById(id)), doc.getElementById(id).hidden],
+        );
+        """,
+    )
+    assert seen[0][0] == "公開 demo"
+    assert seen[1][0] == f"資料產生日期\uff1a{index['generated']}"
+    assert seen[2][0] == "需要登入才能看到完整內容"
+    assert seen[3][0] == ""
+
+
+@needs_node
+def test_static_export_missing_data_shows_error(demo: Path) -> None:
+    (demo / "data" / "land.json").unlink()
+    seen = run_public(
+        demo,
+        """
+        await m.start(doc, fetchFrom(dir, []));
+        const box = doc.getElementById('error');
+        return [text(box), box.hidden, text(doc.getElementById('mark'))];
+        """,
+    )
+    assert "data/land.json" in seen[0]
+    assert seen[0].startswith("找不到資料")
+    assert seen[1] is False
+    assert seen[2] == "公開 demo"
+
+
+@needs_node
+def test_static_export_original_needs_login(demo: Path) -> None:
+    seen = run_public(
+        demo,
+        """
+        const read = (n) => JSON.parse(
+          readFileSync(join(dir, `data/cards/${n}.json`), 'utf8'));
+        const shown = (n) => {
+          const nodes = m.renderCard(doc, read(n)).flatMap(all);
+          return {
+            text: nodes.filter((x) => x.tag === '#text')
+              .map((x) => x.text).join('|'),
+            links: nodes.filter((x) => x.tag === 'a').map((x) => x.attrs.href),
+            attrs: nodes.flatMap((x) => Object.values(x.attrs)),
+          };
+        };
+        return {
+          locked: shown('w_two'),
+          open: shown('w_ok'),
+          unsafe: m.safeLink('javascript:alert(1)'),
+        };
+        """,
+    )
+    assert "需要登入" in seen["locked"]["text"]
+    assert seen["locked"]["links"] == []
+    assert "sha256" not in seen["locked"]["text"]
+    assert not any("pdf" in str(a) for a in seen["locked"]["attrs"])
+    assert seen["open"]["links"] == ["https://example.org/ok.pdf"]
+    assert "需要登入" not in seen["open"]["text"]
+    assert seen["unsafe"] is None
+
+
+def test_static_export_refuses_a_front_end_with_a_write_call(
+    tmp_path: Path, example_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del example_config
+    root = tmp_path / "notes-repo"
+    fill(root)
+    bundle = public_export.front_end()
+    bundle["public.js"] += b"\nfetch('/api/write/x', { method: 'POST' });\n"
+    monkeypatch.setattr(public_export, "front_end", lambda: bundle)
+    out = tmp_path / "site"
+    status, _, err = export_public_run(root, out)
+    assert status == 1
+    assert "read-only" in err
+    assert not out.exists()
+
+
+def test_static_export_date_is_the_day_of_the_export(demo: Path) -> None:
+    index = json.loads((demo / "data" / "index.json").read_text("utf-8"))
+    assert index["generated"] in {
+        date.today().isoformat(),
+        (date.today() - timedelta(days=1)).isoformat(),
+    }
+
+
+@pytest.mark.usefixtures("example_config")
+def test_static_export_generated_date_flag(tmp_path: Path) -> None:
+    root = tmp_path / "notes-repo"
+    fill(root)
+    first, second = tmp_path / "one", tmp_path / "two"
+    for out in (first, second):
+        status, _, err = export_public_run(
+            root, out, "--generated-date", "2026-01-02"
+        )
+        assert status == 0, err
+    index = json.loads((first / "data" / "index.json").read_text("utf-8"))
+    assert index["generated"] == "2026-01-02"
+    # The same date gives byte-identical exports, manifest included.
+    names = sorted(
+        p.relative_to(first) for p in first.rglob("*") if p.is_file()
+    )
+    assert names == sorted(
+        p.relative_to(second) for p in second.rglob("*") if p.is_file()
+    )
+    for name in names:
+        assert (first / name).read_bytes() == (second / name).read_bytes()
+
+
+@pytest.mark.usefixtures("example_config")
+@pytest.mark.parametrize("bad", ["2026-1-2", "yesterday", "2026-02-30", ""])
+def test_static_export_generated_date_is_checked(
+    tmp_path: Path, bad: str
+) -> None:
+    root = tmp_path / "notes-repo"
+    fill(root)
+    out = tmp_path / "site"
+    status, _, err = export_public_run(root, out, "--generated-date", bad)
+    assert status == 1
+    assert "--generated-date" in err
+    assert not out.exists()
+
+
+def test_locations_panel_hides_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The panel names where data lives and never a credential (#193)."""
+    from test_gui_locations import SECRET_ITEM, build
+
+    from csarc_skypiea.gui.locations import locations_document
+
+    data = build(tmp_path, monkeypatch)
+    text = json.dumps(locations_document(data))
+    assert SECRET_ITEM not in text
+    assert "hunter2" not in text
+    assert "secret-value" not in text
+    assert '"credentials": "keychain"' in text
+
+
+def test_narrow_window_keeps_the_center_column_visible() -> None:
+    """Below the width the side columns need, the page stacks (#208).
+
+    The side columns are 260 and 320 px; the middle column needs room for
+    the scene. Without a narrow rule the middle column shrank to nothing at
+    about 520 px and the scene disappeared.
+    """
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    wide = "grid-template-columns: 260px minmax(0, 1fr) 320px;"
+    assert css.count(wide) == 1
+    block = re.search(
+        r"@media \(max-width: (\d+)px\) \{(.*?)\n\}\n", css, re.DOTALL
+    )
+    assert block, "no narrow-window rule"
+    # The side columns need 580 px; the scene needs at least 200 more.
+    assert int(block.group(1)) >= 780
+    narrow = block.group(2)
+    assert "grid-template-columns: minmax(0, 1fr);" in narrow
+    assert "260px" not in narrow
+    assert "#center" in narrow
+    # The wide layout sits outside the media rule and is unchanged.
+    assert wide not in narrow
+    assert css.index(wide) < block.start()

@@ -38,7 +38,8 @@ from csarc_skypiea.commands.islands import stale_document
 from csarc_skypiea.commands.notes import check_result, inventory
 from csarc_skypiea.commands.sources import manual_queue
 from csarc_skypiea.commands.workspace import workspace_info
-from csarc_skypiea.config import Config, Workspace
+from csarc_skypiea.config import Config, StoreConfig, Workspace
+from csarc_skypiea.gui.hashes import HashCache
 from csarc_skypiea.islands import (
     IslandRepository,
     cited_work,
@@ -54,6 +55,7 @@ from csarc_skypiea.notes import load_notes
 from csarc_skypiea.sky import workspace_sky
 from csarc_skypiea.store import (
     ContentStore,
+    StoreRouter,
     StoreUnavailableError,
     open_store,
 )
@@ -166,16 +168,41 @@ class GuiData:
         self.workspace = workspace
         self.notes = notes
         self.stores: list[ContentStore] = []
+        # Stores that could not be opened, by name, with the reason.
+        self.unopened: dict[str, str] = {}
         self.cache = BlobCache(config.cache.path, config.cache.max_bytes)
         # Local copies already checked in this run, by digest. Handler
         # threads share it, so the lock guards each lookup and fetch.
         self._copies: dict[str, Path] = {}
         self._copies_lock = threading.Lock()
+        # Hashes of scanned store-folder files, so a refresh is cheap.
+        self.hashes = HashCache()
         for store_config in config.stores_for(workspace):
             try:
                 self.stores.append(open_store(store_config, workspace))
             except StoreUnavailableError as error:
+                self.unopened[store_config.name] = str(error)
                 warn(f"WARNING: {error}")
+
+    def router(self) -> StoreRouter:
+        """Return the router over the primary stores, for the write paths.
+
+        A store that accepts the level but could not be opened at start
+        fails the write with the reason, instead of being left out.
+        """
+        by_name = {s.name: s for s in self.stores}
+
+        def opener(config: StoreConfig) -> ContentStore:
+            if config.name in by_name:
+                return by_name[config.name]
+            reason = self.unopened.get(
+                config.name, f"Store '{config.name}' is not available."
+            )
+            raise StoreUnavailableError(reason)
+
+        return StoreRouter(
+            self.workspace, self.config.stores_for(self.workspace), opener
+        )
 
     def _document(self, data: DataclassInstance) -> dict[str, Any]:
         return json_document(self.workspace.name, data)

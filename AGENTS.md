@@ -23,15 +23,16 @@ docs, commits, Issues or pull requests.
 <!-- BEGIN CSARC MANAGED BLOCK -->
 # csarc-skypiea agent entry point
 
-Read and follow [`.csarc/docs/agent-workflow.md`](.csarc/docs/agent-workflow.md)
-before any change.
-Add project-specific rules outside this managed block.
-Once per clone, run `git config core.hooksPath .githooks` (relative only).
-Never edit another repository's Git config, `config.worktree` included, or
-commit a machine-local path; remove it, never swap in another.
+This repository uses the base SDLC. One workflow, `.github/workflows/ci.yml`, runs on every pull request, in a merge queue (`merge_group`), on a manual run (`workflow_dispatch`) and on every push to `main`. Only `verify` runs in a merge queue or a manual run; a manual run is never merge evidence.
 
-Write new or changed English text, including script messages, by
-[`.csarc/docs/writing-guide.en.md`](.csarc/docs/writing-guide.en.md).
-Write new or changed Traditional Chinese text by
-[`.csarc/docs/writing-guide.md`](.csarc/docs/writing-guide.md).
+1. Every change has an Issue with acceptance criteria. The pull request links it with `Closes #N` or `Refs #N`.
+2. `main` changes only through a pull request. Never force push.
+3. The product's own tests live behind one executable, `scripts/ci`, at the repository root. The `verify` job runs it from a clean checkout with no arguments and `CI=true`. Exit 0 passes. Its first output line is `csarc-ci: start`, each step prints `csarc-ci: step <name>`, and the last line is `csarc-ci: pass` or `csarc-ci: fail <reason>`. The job fails while the file is missing or not executable.
+4. The `merge-check` job runs a pinned merge checker. Authorization is bound to the exact head commit: any later push voids it. Rules and the risk path list (`.csarc/risk-paths.json`) are read from the target branch, never from the pull request.
+5. The `audit` job opens a recognition Issue for every commit on `main` that has no merge record.
+6. Low-risk changes (docs, tests, patch and minor) self-merge. High-risk paths, governance changes, x and y releases need an admin. z releases do not. Production needs an admin.
+7. A repository can declare its own low-risk code in `.csarc/risk-paths.json`: `low_risk_prefixes` lists directories (for example `app/`, `lib/`), and `low_risk_paths` lists single files by full path. A directory prefix is low risk even when a path contains a word such as risk, role, audit, verif or permission. Limits: a prefix never covers the governance files (`.csarc/config.yml`, `.csarc/risk-paths.json`, anything under `.github/workflows` or `.githooks/`, `CODEOWNERS`, and any path containing `security`). Only a full path in `low_risk_paths` can allow one of them, one file per line, and the pull request that adds it is still high risk. `low_risk_paths` takes full file paths only: no directory ending in `/`, no wildcard, no empty string; a wrong entry makes the checker ignore both keys. Declaring the lists does not make every pull request self-mergeable: workflow files, root dependency manifests, lockfiles and other root config files stay high risk, and the wider the declaration, the more directories leave the check. The lists are read from the target branch, so a pull request cannot change how it is judged.
+
+Once per clone, run `git config core.hooksPath .githooks` (relative only).
+Never edit another repository's Git config or commit a machine-local path.
 <!-- END CSARC MANAGED BLOCK -->

@@ -34,6 +34,18 @@ async function post(endpoint, body) {
   return document;
 }
 
+async function getFiles() {
+  const response = await fetch('/api/files', { credentials: 'same-origin' });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+function formatSize(bytes) {
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
 function lines(items) {
   return items.length === 0
     ? [el('p', { className: 'empty', text: '沒有項目。' })]
@@ -158,6 +170,107 @@ export function renderDocuments(onChange = () => {}) {
     };
   }
 
+  // New files in the store folder, and files that wait for a sync.
+  const filesArea = el('div', { 'aria-live': 'polite' });
+
+  async function runFile(endpoint, body, title, refresh) {
+    try {
+      show(await post(endpoint, body), title);
+      await refresh();
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  function blockedNote(view) {
+    if (view.level_limits.length === 0) return null;
+    const parts = view.level_limits.map((item) => `${item.level}（${item.refused_by.join('、')}）`);
+    return el('p', {
+      className: 'notice',
+      text: `這些分級不會寫進括號裡的主要 store（它們的分級上限比較低）：${parts.join('、')}。檔案只寫進接受該分級的主要 store。`,
+    });
+  }
+
+  function newFileRow(file, view, refresh) {
+    const label = file.kind === 'orphan'
+      ? `孤兒 blob（沒有來源卡）`
+      : file.names.join('、');
+    const head = el('p', {
+      text: `${label}　${formatSize(file.size)}　sha256:${file.sha256.slice(0, 12)}`,
+    });
+    if (!file.pdf) {
+      return el('li', {}, head, el('p', { className: 'empty', text: '不是 PDF，不能收錄。' }));
+    }
+    if (view.writable_levels.length === 0) {
+      return el('li', {}, head, el('p', { className: 'notice', text: '沒有主要 store 接受任何分級，先在設定檔設定主要 store。' }));
+    }
+    const title = el('input', { type: 'text', value: file.title ?? '', 'aria-label': '標題' });
+    const authors = el('input', { type: 'text', 'aria-label': '作者，用逗號分隔', placeholder: '作者，逗號分隔' });
+    const year = el('input', { type: 'number', 'aria-label': '年份', placeholder: '年份' });
+    const level = el('select', { 'aria-label': '分級' }, ...view.writable_levels.map((value) => el('option', { value, text: value })));
+    const take = el('button', { type: 'button', text: '收錄' });
+    take.addEventListener('click', () => {
+      take.disabled = true;
+      const body = {
+        sha256: file.sha256,
+        title: title.value.trim(),
+        authors: authors.value.split(/[,、]/).map((s) => s.trim()).filter(Boolean),
+        level: level.value,
+      };
+      if (year.value.trim()) body.year = Number(year.value);
+      runFile('document-take-in', body, '收錄', refresh).finally(() => { take.disabled = false; });
+    });
+    return el('li', {}, head, title, authors, year, level, take, blockedNote(view));
+  }
+
+  function syncRow(item, refresh) {
+    const button = el('button', { type: 'button', text: '補齊' });
+    button.addEventListener('click', () => {
+      button.disabled = true;
+      runFile('document-sync', { sha256: item.sha256 }, '同步', refresh).finally(() => { button.disabled = false; });
+    });
+    return el(
+      'li',
+      {},
+      el('p', { text: `${item.card} ${item.version}　${formatSize(item.size)}　待同步：在 ${item.present.join('、')}，缺 ${item.missing.join('、')}` }),
+      button,
+    );
+  }
+
+  async function refreshFiles() {
+    filesArea.replaceChildren(el('p', { text: '檢查中…' }));
+    let view;
+    try {
+      view = await getFiles();
+    } catch (error) {
+      filesArea.replaceChildren(el('p', { className: 'notice', text: `檢查失敗：${error.message}` }));
+      return;
+    }
+    const parts = [];
+    if (!view.has_local_store) {
+      parts.push(el('p', { className: 'empty', text: '這個工作區沒有本機 store 資料夾，沒有新檔案可以檢查。' }));
+    } else {
+      parts.push(el('h4', { text: '新檔案' }));
+      parts.push(view.new_files.length === 0
+        ? el('p', { className: 'empty', text: '沒有新檔案。' })
+        : el('ul', {}, ...view.new_files.map((f) => newFileRow(f, view, refreshFiles))));
+    }
+    parts.push(el('h4', { text: '待同步' }));
+    parts.push(view.pending_sync.length === 0
+      ? el('p', { className: 'empty', text: '每個版本都在它該在的主要 store。' })
+      : el('ul', {}, ...view.pending_sync.map((item) => syncRow(item, refreshFiles))));
+    if (view.unreachable.length > 0) {
+      parts.push(el('p', { className: 'notice', text: `連不上這些 store，同步狀態不完整：${view.unreachable.join('、')}` }));
+    }
+    if (view.skipped.length > 0) {
+      parts.push(el('p', { className: 'notice', text: `沒有讀取：${view.skipped.join('；')}` }));
+    }
+    filesArea.replaceChildren(...parts);
+  }
+  const recheck = el('button', { type: 'button', text: '重新檢查' });
+  recheck.addEventListener('click', refreshFiles);
+  refreshFiles();
+
   const inputs = el('textarea', { rows: 3, 'aria-label': 'DOI、arXiv ID 或網址，一行一個' });
   const addArea = el('div');
   const addPlan = el('button', { type: 'button', text: '查看將連到哪裡' });
@@ -197,6 +310,10 @@ export function renderDocuments(onChange = () => {}) {
     'section',
     { className: 'documents' },
     el('h2', { text: '文獻' }),
+    el('h3', { text: '新檔案與同步' }),
+    el('p', { text: '把 PDF 直接放進本機 store 資料夾（blobs 和 derived 以外的任何位置），這裡就會列出來。原本的檔案不會被移動或刪除。' }),
+    recheck,
+    filesArea,
     el('h3', { text: '加入文獻' }),
     el('p', { text: '貼 DOI、arXiv ID 或網址，一行一個。按下按鈕前不會連線。' }),
     inputs,

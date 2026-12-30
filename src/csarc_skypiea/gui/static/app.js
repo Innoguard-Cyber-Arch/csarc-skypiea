@@ -18,6 +18,7 @@ import {
   STATE_LABELS,
 } from './panels.js';
 import { renderDocuments } from './documents.js';
+import { renderLocations } from './locations.js';
 import { selectLandHouse } from './land_click.js';
 import { filterSky, filterTopics, houseLabelText, topicFocus } from './labels.js';
 import { mountIslandFilter } from './island_filter.js';
@@ -329,12 +330,16 @@ async function showWorkspaceView(kind) {
   markCurrent('#islands [data-island]', 'data-island', null);
   markCurrent('.workspace-views [data-view]', 'data-view', kind);
   renderDetail(null, null, null);
-  const titles = { inventory: '全部來源', queue: '佇列', check: '檢查', documents: '文獻' };
+  const titles = { inventory: '全部來源', queue: '佇列', check: '檢查', documents: '文獻', locations: '位置' };
   setTitle(titles[kind], true);
   panel().replaceChildren(el('p', { className: 'empty', text: '讀取中' }));
   const selectCard = (id) => showCard(id);
   if (kind === 'documents') {
     panel().replaceChildren(renderDocuments(() => { state.queue = null; state.inventory = null; }));
+    return;
+  }
+  if (kind === 'locations') {
+    panel().replaceChildren(renderLocations());
     return;
   }
   let body;

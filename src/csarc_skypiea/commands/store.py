@@ -166,8 +166,14 @@ class PutReport:
 def put(
     ctx: Context, file: Path, level: str | None, sha256: str | None
 ) -> PutReport:
-    """Add ``file`` to every primary store; refuse before any write fails."""
-    stores = ctx.primary_stores()
+    """Add ``file`` to every primary store that accepts its level.
+
+    An unlabeled file counts as the highest level. The write is refused
+    before any store is written when no primary store accepts the level, or
+    when a store that accepts it cannot be opened.
+    """
+    resolved = ctx.workspace.classification[-1] if level is None else level
+    stores = ctx.router().for_level(resolved)
     for store in stores:
         store.check_level(level)
     stored = []

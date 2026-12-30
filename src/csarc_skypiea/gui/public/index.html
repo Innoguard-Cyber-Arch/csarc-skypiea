@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>csarc-skypiea 公開 demo</title>
+<link rel="stylesheet" href="public.css">
+<script type="module" src="public.js"></script>
+</head>
+<body>
+<header class="bar">
+  <h1>csarc-skypiea</h1>
+  <span class="mark" id="mark"></span>
+  <span id="generated"></span>
+  <p id="login-note"></p>
+</header>
+<p id="error" role="alert" hidden></p>
+<div class="app">
+  <nav id="list" aria-label="島與文獻"></nav>
+  <main><div id="map" aria-label="大地與島"></div></main>
+  <aside id="detail" aria-live="polite"></aside>
+</div>
+</body>
+</html>

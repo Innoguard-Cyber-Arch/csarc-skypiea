@@ -5,7 +5,8 @@
 export const NEAR = 28; // houses farther than this get no label
 export const FADE = 14; // the labels fade in over this much distance
 export const MAX_HOUSE_LABELS = 40;
-export const LABEL_HEIGHT = 16;
+// A label is about 19px tall in the page (11px text, 1px padding, line gap).
+export const LABEL_HEIGHT = 20;
 export const CHAR_WIDTH = 8;
 export const MAX_TITLE = 24;
 
@@ -27,11 +28,69 @@ export function houseLabelText(card, id) {
   return parts.length ? parts.join(' ') : id;
 }
 
+// The pixel width of a label's text: a guess from the characters, so no
+// layout is read. Wide characters (CJK) count as twice a narrow one, and the
+// padding of the label is added.
+export function textWidth(text) {
+  let width = 10;
+  for (const char of String(text)) width += char.codePointAt(0) > 0x2e7f ? 12 : 7;
+  return width;
+}
+
+export function boxesOverlap(a, b) {
+  return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+}
+
+// The one rule every label follows: no label covers another and none leaves
+// the view. `items` are { id, sx, sy, w } in the order of importance; a label
+// is anchored at its bottom middle (sx, sy). `options.bounds` is { w, h }
+// of the view: a label near the edge moves inward, and one wider than the
+// view is dropped rather than cut. `options.taken` are boxes (from an earlier
+// call) that this call must not cover; `options.max` limits how many are
+// placed. Returns { placed, boxes }: the labels to show with their final
+// (sx, sy), and the boxes they take.
+export function placeLabelBoxes(items, options = {}) {
+  const { bounds = null, taken = [], max = Infinity } = options;
+  const boxes = [...taken];
+  const placed = [];
+  for (const item of items) {
+    if (placed.length >= max) break;
+    let { sx, sy } = item;
+    if (bounds) {
+      if (item.w > bounds.w) continue;
+      sx = Math.min(Math.max(sx, item.w / 2), bounds.w - item.w / 2);
+      sy = Math.min(Math.max(sy, LABEL_HEIGHT), bounds.h);
+    }
+    const box = [sx - item.w / 2, sy - LABEL_HEIGHT, sx + item.w / 2, sy];
+    if (boxes.some((other) => boxesOverlap(box, other))) continue;
+    boxes.push(box);
+    placed.push({ id: item.id, sx, sy });
+  }
+  return { placed, boxes: boxes.slice(taken.length) };
+}
+
+// The names of districts and islands. `entries` are { id, sx, sy, w, depth }
+// for the names in view; the ones in `first` (a Set of ids) win a clash, then
+// the nearer to the camera (smaller depth), then the smaller id, so the
+// result does not flicker. Same rule and result as placeLabelBoxes.
+export function planRegionLabels(entries, options = {}) {
+  const first = options.first ?? new Set();
+  const order = [...entries].sort(
+    (a, b) =>
+      Number(first.has(b.id)) - Number(first.has(a.id)) ||
+      a.depth - b.depth ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  return placeLabelBoxes(order, options);
+}
+
 // Picks the houses to label. `houses` are { id, x, z, h }; `camera` is
 // { x, y, z }; `project(x, y, z)` gives { sx, sy, visible } in pixels. Only the
 // houses in view and within `near` are looked at, nearest first, and a label
 // that would cover an earlier one is dropped, so the result is never longer
 // than `max` and never overlaps. `width(id)` is the pixel width of its text.
+// `options.bounds` and `options.taken` are as in placeLabelBoxes, so house
+// labels also stay clear of the district and island names placed before them.
 export function planHouseLabels(houses, camera, project, options = {}) {
   const near = options.near ?? NEAR;
   const max = options.max ?? MAX_HOUSE_LABELS;
@@ -48,18 +107,10 @@ export function planHouseLabels(houses, camera, project, options = {}) {
     found.push({ id: house.id, dist, sx: at.sx, sy: at.sy });
   }
   found.sort((a, b) => a.dist - b.dist || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const plan = [];
-  const boxes = [];
-  for (const item of found) {
-    if (plan.length >= max) break;
-    const w = width(item.id);
-    const box = [item.sx - w / 2, item.sy - LABEL_HEIGHT, item.sx + w / 2, item.sy];
-    const clash = boxes.some((b) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3]);
-    if (clash) continue;
-    boxes.push(box);
-    plan.push({ id: item.id, sx: item.sx, sy: item.sy, opacity: labelOpacity(item.dist, near) });
-  }
-  return plan;
+  const items = found.map((item) => ({ id: item.id, sx: item.sx, sy: item.sy, w: width(item.id) }));
+  const { placed } = placeLabelBoxes(items, { max, bounds: options.bounds, taken: options.taken });
+  const dists = new Map(found.map((item) => [item.id, item.dist]));
+  return placed.map((item) => ({ ...item, opacity: labelOpacity(dists.get(item.id), near) }));
 }
 
 export const ISLAND_STATUSES = ['active', 'concluded', 'archived'];

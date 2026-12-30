@@ -46,6 +46,7 @@ from csarc_skypiea.store.errors import (
     UnsupportedStoreError,
 )
 from csarc_skypiea.store.local import LocalBackend
+from csarc_skypiea.store.routing import StoreRouter, accepting_configs
 from csarc_skypiea.store.s3 import S3Backend, Transport
 
 __all__ = [
@@ -69,9 +70,11 @@ __all__ = [
     "RemoteStoreError",
     "S3Backend",
     "StoreError",
+    "StoreRouter",
     "StoreUnavailableError",
     "ToolInfo",
     "UnsupportedStoreError",
+    "accepting_configs",
     "blob_key",
     "derived_key",
     "derived_prefix",

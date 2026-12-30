@@ -27,7 +27,12 @@ from csarc_skypiea.pdf import MEDIA_TYPE, is_pdf, title_candidates
 from csarc_skypiea.sources import Record, SourceError, VersionRecord
 from csarc_skypiea.sources.arxiv import INTERVAL_SECONDS, ArxivClient
 from csarc_skypiea.sources.openalex import OpenAlexClient
-from csarc_skypiea.store import ContentStore, PutResult
+from csarc_skypiea.store import (
+    ClassificationError,
+    ContentStore,
+    PutResult,
+    StoreRouter,
+)
 
 # A title shorter than this, after normalization, never matches by text.
 MIN_TITLE_CHARS = 12
@@ -193,7 +198,12 @@ def _merge_into(card: SourceCard, record: Record) -> bool:
 def put_everywhere(
     stores: Sequence[ContentStore], data: bytes, level: str
 ) -> list[PutResult]:
-    """Store ``data`` in every store; check every level limit first."""
+    """Store ``data`` in every store; check every level limit first.
+
+    ``stores`` are the stores that accept ``level``, from a
+    :class:`~csarc_skypiea.store.StoreRouter`. The check here stays as a
+    second guard: a store never receives a level above its limit.
+    """
     for store in stores:
         store.check_level(level)
     return [store.put_bytes(data, level=level) for store in stores]
@@ -275,12 +285,16 @@ def _store_download(
 def fetch_card(
     card: SourceCard,
     http: HttpClient,
-    stores: Sequence[ContentStore],
+    router: StoreRouter,
     *,
     now: datetime,
     accept_new_hash: bool = False,
 ) -> FetchResult:
-    """Download the first open PDF of ``card`` into ``stores``.
+    """Download the first open PDF of ``card`` into the stores for its level.
+
+    The stores are the primary stores that accept the level of the card;
+    they are chosen before any download, so a level that no store accepts,
+    or a store that cannot be opened, fails with the card unchanged.
 
     The card status becomes ``downloaded``, or ``manual-download`` when no
     version has an open PDF. A network failure leaves the status unchanged.
@@ -292,6 +306,7 @@ def fetch_card(
     and the new address. With ``accept_new_hash``, the new file replaces
     the old records, and the new record says why.
     """
+    stores = router.for_level(card.classification)
     notes: list[str] = []
     failed = False
     statuses: list[int] = []
@@ -340,9 +355,21 @@ class RestoreResult:
 
 
 def missing_files(
-    card: SourceCard, stores: Sequence[ContentStore]
+    card: SourceCard, router: StoreRouter
 ) -> list[tuple[Version, FileRecord, list[ContentStore]]]:
-    """Return each recorded file of ``card`` that some store lacks."""
+    """Return each recorded file of ``card`` that some store lacks.
+
+    Only the primary stores that accept the level of the card count: a
+    store that refuses the level is not missing the file, and it is never
+    asked to take it. When no store accepts the level, nothing is missing.
+
+    Raises:
+        StoreError: A store that accepts the level cannot be opened.
+    """
+    try:
+        stores = router.for_level(card.classification)
+    except ClassificationError:
+        return []
     found = []
     for version in card.versions:
         for record in version.files:
@@ -496,7 +523,7 @@ def match_file(
 def scan_file(
     path: Path,
     cards: Sequence[SourceCard],
-    stores: Sequence[ContentStore],
+    router: StoreRouter,
     *,
     now: datetime,
     save: Callable[[SourceCard], object],
@@ -518,6 +545,7 @@ def scan_file(
     if version is None:
         version = Version(f"v:{card.short}@manual", "other", "manual")
         card.versions.append(version)
+    stores = router.for_level(card.classification)
     results = put_everywhere(stores, data, card.classification)
     attach_file(card, version, results[0], source=f"scan:{path.name}", now=now)
     save(card)
