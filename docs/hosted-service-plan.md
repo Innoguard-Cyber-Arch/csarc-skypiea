@@ -1,6 +1,6 @@
-# 登入後唯讀服務：實作拆分與 Milestone 提案
+# 登入後唯讀服務：實作拆分與決定
 
-這份文件把 [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) 決定 9 的第二個 Milestone「登入後唯讀服務」拆成可以各自完成與驗證的工作，並列出開工前要由擁有者決定的事。它是規劃，不是決定：ADR 的狀態仍是 Proposed，Milestone 與每張實作 Issue 都還沒建立。來源 Issue：[#218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)。威脅模型：[threat-models/hosted-service.md](threat-models/hosted-service.md)，所有實作 Issue 都要引用它。
+這份文件把 [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) 決定 9 的第二個 Milestone「登入後唯讀服務」拆成可以各自完成與驗證的工作，並列出開工前要由擁有者決定的事。ADR 的狀態仍是 Proposed。2026-12-30 擁有者對決定項回答「照建議」並選了 Milestone 期限 A，Milestone 11（[#223](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/223)）已建立；S1（[#224](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/224)）與 S3（[#225](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/225)）已開，其餘 task 在前置決定到位時才建立 Issue。來源 Issue：[#218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)。威脅模型：[threat-models/hosted-service.md](threat-models/hosted-service.md)，所有實作 Issue 都要引用它。
 
 ## 範圍
 
@@ -40,22 +40,22 @@
 - R1：本機 GUI 把遠端組織工作區當作唯讀來源掛載：登入流程、權杖放系統鑰匙圈、遠端內容預設不寫入本機快取。對應威脅 T16。
 - R2：網頁寫入（如果要做）。需要另寫威脅模型，沿用本機 GUI 的 POST、CSRF 與路徑跳脫防護，再加身分與角色。
 
-## 開工前要由擁有者決定的事
+## 決定項與答案
 
-S1 與 S3 不依賴任何決定，可以先做；S2 等 D1，S5 等 D5，S6 等 D6，S7 等 D3，S8 等 D4。
+2026-12-30，擁有者對下列各項回答「照建議」。D1 與 D2 的建議只涵蓋一部分，沒有涵蓋的部分仍待決定，下表照實標明。S1 與 S3 不依賴任何決定；S2 等 D1 的閘道選型，S5 等 D5，S6 等 D6，S7 等 D3，S8 等 D4 的數字，S9 的部署部分等 D2。
 
-| 編號 | 決定什麼 | 誰 | 建議 |
+| 編號 | 決定什麼 | 誰 | 決定 |
 | --- | --- | --- | --- |
-| D1 | 身分閘道用組織現有的哪一種、憑證格式、角色如何對應到工作區與等級（ADR Unresolved 2） | 擁有者與 EY 推動者 | 先支援一種非對稱簽章的憑證格式，其餘之後再加 |
-| D2 | 服務的主機、網域、費用與部署流程（ADR Unresolved 1）；網域必須與公開 demo 不同 | 擁有者與 EY 推動者 | 部署屬 EY；本 repo 只交付 S9 的文件與檢查 |
-| D3 | 原文提供方式：短期連結（有效期 60 秒，稽核記到發出連結）或一律由服務串流（稽核記到實際提供，服務承擔流量） | 擁有者 | 支援短期連結的 store 用連結，其餘串流；若不接受連結被轉傳的風險，全部串流 |
-| D4 | 每人每日原文取得量與頻率上限的數字、名冊快取秒數 | 擁有者 | 先設保守的預設值並可以調整，名冊快取 60 秒 |
-| D5 | 內容更新：拉取還是推送，多久一次，失敗時顯示什麼（ADR Unresolved 6） | 擁有者 | 定期拉取 main，失敗顯示「內容過期」並保留舊內容 |
-| D6 | 稽核鏈存在哪裡，以及是否定期把最新雜湊寫到另一處 | 擁有者 | 服務本機附加專用的檔案，加上定期把最新雜湊寫進內容 repo 的 PR |
+| D1 | 身分閘道用組織現有的哪一種、憑證格式、角色如何對應到工作區與等級（ADR Unresolved 2） | 擁有者與 EY 推動者 | 已決定：第一版先支援一種非對稱簽章的憑證格式，其餘之後再加。待決定：用組織現有的哪一種閘道、角色如何對應到工作區與等級，由擁有者與 EY 推動者定 |
+| D2 | 服務的主機、網域、費用與部署流程（ADR Unresolved 1）；網域必須與公開 demo 不同 | 擁有者與 EY 推動者 | 已決定：部署屬 EY 推動者，本 repo 只交付 S9 的文件與檢查。待決定：主機、網域、費用與部署流程，由 EY 推動者提出，結果出來前 S9 的部署部分不開工 |
+| D3 | 原文提供方式：短期連結（有效期 60 秒，稽核記到發出連結）或一律由服務串流（稽核記到實際提供，服務承擔流量） | 擁有者 | 已決定：支援短期連結的 store 用連結（有效期 60 秒），其餘由服務串流 |
+| D4 | 每人每日原文取得量與頻率上限的數字、名冊快取秒數 | 擁有者 | 已決定：先設保守的預設值並可以調整，名冊快取 60 秒。每日取得量與頻率的實際數字在 S8 實作時定，不在這裡決定 |
+| D5 | 內容更新：拉取還是推送，多久一次，失敗時顯示什麼（ADR Unresolved 6） | 擁有者 | 已決定：定期拉取 main，失敗顯示「內容過期」並保留舊內容；間隔在 S5 實作時定 |
+| D6 | 稽核鏈存在哪裡，以及是否定期把最新雜湊寫到另一處 | 擁有者 | 已決定：服務本機的附加專用檔案，加上定期把最新雜湊寫進內容 repo 的 PR；間隔在 S6 實作時定 |
 
-## Milestone 提案
+## Milestone
 
-本 Issue 不建立 Milestone，也不改任何期限；下面是給擁有者選擇的內容。
+2026-12-30 擁有者選了期限 A，建立了 [Milestone 11](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/milestone/11)（tracker [#223](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/223)，期限 2027-01-31）。下面是當時提出的範圍與選項，保留作為依據。
 
 - 名稱：登入後唯讀服務。
 - 範圍：S1 到 S10。部署（D2）由 EY 推動者另外追蹤，不算在這個 Milestone 的完成條件裡；第三個 Milestone（R1、R2）另開。
@@ -63,8 +63,8 @@ S1 與 S3 不依賴任何決定，可以先做；S2 等 D1，S5 等 D5，S6 等 
 - 期限選項（以 2026-12-30 為基準；估算依據是本專案近期一張 `feat` PR 從開 Issue 到授權合併約一天，最長路徑 6 張接續、再加威脅模型審查與等待決定的時間，這是估算，不是承諾）：
   - A：2027-01-31。前提是 D1、D2、D3 在 2027-01-08 前有答案。
   - B：2027-02-28。D1、D2 在 2027-01 中旬後才有答案，或擁有者想加入 S10 以外的範圍。
-- 建議：選 A，並且在 D1 到 D3 逾期時把期限改成 B，而不是縮減威脅模型要求的控制。
+- 決定：選 A。D1 到 D3 逾期時把期限改成 B，而不是縮減威脅模型要求的控制；改期限要擁有者回答。
 
 ## 建立 Issue 的方式
 
-擁有者選定 Milestone 與期限後，才建立 Milestone、tracker Issue，再依上表建立 S1 到 S10 的 Task Issue。每張 Issue 的「風險與控制」至少有一列 `security`，引用本表「對應威脅」的編號，預計證據指向測試。實作的 PR 描述寫出它處理了威脅模型的哪些編號，並在合併後更新威脅模型的「現有控制」，把「計畫」改成已有的測試名稱。
+Milestone 與 tracker 已建立。依上表建立 S1 到 S10 的 Task Issue，S1、S3 已開，其餘在前置決定到位時才建立。每張 Issue 的「風險與控制」至少有一列 `security`，引用本表「對應威脅」的編號，預計證據指向測試。實作的 PR 描述寫出它處理了威脅模型的哪些編號，並在合併後更新威脅模型的「現有控制」，把「計畫」改成已有的測試名稱。
