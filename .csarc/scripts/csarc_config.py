@@ -150,6 +150,7 @@ INTENT_SETTINGS: dict[str, tuple[str, tuple[str, ...]]] = {
     # snapshot, runner labels, job time limit, and required check names.
     "merge_check": (KIND_MAP, ("tag", "sha256")),
     "roster_snapshot": (KIND_MAP, ("path", "sha256")),
+    "audit_baseline": (KIND_TEXT, ()),
     "ci_runner": (KIND_MULTI, ()),
     "ci_timeout_minutes": (KIND_INT, ()),
     "required_checks": (KIND_MULTI, ()),
@@ -188,6 +189,7 @@ OPTIONAL_DEFAULTS: dict[str, object] = {
     "release_app": {},
     "merge_check": {},
     "roster_snapshot": {},
+    "audit_baseline": "",
     "ci_runner": [],
     "ci_timeout_minutes": 30,
     "required_checks": [],
@@ -276,6 +278,7 @@ PRODUCT_LANE = re.compile(r"^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
 RELEASE_TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
 HOOK_PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
 PIN_SHA256 = re.compile(r"[0-9a-f]{64}")
+COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 # Issue #1847: one repository-relative Dependabot directory or glob, such as
 # runners/*, or "." for the root. No leading "/", "." or ".." segment.
 DOCKER_DIRECTORY = re.compile(
@@ -742,6 +745,9 @@ def _validate_value(  # noqa: C901
     elif key in ("role_team", "owner_team"):
         if value and ROLE_TEAM.fullmatch(value) is None:
             raise settings_error(path, f"{key} must be '' or <org>/<team>")
+    elif key == "audit_baseline":
+        if value and COMMIT_SHA.fullmatch(value) is None:
+            raise settings_error(path, f"{key} must be '' or 40 hex digits")
     elif key == "template_target":
         if value and RELEASE_TAG.fullmatch(value) is None:
             raise settings_error(path, f"{key} must be '' or vX.Y.Z")
