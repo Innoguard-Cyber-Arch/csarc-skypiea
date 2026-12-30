@@ -506,6 +506,33 @@ csarc-skypiea store mirror --manifest rag/team.json rag/team-store --store team-
 - 憑證照 store 的設定讀，不會印出，也不寫進資料夾。
 - `--json` 的鍵：`folder`、`listed`（清單列了幾份不同的檔案）、`copied`（這次複製的，每份有 `address`、`store`）、`present`（原本就在的數量）、`failed`（每份有 `address`、`error`）、`unlisted`（清單沒列的檔案數）。失敗時結束碼照樣是 1，失敗原因只放在 JSON 裡。
 
+## 登入後服務（骨架）
+
+`serve` 是[部署成服務](docs/adr/hosted-service-and-public-demo.md)的第二個 Milestone 的第一步，只有骨架：它只讀（只接受 GET 與 HEAD，其他一律 405），只有 `/health` 不需要憑證，其他路徑一律回 401，還沒有任何內容。威脅模型見 [docs/threat-models/hosted-service.md](docs/threat-models/hosted-service.md)。
+
+```toml
+[service]
+listen = "127.0.0.1"
+port = 8080
+gateway_key = "~/path/to/gateway.pub"
+```
+
+```bash
+csarc-skypiea serve
+csarc-skypiea serve --listen 192.0.2.10 --allow-non-loopback --port 9000
+```
+
+- 沒有 `gateway_key`、檔案讀不到、不是檔案或是空的，服務不啟動，並說明缺什麼。
+- 預設只綁回環位址。綁其他位址要 `--allow-non-loopback`，並且要寫出那一個位址；`0.0.0.0`、`::` 與空字串一律拒絕。
+- 日誌只寫方法、路徑與狀態，不寫查詢字串。
+- 驗證閘道憑證（S2）和篩選後的內容端點之後才加；現在 `gateway_key` 只檢查檔案存在。
+
+手動驗證：
+
+1. 設定 `gateway_key` 指向任一非空檔案，跑 `csarc-skypiea serve --port 8824`；另一個終端機 `curl -i http://127.0.0.1:8824/health` 回 200 與 `{"status": "ok"}`，`curl -i http://127.0.0.1:8824/api/layout?x=1` 回 401，`curl -i -X POST http://127.0.0.1:8824/health` 回 405 並有 `Allow: GET, HEAD`。
+2. 服務的終端機只有 `GET /health 200` 這種行，沒有 `?x=1`。
+3. 拿掉 `[service]` 再跑一次：印出缺少閘道金鑰的錯誤，沒有監聽；`--listen 0.0.0.0` 與 `--listen 192.0.2.10`（沒有旗標）各自被拒絕（已用複本驗過一次）。
+
 ## 本機 GUI
 
 `gui` 在本機開一個只讀的網頁，用 3D 畫出目前工作區的群島。和其他命令一樣，在筆記 repo 的根目錄跑，或用 `--notes` 指定。

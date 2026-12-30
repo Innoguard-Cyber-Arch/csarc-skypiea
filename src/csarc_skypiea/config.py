@@ -26,6 +26,9 @@ TLP_LABELS = (
     "TLP:RED",
 )
 DEFAULT_CACHE_PATH = "~/.cache/csarc-skypiea"
+DEFAULT_SERVICE_LISTEN = "127.0.0.1"
+DEFAULT_SERVICE_PORT = 8080
+MAX_PORT = 65535
 DEFAULT_CACHE_BYTES = 5 * 1024**3
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 # A level name; it cannot hold a path, a setting, or a credential reference.
@@ -82,6 +85,24 @@ class CacheConfig:
         default_factory=lambda: Path(DEFAULT_CACHE_PATH).expanduser()
     )
     max_bytes: int = DEFAULT_CACHE_BYTES
+
+
+@dataclass(frozen=True)
+class ServiceConfig:
+    """The read-only login service started by ``serve``.
+
+    Attributes:
+        listen: The address to listen on. Only a loopback address by
+            default; any other address needs an explicit flag on ``serve``.
+        port: The port to listen on.
+        gateway_key: The file with the key that verifies what the identity
+            gateway signs. ``None`` while it is not set; the service does not
+            start without it.
+    """
+
+    listen: str = DEFAULT_SERVICE_LISTEN
+    port: int = DEFAULT_SERVICE_PORT
+    gateway_key: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +183,7 @@ class Config:
     policies: Mapping[str, WorkspacePolicy]
     cache: CacheConfig = field(default_factory=CacheConfig)
     default_workspaces: tuple[str, ...] = ()
+    service: ServiceConfig = field(default_factory=ServiceConfig)
 
     def select_workspaces(
         self, requested: Sequence[str] | None = None
@@ -341,9 +363,11 @@ class _Validator:
                 "stores",
                 "policy",
                 "cache",
+                "service",
             ),
         )
         cache = self.cache(self.table(data.get("cache", {}), "cache"))
+        service = self.service(self.table(data.get("service", {}), "service"))
         stores = self.stores(self.table(data.get("stores", {}), "stores"))
         workspaces = self.workspaces(
             self.table(data.get("workspaces", {}), "workspaces"), stores
@@ -386,6 +410,7 @@ class _Validator:
             policies,
             cache,
             defaults,
+            service,
         )
 
     def workspace_listed(
@@ -419,6 +444,35 @@ class _Validator:
             else:
                 self.add("cache.max_bytes", "must be a positive integer")
         return result
+
+    def service(self, raw: Mapping[str, Any]) -> ServiceConfig:
+        self.known(raw, "service", ("listen", "port", "gateway_key"))
+        listen = DEFAULT_SERVICE_LISTEN
+        port = DEFAULT_SERVICE_PORT
+        key: Path | None = None
+        if "listen" in raw:
+            listen = self.string(raw["listen"], "service.listen") or listen
+        if "port" in raw:
+            value = raw["port"]
+            if (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and 1 <= value <= MAX_PORT
+            ):
+                port = value
+            else:
+                self.add("service.port", f"must be a port from 1 to {MAX_PORT}")
+        if "gateway_key" in raw:
+            text = self.string(raw["gateway_key"], "service.gateway_key")
+            path = Path(text).expanduser() if text else None
+            if path is not None and not path.is_absolute():
+                self.add(
+                    "service.gateway_key",
+                    "must be an absolute path or start with '~'",
+                )
+            else:
+                key = path
+        return ServiceConfig(listen, port, key)
 
     # Value checks. Each returns None and records an issue on failure.
 

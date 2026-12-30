@@ -11,6 +11,7 @@ from csarc_skypiea.commands import (
     notes,
     public,
     rag,
+    serve,
     sources,
     store,
     text,
@@ -38,6 +39,7 @@ COMMANDS: tuple[Command, ...] = (
     topics.COMMAND,
     rag.COMMAND,
     public.COMMAND,
+    serve.COMMAND,
     gui.COMMAND,
 )
 
