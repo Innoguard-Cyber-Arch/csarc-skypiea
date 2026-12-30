@@ -59,6 +59,7 @@
 6. **原文與檔案的存取走稽核。**
    - 登入服務提供原文時，每一次提供都在稽核紀錄新增一筆（誰、哪個版本、什麼時間、依據哪條政策），沿用 [cross-workspace-exchange-and-audit](cross-workspace-exchange-and-audit.md) 的雜湊鏈。
    - 公開層沒有稽核（它是靜態檔），所以公開層絕不放需要稽核的東西。
+   - 提供方式（提案，待擁有者確認，見 [hosted-service-plan](../hosted-service-plan.md) 的 D3）：成員不持有 store 金鑰，金鑰只在服務。支援短期連結的 store 由服務在寫入稽核之後發一個有效期不超過 60 秒、只對單一物件、只允許 GET 的連結；其他 store 由服務串流。稽核寫不進去時一律拒絕提供，不是照常提供。
 
 7. **本機資料與組織資料的混合發生在使用者的機器上，不在伺服器上。**
    - 伺服器不接收個人內容。混合的方式：本機的 GUI（決定 13 的本機版）可以把一個遠端組織工作區當作唯讀來源掛載（需要登入），在本機行程裡與本機工作區一起畫；符合 [research-islands-as-reports](research-islands-as-reports.md) 決定 14 的多工作區掛載。
@@ -74,6 +75,7 @@
    - **登入後唯讀服務：**閘道整合、憑證驗證、依角色與等級篩選、原文提供與稽核、部署與健康檢查；先寫威脅模型再實作。
    - **寫入與遠端掛載：**本機 GUI 掛載遠端組織工作區；網頁寫入（如果要）要另外評估，沿用本機 GUI 的 POST、CSRF、路徑跳脫防護，並加上身分與角色。
    - 每個 Milestone 都要先確認威脅模型與內容審查流程，才開始實作。
+   - 第二個 Milestone 的威脅模型是 [threat-models/hosted-service](../threat-models/hosted-service.md)，工作拆分、開工前的決定項與 Milestone 提案是 [hosted-service-plan](../hosted-service-plan.md)（2026-12-30，[Issue #218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)）。
 
 10. **不做的事。**
     - 工具不自動判斷版權，也不自動把內容改成公開。
@@ -81,7 +83,9 @@
     - 不在伺服器上存放個人資料夾，也不做伺服器私有租戶（決定 12c 已移除）。
     - 聯合搜尋仍然延後。
 
-## 威脅與控制（威脅模型的起點，實作前還要補完）
+## 威脅與控制（威脅模型的起點）
+
+登入後服務的完整威脅模型在 [threat-models/hosted-service](../threat-models/hosted-service.md)；下表是 2026-12-27 的起點，保留原文。
 
 | 威脅 | 控制 |
 | --- | --- |
@@ -103,6 +107,7 @@
 5. 公開 demo 的搜尋要不要做，以及索引內容如何保證只含公開內容。
 6. 登入服務的資料來自內容 repo 的哪個分支、多久更新一次（拉取或推送），以及更新失敗時顯示什麼。
 7. 網頁版串本機資料的方式（瀏覽器讀本機資料夾，或本機輔助程式）。
+8. 原文的提供方式：短期連結或一律串流（決定項 D3）；稽核鏈的儲存位置（D6）；每人每日取得量的上限（D4）。這幾項在 [hosted-service-plan](../hosted-service-plan.md) 列出建議，等擁有者回答。
 
 ## 評估過的替代方案
 

@@ -45,7 +45,7 @@
 3. 網頁擷取要不要送外部存證（例如 Wayback Machine）：送出就公開了。
 4. 團隊的 rag 服務搬到獨立 repo 的時程。
 5. 空島報告模型的未決問題（個人資料夾的舊版本保留、文獻資料庫範圍、重新命名模組範圍、主題樹細節）：見 [research-islands-as-reports](adr/research-islands-as-reports.md) 的 Unresolved。
-6. 部署成服務的未決問題（公開 demo 的主機與發布流程、身分閘道與角色對應、島是否公開的記法、引文長度界線、公開搜尋、資料更新方式、網頁版串本機）：見 [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) 的 Unresolved。
+6. 部署成服務的未決問題（公開 demo 的主機與發布流程、身分閘道與角色對應、島是否公開的記法、引文長度界線、公開搜尋、資料更新方式、網頁版串本機）：見 [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) 的 Unresolved。拆分與決定項（D1 到 D6）見 [hosted-service-plan](hosted-service-plan.md)。
 
 ## 其他入口
 
@@ -53,6 +53,7 @@
 | --- | --- |
 | 架構圖 | `docs/assets/architecture-workspaces-and-repos.png`；`.svg` 是原始檔，改圖時改 SVG 再匯出 PNG |
 | bibliopolis-open 選型研究 | `docs/bibliopolis-open-review.md` |
+| 登入後唯讀服務的拆分、決定項與 Milestone 提案 | `docs/hosted-service-plan.md`；威脅模型在 `docs/threat-models/hosted-service.md` |
 | Delivery Milestone 格式 | `.csarc/docs/milestone-description.md` |
 | 文件治理 | `.csarc/docs/documentation-policy.md` |
 
