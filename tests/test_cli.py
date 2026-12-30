@@ -80,9 +80,10 @@ ARGV_BY_COMMAND = {
 
 
 # 'gui' and 'serve' serve until they are stopped; test_gui.py and
-# test_service.py check them. 'text' needs an extracted card; its workspace
-# line is checked below.
-SERVING_COMMANDS = {"gui", "serve", "text"}
+# test_service.py check them. 'service-audit' needs an audit file;
+# test_service_audit.py checks it. 'text' needs an extracted card; its
+# workspace line is checked below.
+SERVING_COMMANDS = {"gui", "serve", "service-audit", "text"}
 
 
 def test_every_command_has_a_workspace_case() -> None:
@@ -617,6 +618,8 @@ READING = [
     ["topics"],
     ["gui"],
     ["serve"],
+    ["service-audit", "verify"],
+    ["service-audit", "anchor"],
     ["island", "list"],
     ["island", "show", "pi"],
     ["store", "verify", DIGEST],
