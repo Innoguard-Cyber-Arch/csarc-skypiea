@@ -1,6 +1,6 @@
 # 登入後唯讀服務：實作拆分與決定
 
-這份文件把 [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) 決定 9 的第二個 Milestone「登入後唯讀服務」拆成可以各自完成與驗證的工作，並列出開工前要由擁有者決定的事。ADR 的狀態仍是 Proposed。2026-12-30 擁有者對決定項回答「照建議」並選了 Milestone 期限 A，Milestone 11（[#223](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/223)）已建立；S1（[#224](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/224)）、S3（[#225](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/225)）與 S6（[#231](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/231)）已開，其餘 task 在前置決定到位時才建立 Issue。來源 Issue：[#218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)。威脅模型：[threat-models/hosted-service.md](threat-models/hosted-service.md)，所有實作 Issue 都要引用它。
+這份文件把 [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) 決定 9 的第二個 Milestone「登入後唯讀服務」拆成可以各自完成與驗證的工作，並列出開工前要由擁有者決定的事。ADR 的狀態仍是 Proposed。2026-12-30 擁有者對決定項回答「照建議」並選了 Milestone 期限 A，Milestone 11（[#223](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/223)）已建立；S1（[#224](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/224)）、S3（[#225](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/225)）、S5（[#234](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/234)）與 S6（[#231](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/231)）已開，其餘 task 在前置決定到位時才建立 Issue。來源 Issue：[#218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)。威脅模型：[threat-models/hosted-service.md](threat-models/hosted-service.md)，所有實作 Issue 都要引用它。
 
 ## 範圍
 
@@ -50,7 +50,7 @@
 | D2 | 服務的主機、網域、費用與部署流程（ADR Unresolved 1）；網域必須與公開 demo 不同 | 擁有者與 EY 推動者 | 已決定：部署屬 EY 推動者，本 repo 只交付 S9 的文件與檢查。待決定：主機、網域、費用與部署流程，由 EY 推動者提出，結果出來前 S9 的部署部分不開工 |
 | D3 | 原文提供方式：短期連結（有效期 60 秒，稽核記到發出連結）或一律由服務串流（稽核記到實際提供，服務承擔流量） | 擁有者 | 已決定：支援短期連結的 store 用連結（有效期 60 秒），其餘由服務串流 |
 | D4 | 每人每日原文取得量與頻率上限的數字、名冊快取秒數 | 擁有者 | 已決定：先設保守的預設值並可以調整，名冊快取 60 秒。每日取得量與頻率的實際數字在 S8 實作時定，不在這裡決定 |
-| D5 | 內容更新：拉取還是推送，多久一次，失敗時顯示什麼（ADR Unresolved 6） | 擁有者 | 已決定：定期拉取 main，失敗顯示「內容過期」並保留舊內容；間隔在 S5 實作時定 |
+| D5 | 內容更新：拉取還是推送，多久一次，失敗時顯示什麼（ADR Unresolved 6） | 擁有者 | 已決定：定期拉取 main，失敗顯示「內容過期」並保留舊內容；間隔在 S5 定為建議 300 秒（`content_interval`，60 到 86400 秒，沒設就不自動更新） |
 | D6 | 稽核鏈存在哪裡，以及是否定期把最新雜湊寫到另一處 | 擁有者 | 已決定：服務本機的附加專用檔案，加上定期把最新雜湊寫進內容 repo 的 PR；間隔在 S6 實作時定 |
 
 ## Milestone
@@ -67,4 +67,4 @@
 
 ## 建立 Issue 的方式
 
-Milestone 與 tracker 已建立。依上表建立 S1 到 S10 的 Task Issue，S1、S3、S6 已開，其餘在前置決定到位時才建立。每張 Issue 的「風險與控制」至少有一列 `security`，引用本表「對應威脅」的編號，預計證據指向測試。實作的 PR 描述寫出它處理了威脅模型的哪些編號，並在合併後更新威脅模型的「現有控制」，把「計畫」改成已有的測試名稱。
+Milestone 與 tracker 已建立。依上表建立 S1 到 S10 的 Task Issue，S1、S3、S5、S6 已開，其餘在前置決定到位時才建立。每張 Issue 的「風險與控制」至少有一列 `security`，引用本表「對應威脅」的編號，預計證據指向測試。實作的 PR 描述寫出它處理了威脅模型的哪些編號，並在合併後更新威脅模型的「現有控制」，把「計畫」改成已有的測試名稱。

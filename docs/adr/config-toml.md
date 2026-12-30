@@ -64,6 +64,8 @@ port = 8080
 gateway_key = "~/path/to/gateway.pub"   # 驗證身分閘道簽發憑證的金鑰檔
 roster = "~/path/to/roster.toml"        # 使用者、角色與每個角色的等級上限（Issue #225）
 audit_log = "~/path/to/audit.jsonl"     # 稽核鏈的附加專用檔案（Issue #231）
+content_branch = "main"                 # 內容更新只追這個分支（Issue #234）
+content_interval = 300                  # 秒；沒設就不自動更新
 ```
 
    - 沒有 `gateway_key`、檔案不存在、不是檔案或是空的，`serve` 就不啟動，並說明缺什麼。檔案內容不印出。
@@ -71,7 +73,8 @@ audit_log = "~/path/to/audit.jsonl"     # 稽核鏈的附加專用檔案（Issue
    - 金鑰檔只放驗證用的公開金鑰，不放任何 store 的金鑰；store 的金鑰仍只用參照（決定 4）。
    - `roster` 是名冊檔的絕對路徑（或 `~` 開頭）。名冊檔放使用者、角色與每個角色在各工作區的等級上限，不放任何金鑰；沒有設定時，沒有使用者看得到任何東西。名冊每次請求都核對，同一次讀取最多用 60 秒，讀不到就拒絕。規則與格式見 README 的〈誰看得到什麼〉。
    - `audit_log` 是稽核鏈檔案的絕對路徑（或 `~` 開頭），內容是雜湊鏈的紀錄，不放任何金鑰或連結；沒有設定時，服務不提供任何原文。格式、檢查與錨點見 README 的〈稽核鏈〉。
-   - 威脅模型見 [hosted-service](../threat-models/hosted-service.md)（T1、T4、T5、T7、T10、T13）。
+   - `content_branch`（預設 `main`）與 `content_interval`（60 到 86400 秒，沒設就不自動更新）管內容更新：`serve` 在設了間隔時於背景快轉服務掛載的工作區資料夾，`service-content update` 手動更新一次。分支名稱只接受英數與 `.`、`_`、`-`、`/`。做法與限制見 README 的〈內容更新〉。
+   - 威脅模型見 [hosted-service](../threat-models/hosted-service.md)（T1、T4、T5、T7、T10、T13、T14）。
 
 ownership 與驗證：本套件的維護者負責。設定的 JSON Schema 放在 repo 裡，測試用範例設定（不含真實路徑和 secret）。
 

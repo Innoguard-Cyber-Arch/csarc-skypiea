@@ -67,7 +67,7 @@
 | T11 | 計畫（S7）：檔案只用 64 位十六進位雜湊識別，其餘一律 404；不接受路徑；讀取後重算雜湊，不符就拒絕。 |
 | T12 | 計畫（S8）：每人與全域的頻率、並行與大小上限；超過回 429；串流有逾時；Range 讀取受限。 |
 | T13 | 已有（S1）：服務沒有任何會依請求去連外部的程式碼，請求內的位址參數與絕對形式的請求行都不被理解；日誌只寫方法、路徑與狀態，不寫查詢字串，解析失敗的請求只記狀態碼。測試：`tests/test_service.py::test_an_address_in_the_request_is_ignored`、`test_the_log_has_the_path_but_not_the_query`、`test_a_request_that_does_not_parse_logs_no_query`。計畫（S7）：連到 store 的位址只來自設定。 |
-| T14 | 計畫（S5）：只拉設定指定的 main；用唯讀憑證；更新失敗時繼續提供舊內容並顯示「內容過期」；不執行內容 repo 的任何檔案。 |
+| T14 | 已有（S5，[#234](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/234)）：`service_content` 只抓設定的分支（預設 `main`，不抓其他分支與標籤），只用 `merge --ff-only`，遠端被改寫、不是快轉就拒絕並標過期；git 用參數串列呼叫、關掉 hook 路徑、不遞迴子模組、不互動詢問憑證，內容 repo 的任何檔案都不被執行；憑證是主機的唯讀設定，程式不收不存，git 的輸出不進狀態，只留固定的原因代碼；失敗時保留舊內容並標「內容過期」，未檢查、上次失敗或超過 3 倍間隔沒成功都算過期。測試：`tests/test_service_content.py::test_a_rewritten_history_is_not_followed`、`test_only_the_configured_branch_is_fetched`、`test_a_hook_in_the_checkout_is_not_run`、`test_git_output_never_reaches_the_status`、`test_a_failed_fetch_keeps_the_old_content_and_marks_it_stale`、`test_content_without_a_check_for_three_intervals_is_stale`。限制：快轉不是原子替換，端點每次讀檔仍過 `visible`；唯讀憑證的設定屬部署（S9）。 |
 | T15 | 沿用 ADR 決定 8：不同網域、新視窗、不嵌入；服務的 cookie 是 `Secure`、`HttpOnly`、`SameSite=Strict`，不設 `Domain`；公開 demo 沒有任何登入端點。 |
 | T16 | 計畫（M3 的 task，不在這一輪）：權杖只放系統鑰匙圈；遠端內容預設只存在行程記憶體，不寫入本機快取；要快取時沿用 [#216](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/216) 的分級路由，並標明來源是遠端。 |
 
