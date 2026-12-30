@@ -42,6 +42,7 @@ from csarc_skypiea.gui.server import (
     SERVER_ERROR,
     GuiHandler,
     GuiServer,
+    LocalServer,
     UnsatisfiableRangeError,
     byte_range,
 )
@@ -199,7 +200,7 @@ def server(example_config: Path, notes: Path) -> Iterator[GuiServer]:
 
 
 def request(
-    server: GuiServer,
+    server: LocalServer,
     path: str,
     *,
     method: str = "GET",
@@ -222,7 +223,7 @@ def request(
 
 
 def get_body(
-    server: GuiServer, path: str, cookie: str
+    server: LocalServer, path: str, cookie: str
 ) -> tuple[http.client.HTTPResponse, bytes]:
     connection = http.client.HTTPConnection("127.0.0.1", server.port)
     connection.request("GET", path, headers={"Cookie": cookie})
@@ -232,7 +233,7 @@ def get_body(
     return response, body
 
 
-def login(server: GuiServer) -> str:
+def login(server: LocalServer) -> str:
     """Spend the token and return the Cookie header value."""
     response = request(server, f"/?token={server.session.token}")
     assert response.status == 303

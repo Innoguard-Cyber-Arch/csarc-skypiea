@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>csarc-skypiea 設定</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{"imports": {}}
+</script>
+<script type="module" src="/static/setup.js"></script>
+</head>
+<body class="setup-page">
+<main class="setup">
+  <h1>開始使用 csarc-skypiea</h1>
+  <p>第一次使用，回答兩個問題就好。之後可以在「位置」畫面看到它們。</p>
+  <form id="setup-form">
+    <label for="notes">筆記放哪個資料夾？</label>
+    <input id="notes" name="notes" type="text" autocomplete="off" spellcheck="false">
+    <p class="hint">你寫的筆記、島和結論。不存在會幫你建立。</p>
+    <label for="sources">原檔（PDF）放哪個資料夾？</label>
+    <input id="sources" name="sources" type="text" autocomplete="off" spellcheck="false">
+    <p class="hint">要在兩台電腦間同步，就放在 Dropbox 之類的同步資料夾裡。不需要任何線上帳號或金鑰。</p>
+    <p class="setup-config" id="setup-config"></p>
+    <p class="setup-error" id="setup-error" role="alert"></p>
+    <button type="submit" id="setup-go">開始使用</button>
+  </form>
+</main>
+</body>
+</html>

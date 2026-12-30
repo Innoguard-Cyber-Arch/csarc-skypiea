@@ -188,3 +188,33 @@ def test_a_path_with_quotes_and_non_ascii_is_written_safely(
     )
     assert status == 0
     assert load_config(config).workspaces["me"].path == notes
+
+
+def test_a_relative_folder_is_written_as_a_full_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.toml"
+    status, _, _ = run(config, "--notes", "notes/../mine", "--sources", "files")
+    assert status == 0
+    loaded = load_config(config)
+    assert loaded.workspaces["me"].path == tmp_path / "mine"
+    (store,) = loaded.stores_for(loaded.workspaces["me"])
+    assert isinstance(store, LocalStoreConfig)
+    assert store.path == tmp_path / "files"
+
+
+def test_notes_and_files_may_not_share_a_folder(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    for notes, sources in (
+        (tmp_path / "a", tmp_path / "a"),
+        (tmp_path / "a", tmp_path / "a" / "files"),
+        (tmp_path / "a" / "notes", tmp_path / "a"),
+    ):
+        status, _, err = run(
+            config, "--notes", str(notes), "--sources", str(sources)
+        )
+        assert status == 1
+        assert "separate folders" in err
+    assert not config.exists()
+    assert not (tmp_path / "a").exists()
