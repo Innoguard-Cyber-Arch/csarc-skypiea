@@ -59,7 +59,7 @@ csarc-skypiea store verify sha256:<hex>
 - 本機 store 把檔案放在 `<path>/blobs/sha256/<前兩碼>/<雜湊>`，寫入後設為唯讀、不再修改；雜湊不符就拒絕寫入。
 - 衍生檔放在 `<path>/derived/<來源雜湊>/<種類>/`，`provenance.json` 記錄產生的工具和版本。
 - 等級超過 store `max_level` 的檔案不寫入；沒標等級的檔案當成工作區的最高等級。
-- `store put` 只寫到 `primary = true` 的 store。
+- `store put` 只寫到 `primary = true` 且 `max_level` 不低於該檔分級的 store（見下方「多個 store 與本機快取」）。
 
 ### 掛載多個工作區
 
@@ -126,7 +126,9 @@ csarc-skypiea store range sha256:<hex> --start 0 --length 65536 --out part.bin
 
 ### 多個 store 與本機快取
 
-- 一個工作區可以設好幾個 store。`store put` 寫到每個 `primary = true` 的 store；讀取依工作區 `stores` 清單的順序找，第一個有這個檔案的 store 為準。
+- 一個工作區可以設好幾個 store。寫入依分級選 store：`store put`、`fetch`、`scan` 和 GUI 收錄把檔案寫到每一個 `primary = true` 且 `max_level` 不低於該檔分級的 store，不會寫到上限較低的 store。沒有任何主要 store 接受該分級時拒絕，訊息列出每個主要 store 的上限；接受該分級的 store 打不開時整個寫入失敗並指出是哪個 store，不會少寫一份。沒標分級的檔案當成最高等級。這是預設規則，不需要設定；不會更動任何 store 的 `max_level`。
+- 沒有 `primary = true` 的 store 只用來讀取，不會收到寫入，補齊也不會寫到它。
+- 讀取依工作區 `stores` 清單的順序找，第一個有這個檔案的 store 為準。
 - `store get <雜湊>...` 依同樣的順序找檔案，印出本機路徑。本機 store 的檔案驗證雜湊後直接用；S3 store 的檔案先拉進本機快取。一次給多個雜湊就是整批預載。
 - 快取預設在 `~/.cache/csarc-skypiea`，上限 5 GiB，可以在設定檔改：
 
@@ -155,7 +157,7 @@ csarc-skypiea source distribution w:<短碼> --version published
 - `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
 - `intake` 接受 DOI、arXiv ID 或 URL，從 arXiv 和 OpenAlex 補書目。DOI、arXiv ID（不含版本號）、OpenAlex ID 或 URL 相同時，更新同一張卡，不另建；只有標題相同時不合併，在卡上記 `possible_duplicates` 並發出警告。沒給 `--level`、`--tlp` 時，卡標成工作區最高等級和 `TLP:RED`。
 - `fetch` 依正式版、接受稿、預印本的順序找開放取用的 PDF，確認檔頭是 PDF 後寫進 primary store，並把 sha256 記在該版本。都找不到時，狀態改成「待人工下載」（`manual-download`）；連線失敗時狀態不變，之後再跑一次。
-- `fetch --missing` 對狀態是 `downloaded` 的卡，補回本機 store 缺少的檔案：依卡上記的來源網址重新下載，sha256 和卡上記錄相同才寫入；不同就不寫入、回報不一致。沒有來源網址的檔案列出原因，不重試。有任何一個檔案沒補齊時結束碼是 1。
+- `fetch --missing` 對狀態是 `downloaded` 的卡，補回缺少的檔案（只補到接受該卡分級的主要 store，不接受的 store 不算缺）：依卡上記的來源網址重新下載，sha256 和卡上記錄相同才寫入；不同就不寫入、回報不一致。沒有來源網址的檔案列出原因，不重試。有任何一個檔案沒補齊時結束碼是 1。
 - 某個版本的 PDF 連結被伺服器拒絕時，`fetch` 把 `fetch_status` 記在本機狀態檔（`~/.local/state/csarc-skypiea/blocked/`），不寫進卡，重試也不會改動受版本控制的內容：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；其他錯誤是 `not-found`。`queue`、GUI 與 `check` 讀這個狀態檔（`check` 只多印一行 NOTICE，JSON 多一個 `blocked` 欄位，不影響結束碼）；`check` 不依賴它，狀態檔遺失時重跑 `fetch` 就會重建。那個版本之後存進檔案，狀態就清掉。舊卡上已有的 `fetch_status` 照常讀取，下次存卡時移到狀態檔。
 - 重抓同一版本得到不同 sha256 時，`fetch` 回報舊值與新值、結束碼 1，不改卡也不寫入 store；確認檔案沒問題後加 `--accept-new-hash`，新檔案取代舊紀錄，並在該檔案紀錄的 `note` 留一行說明（含舊 hash），可在 PR 審查看見。
 - `queue` 依原因分組，列出待人工下載的卡、建議檔名和連結；`--markdown <檔案>` 另外寫一份 Markdown 清單，可以貼進筆記 repo 的 PR 說明。已經存了其他版本、但有版本記了 `fetch_status` 的作品，另列在 `blocked-version` 一組，建議檔名是 `<短碼>@<版本標記>.pdf`，`scan` 會把檔案存到那個版本。
@@ -630,7 +632,7 @@ GUI 的資料和 CLI 相同：每個 API 呼叫的都是 CLI 用的同一個函�
 把 PDF 直接放進工作區的本機 store 資料夾（`blobs/`、`derived/` 以外的任何位置，可以有子資料夾）。開「文獻」畫面時，「新檔案與同步」會列出：
 
 - 新檔案：沒有來源卡的檔案，顯示相對於 store 資料夾的名稱、大小和雜湊；內容相同的檔案算一筆。`blobs/` 裡沒有任何卡引用的檔案列成「孤兒 blob」。不是 PDF 的檔案只列出來，不能收錄。
-- 收錄：填標題、作者、年份和分級，按「收錄」。檔案先以雜湊寫進所有主要 store，每個 store 都讀回驗證，之後才寫來源卡；任何一步失敗都不會留下卡。分級只列出所有主要 store 都接受的等級，由使用者選，工具不猜；選單旁邊會寫出不能選的分級，以及是哪個主要 store 的上限擋下它。原本放進來的檔案不移動、不刪除。同雜湊的檔案已有卡時拒絕。
+- 收錄：填標題、作者、年份和分級，按「收錄」。檔案先以雜湊寫進接受該分級的主要 store，每個 store 都讀回驗證，之後才寫來源卡；任何一步失敗都不會留下卡。分級只列出至少一個主要 store 接受的等級，由使用者選，工具不猜；檔案只寫進接受該分級的主要 store，選單旁邊會寫出各分級不會寫進哪些 store；接受該分級的 store 打不開時整個收錄失敗並指出它。原本放進來的檔案不移動、不刪除。同雜湊的檔案已有卡時拒絕。
 - 待同步：版本的檔案只在部分主要 store（只算接受該卡分級的 store）時顯示，「補齊」把它複製到缺的 store 並驗證。連不上的 store 會列出來，不會讓整頁失敗。
 - 每次收錄和同步都在筆記 repo 的 `audit/intake.jsonl` 加一行（時間、動作、卡、雜湊、寫了哪些 store）；GUI 只改 `sources/` 和這個檔案，不執行 git，要自己提交。掃描不跟隨符號連結，不讀隱藏檔，回應裡不含本機絕對路徑。
 

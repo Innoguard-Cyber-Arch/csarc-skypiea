@@ -244,7 +244,7 @@ def test_store_put_refuses_level_above_limit(
     )
     assert status == 1
     assert out == "workspace: team\n"
-    assert "refused level 'restricted'" in err
+    assert "accepts level 'restricted'" in err
     assert not (isolated_home / "stores" / "team").exists()
 
 

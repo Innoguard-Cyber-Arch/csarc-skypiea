@@ -104,7 +104,7 @@ class FilesView:
     Attributes:
         has_local_store: Whether the workspace has a local store folder.
         levels: The classification levels of the workspace, lowest first.
-        writable_levels: The levels that every primary store accepts; a
+        writable_levels: The levels that some primary store accepts; a
             file can be taken in only at one of these.
         level_limits: Each level that some primary store refuses, with the
             stores that refuse it, so the page can say why it is not
@@ -430,9 +430,10 @@ def take_in(target: GuiData, body: Body) -> dict[str, Any]:
         )
     if not entry.pdf:
         raise WriteError("Only a PDF file can be taken in.")
-    stores = primary_stores(target)
-    if not stores:
-        raise WriteError("The workspace has no primary store to write to.")
+    try:
+        stores = target.router().for_level(level)
+    except StoreError as error:
+        raise WriteError(str(error)) from None
     data = _read(target, entry)
     results = put_everywhere(stores, data, level)
     now = utc_now()
@@ -493,9 +494,12 @@ def sync(target: GuiData, body: Body) -> dict[str, Any]:
     card = _listed(cards).get(digest)
     if card is None:
         raise WriteError("No card lists this file.", HTTPStatus.NOT_FOUND)
-    stores = [
-        s for s in primary_stores(target) if accepts(s, card.classification)
-    ]
+    try:
+        stores = target.router().for_level(card.classification)
+    except ClassificationError:
+        stores = []
+    except StoreError as error:
+        raise WriteError(str(error)) from None
     missing = [s for s in stores if not s.has(digest)]
     if not missing:
         raise WriteError(

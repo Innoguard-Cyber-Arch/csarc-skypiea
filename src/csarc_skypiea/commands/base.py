@@ -10,7 +10,7 @@ from typing import Any, ClassVar, Protocol, TextIO
 
 from csarc_skypiea.config import Config, StoreConfig, Workspace
 from csarc_skypiea.net import HttpClient, UrllibClient
-from csarc_skypiea.store import ContentStore, StoreError, open_store
+from csarc_skypiea.store import StoreRouter, open_store
 
 TARGET_HELP = (
     "with several workspaces mounted: the one workspace the command acts "
@@ -76,21 +76,17 @@ class Context:
         """Return the stores of the current workspace in read order."""
         return self.config.stores_for(self.workspace)
 
-    def primary_stores(self) -> list[ContentStore]:
-        """Open every primary store of the workspace.
+    def router(self) -> StoreRouter:
+        """Return the router that picks the primary stores for a level.
 
-        Raises:
-            StoreError: The workspace has no primary store, or one of them
-                has no backend yet.
+        A store is opened only when it accepts the level of a write; see
+        :mod:`csarc_skypiea.store.routing`.
         """
-        targets = [store for store in self.stores() if store.primary]
-        if not targets:
-            raise StoreError(
-                f"Workspace '{self.workspace.name}' has no primary store: "
-                "new files go only to primary stores. Set 'primary = true' "
-                "on a store of this workspace."
-            )
-        return [open_store(config, self.workspace) for config in targets]
+        return StoreRouter(
+            self.workspace,
+            self.stores(),
+            lambda config: open_store(config, self.workspace),
+        )
 
 
 def never(args: argparse.Namespace) -> bool:

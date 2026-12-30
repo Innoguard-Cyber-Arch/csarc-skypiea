@@ -258,7 +258,7 @@ def test_levels_a_primary_store_refuses_are_named(
 ) -> None:
     data = build(tmp_path, monkeypatch)
     document = locations_document(data)
-    assert document["writable_levels"] == ["public", "personal"]
+    assert document["writable_levels"] == ["public", "personal", "private"]
     assert document["level_limits"] == [
         {"level": "private", "refused_by": ["online"]}
     ]
