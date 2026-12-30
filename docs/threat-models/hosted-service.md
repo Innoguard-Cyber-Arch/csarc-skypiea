@@ -54,7 +54,7 @@
 
 | 威脅 | 控制 |
 | --- | --- |
-| T1 | 計畫（S1、S2）：只綁定內部位址，要求明確設定才綁定其他位址；沒有設定閘道的驗證金鑰就不啟動；請求沒有有效憑證一律 401，不看任何沒簽章的標頭；測試涵蓋「沒有憑證」「憑證簽章錯」「只帶身分標頭」。 |
+| T1 | 已有（S1，[#224](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/224)）：預設只綁回環位址，其他位址要 `--allow-non-loopback`，代表所有位址的位址一律拒絕；沒有閘道金鑰檔就不啟動；`/health` 以外的路徑一律 401，不看 `Authorization` 或任何身分標頭；只接受 GET 與 HEAD。測試：`tests/test_service.py::test_refuses_to_start_without_a_gateway_key`、`test_never_listens_on_every_address`、`test_another_address_needs_the_explicit_flag`、`test_every_other_path_asks_for_a_credential`、`test_a_credential_like_header_is_not_enough`、`test_only_get_and_head_are_accepted`。計畫（S2）：驗證憑證的簽章、簽發者、受眾與有效期，測試涵蓋「憑證簽章錯」「過期」「演算法被換掉」。 |
 | T2 | 計畫（S2）：只接受事先設定的非對稱演算法，不接受 `none` 或對稱演算法；檢查簽發者、受眾、過期與生效時間（容許很小的時鐘誤差）；驗證金鑰可以輪替；憑證有效期要短。 |
 | T3 | 計畫（S3、S7、S8）：角色預設只給最低等級，工作區要明確授權；每人每日原文取得量與頻率上限，超過就拒絕並寫稽核；原文提供全部留稽核，可事後查某人的取得紀錄。帳號驗證本身（多因素驗證）屬閘道，不在服務內。 |
 | T4 | 已決定（S3）：每次請求都對照名冊，快取不超過 60 秒；名冊取不到時拒絕，不沿用舊結果超過上限。 |
@@ -66,7 +66,7 @@
 | T10 | 已決定（S6）：稽核寫入成功才提供原文，寫不進去就拒絕（失敗時封閉）；鏈沿用 [cross-workspace-exchange-and-audit](../adr/cross-workspace-exchange-and-audit.md) 決定 5 的格式，只能往後加；服務帳號對稽核儲存只有附加權限，沒有修改權限；提供校驗鏈的指令。 |
 | T11 | 計畫（S7）：檔案只用 64 位十六進位雜湊識別，其餘一律 404；不接受路徑；讀取後重算雜湊，不符就拒絕。 |
 | T12 | 計畫（S8）：每人與全域的頻率、並行與大小上限；超過回 429；串流有逾時；Range 讀取受限。 |
-| T13 | 計畫（S1、S7）：任何會連到外部的位址只來自服務自己的設定，不來自請求參數；測試涵蓋請求內的位址參數被忽略。 |
+| T13 | 已有（S1）：服務沒有任何會依請求去連外部的程式碼，請求內的位址參數與絕對形式的請求行都不被理解；日誌只寫方法、路徑與狀態，不寫查詢字串，解析失敗的請求只記狀態碼。測試：`tests/test_service.py::test_an_address_in_the_request_is_ignored`、`test_the_log_has_the_path_but_not_the_query`、`test_a_request_that_does_not_parse_logs_no_query`。計畫（S7）：連到 store 的位址只來自設定。 |
 | T14 | 計畫（S5）：只拉設定指定的 main；用唯讀憑證；更新失敗時繼續提供舊內容並顯示「內容過期」；不執行內容 repo 的任何檔案。 |
 | T15 | 沿用 ADR 決定 8：不同網域、新視窗、不嵌入；服務的 cookie 是 `Secure`、`HttpOnly`、`SameSite=Strict`，不設 `Domain`；公開 demo 沒有任何登入端點。 |
 | T16 | 計畫（M3 的 task，不在這一輪）：權杖只放系統鑰匙圈；遠端內容預設只存在行程記憶體，不寫入本機快取；要快取時沿用 [#216](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/216) 的分級路由，並標明來源是遠端。 |
