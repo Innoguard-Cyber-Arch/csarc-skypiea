@@ -250,31 +250,25 @@ def test_new_files_intake_leaves_no_half_card(
     assert entry["sha256"] == digest(PDF)
 
 
-def test_level_above_a_primary_store_refuses_before_any_write(
-    setup: Setup,
-) -> None:
+def test_level_above_a_primary_store_skips_that_store(setup: Setup) -> None:
     drop(setup, "x.pdf", PDF)
-    with pytest.raises(StoreError):
-        take_in(setup.data, {"sha256": digest(PDF), **BODY, "level": "private"})
-    assert setup.card_files() == []
-    assert not setup.store("a").has(digest(PDF))
+    take_in(setup.data, {"sha256": digest(PDF), **BODY, "level": "private"})
+    assert setup.store("a").has(digest(PDF))
+    assert setup.store("b").has(digest(PDF))
+    assert not setup.store("small").has(digest(PDF))
 
 
-def test_levels_a_primary_store_refuses_are_not_offered(setup: Setup) -> None:
+def test_levels_some_primary_store_accepts_are_offered(setup: Setup) -> None:
     document = setup.new()
     assert document["levels"] == ["public", "personal", "private"]
-    assert document["writable_levels"] == ["public", "personal"]
+    assert document["writable_levels"] == ["public", "personal", "private"]
 
 
-def test_blocked_levels_are_explained_and_match_the_choices(
-    setup: Setup,
-) -> None:
+def test_stores_that_skip_a_level_are_explained(setup: Setup) -> None:
     document = setup.new()
     assert document["level_limits"] == [
         {"level": "private", "refused_by": ["small"]}
     ]
-    blocked = {item["level"] for item in document["level_limits"]}
-    assert blocked == set(document["levels"]) - set(document["writable_levels"])
 
 
 def test_nothing_to_explain_when_every_level_can_be_chosen(

@@ -87,7 +87,10 @@ class VersionLocation:
 
 @dataclass(frozen=True)
 class LevelLimit:
-    """A level that some primary store refuses, and which stores."""
+    """A level that some primary store refuses, and which stores.
+
+    The file still goes to the other primary stores.
+    """
 
     level: str
     refused_by: list[str]
@@ -223,11 +226,15 @@ def version_locations(target: GuiData) -> list[VersionLocation]:
 
 
 def level_limits(target: GuiData) -> tuple[list[str], list[LevelLimit]]:
-    """Return the levels all primary stores accept, and the ones refused.
+    """Return the levels some primary store accepts, and the refusals.
+
+    A level is writable when at least one primary store accepts it; the
+    file goes to every primary store that does. ``level_limits`` lists, for
+    each level that some primary store refuses, which stores do not take it.
 
     This reads the configured limits, not the opened stores, so a primary
-    store that could not be opened still counts: a take-in is refused
-    for a level it does not accept.
+    store that could not be opened still counts: a take-in that needs it
+    fails and names it.
     """
     levels = list(target.workspace.classification)
     primary = [
@@ -242,7 +249,7 @@ def level_limits(target: GuiData) -> tuple[list[str], list[LevelLimit]]:
         ]
         if refused:
             limits.append(LevelLimit(level, refused))
-        else:
+        if len(refused) < len(primary):
             writable.append(level)
     return writable, limits
 

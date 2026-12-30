@@ -187,7 +187,7 @@ export function renderDocuments(onChange = () => {}) {
     const parts = view.level_limits.map((item) => `${item.level}（${item.refused_by.join('、')}）`);
     return el('p', {
       className: 'notice',
-      text: `不能選：${parts.join('、')}。括號裡的主要 store 的分級上限比它低，收錄要寫進所有主要 store。`,
+      text: `這些分級不會寫進括號裡的主要 store（它們的分級上限比較低）：${parts.join('、')}。檔案只寫進接受該分級的主要 store。`,
     });
   }
 
@@ -202,7 +202,7 @@ export function renderDocuments(onChange = () => {}) {
       return el('li', {}, head, el('p', { className: 'empty', text: '不是 PDF，不能收錄。' }));
     }
     if (view.writable_levels.length === 0) {
-      return el('li', {}, head, el('p', { className: 'notice', text: '沒有所有主要 store 都接受的分級，先在設定檔調整 store 的 max_level。' }));
+      return el('li', {}, head, el('p', { className: 'notice', text: '沒有主要 store 接受任何分級，先在設定檔設定主要 store。' }));
     }
     const title = el('input', { type: 'text', value: file.title ?? '', 'aria-label': '標題' });
     const authors = el('input', { type: 'text', 'aria-label': '作者，用逗號分隔', placeholder: '作者，逗號分隔' });

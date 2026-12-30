@@ -53,6 +53,8 @@ send_tlp = ["TLP:CLEAR", "TLP:GREEN"]
 4. **secret 只用參照**，例如 `keychain:<名稱>`、`env:<變數名>`，不寫值本身。
 5. **讀設定時就驗證**：store 存在、等級在工作區的清單裡、政策引用的工作區存在。錯誤一次全部列出，並指出位置。
 6. **團隊工作區和自己的工作區可以在不同機器上**：每台機器只設定它被允許打開的工作區。
+7. **依分級選 store**（Issue #216，2026-12-30）：新檔案寫到每一個 `primary = true` 且 `max_level` 不低於該檔分級的 store；只有沒有任何 store 接受時才拒絕，訊息列出每個主要 store 的上限。使用者不用為了分級調整 `primary` 與 `max_level`；不更動任何 store 的 `max_level`。接受該分級的 store 打不開時，整個寫入失敗並指出是哪個 store。威脅模型見 [route-by-level](../threat-models/route-by-level.md)。
+8. **非主要 store 保留，維持唯讀**：沒有 `primary = true` 的 store 只用來讀取（依 `stores` 清單順序找檔案），寫入和補齊都不寫到它。不新增「只補齊」的設定值：補齊要把檔案寫進 store，與「非主要不寫入」互相矛盾，而且多一個旗標就多一種要使用者判斷的組合。設定檔格式不變，舊設定照用。
 
 ownership 與驗證：本套件的維護者負責。設定的 JSON Schema 放在 repo 裡，測試用範例設定（不含真實路徑和 secret）。
 

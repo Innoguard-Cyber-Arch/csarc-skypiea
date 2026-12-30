@@ -330,13 +330,15 @@ def _targets(cards: list[SourceCard], wanted: list[str]) -> list[SourceCard]:
 def run_extract(ctx: Context, args: argparse.Namespace) -> int:
     """Extract the full text of each stored PDF, one file per page."""
     cards = _targets(CardRepository(ctx.notes).load_all(), args.cards)
-    stores = ctx.primary_stores()
+    router = ctx.router()
     done = 0
     for card in cards:
         for version in card.versions:
             for record in version.files:
                 result = extract_file(
-                    record.sha256, stores, level=card.classification
+                    record.sha256,
+                    router.for_level(card.classification),
+                    level=card.classification,
                 )
                 done += 1
                 if result.created:

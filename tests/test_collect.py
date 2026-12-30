@@ -269,7 +269,7 @@ def test_fetch_respects_store_limit(cli: Run, notes: Path) -> None:
     cli("--workspace", "team", "intake", "2302.12173")
     status, _, err = cli("--workspace", "team", "fetch")
     assert status == 1
-    assert "refused level 'restricted'" in err
+    assert "accepts level 'restricted'" in err
     assert card_data(notes)["status"] == "candidate"
 
 
