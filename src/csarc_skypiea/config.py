@@ -98,11 +98,15 @@ class ServiceConfig:
         gateway_key: The file with the key that verifies what the identity
             gateway signs. ``None`` while it is not set; the service does not
             start without it.
+        roster: The file with the users, their roles and the ceiling each
+            role grants per workspace. ``None`` while it is not set; a user
+            then sees nothing.
     """
 
     listen: str = DEFAULT_SERVICE_LISTEN
     port: int = DEFAULT_SERVICE_PORT
     gateway_key: Path | None = None
+    roster: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -446,10 +450,9 @@ class _Validator:
         return result
 
     def service(self, raw: Mapping[str, Any]) -> ServiceConfig:
-        self.known(raw, "service", ("listen", "port", "gateway_key"))
+        self.known(raw, "service", ("listen", "port", "gateway_key", "roster"))
         listen = DEFAULT_SERVICE_LISTEN
         port = DEFAULT_SERVICE_PORT
-        key: Path | None = None
         if "listen" in raw:
             listen = self.string(raw["listen"], "service.listen") or listen
         if "port" in raw:
@@ -462,17 +465,20 @@ class _Validator:
                 port = value
             else:
                 self.add("service.port", f"must be a port from 1 to {MAX_PORT}")
-        if "gateway_key" in raw:
-            text = self.string(raw["gateway_key"], "service.gateway_key")
-            path = Path(text).expanduser() if text else None
-            if path is not None and not path.is_absolute():
-                self.add(
-                    "service.gateway_key",
-                    "must be an absolute path or start with '~'",
-                )
-            else:
-                key = path
-        return ServiceConfig(listen, port, key)
+        key = self.service_path(raw, "gateway_key")
+        roster = self.service_path(raw, "roster")
+        return ServiceConfig(listen, port, key, roster)
+
+    def service_path(self, raw: Mapping[str, Any], name: str) -> Path | None:
+        if name not in raw:
+            return None
+        where = f"service.{name}"
+        text = self.string(raw[name], where)
+        path = Path(text).expanduser() if text else None
+        if path is not None and not path.is_absolute():
+            self.add(where, "must be an absolute path or start with '~'")
+            return None
+        return path
 
     # Value checks. Each returns None and records an issue on failure.
 

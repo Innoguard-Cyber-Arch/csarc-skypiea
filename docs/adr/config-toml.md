@@ -62,12 +62,14 @@ send_tlp = ["TLP:CLEAR", "TLP:GREEN"]
 listen = "127.0.0.1"          # 預設；只有回環位址不需要旗標
 port = 8080
 gateway_key = "~/path/to/gateway.pub"   # 驗證身分閘道簽發憑證的金鑰檔
+roster = "~/path/to/roster.toml"        # 使用者、角色與每個角色的等級上限（Issue #225）
 ```
 
    - 沒有 `gateway_key`、檔案不存在、不是檔案或是空的，`serve` 就不啟動，並說明缺什麼。檔案內容不印出。
    - `listen` 不是回環位址時，`serve` 需要明確的 `--allow-non-loopback`；代表所有位址的 `0.0.0.0`、`::` 與空字串一律拒絕，要寫出閘道連到服務的那一個位址。
    - 金鑰檔只放驗證用的公開金鑰，不放任何 store 的金鑰；store 的金鑰仍只用參照（決定 4）。
-   - 威脅模型見 [hosted-service](../threat-models/hosted-service.md)（T1、T13）。
+   - `roster` 是名冊檔的絕對路徑（或 `~` 開頭）。名冊檔放使用者、角色與每個角色在各工作區的等級上限，不放任何金鑰；沒有設定時，沒有使用者看得到任何東西。名冊每次請求都核對，同一次讀取最多用 60 秒，讀不到就拒絕。規則與格式見 README 的〈誰看得到什麼〉。
+   - 威脅模型見 [hosted-service](../threat-models/hosted-service.md)（T1、T4、T5、T7、T13）。
 
 ownership 與驗證：本套件的維護者負責。設定的 JSON Schema 放在 repo 裡，測試用範例設定（不含真實路徑和 secret）。
 

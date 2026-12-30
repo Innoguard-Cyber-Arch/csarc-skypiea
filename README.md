@@ -515,6 +515,7 @@ csarc-skypiea store mirror --manifest rag/team.json rag/team-store --store team-
 listen = "127.0.0.1"
 port = 8080
 gateway_key = "~/path/to/gateway.pub"
+roster = "~/path/to/roster.toml"
 ```
 
 ```bash
@@ -525,7 +526,26 @@ csarc-skypiea serve --listen 192.0.2.10 --allow-non-loopback --port 9000
 - 沒有 `gateway_key`、檔案讀不到、不是檔案或是空的，服務不啟動，並說明缺什麼。
 - 預設只綁回環位址。綁其他位址要 `--allow-non-loopback`，並且要寫出那一個位址；`0.0.0.0`、`::` 與空字串一律拒絕。
 - 日誌只寫方法、路徑與狀態，不寫查詢字串。
-- 驗證閘道憑證（S2）和篩選後的內容端點之後才加；現在 `gateway_key` 只檢查檔案存在。
+- 驗證閘道憑證（S2）和篩選後的內容端點之後才加；現在 `gateway_key` 只檢查檔案存在，`roster` 也還沒有端點讀它。
+
+### 誰看得到什麼（S3）
+
+可見性規則在 `csarc_skypiea.service_policy`，之後所有端點都只問 `visible(user, item)`，沒有別的判斷。規則：
+
+- 使用者是純資料：名稱、角色，以及角色加總出的「每個工作區的等級上限」。沒有明確授權就什麼都看不到（預設拒絕）；名冊不認得的名稱沒有使用者。
+- 名冊是 `[service] roster` 指的 TOML 檔，隔在介面後面，之後可以換來源。每個角色寫它在各工作區的上限，每位使用者寫它的角色；同一個工作區有多個角色時取最高的上限。授權寫到不存在的工作區或等級，等於沒有授權。
+
+```toml
+[roles.reader]
+team = "personal"
+
+[users.alice]
+roles = ["reader"]
+```
+
+- 每次請求都問名冊；同一次讀取最多用 60 秒（`MAX_CACHE_SECONDS`），到期就重讀。讀不到、不是 TOML 或形狀不對時，一律拒絕，不沿用上一次的結果；錯誤只寫檔名與鍵名，不重複內容。
+- 卡的等級是卡自己的分類。筆記與島的等級由服務自己算：取它引用的卡、列出的筆記（含結論）和 `builds-on` 的島裡最高的等級。筆記自己標的等級只能把結果拉高，不能拉低（`check` 本來就要求筆記不低於引用的卡）。只要引用到使用者看不到的卡，整個筆記或島就不可見，不會只遮一部分。
+- 沒有分類、不在工作區等級裡的等級、引用不存在的卡、列出不存在的筆記或島、島之間繞圈，都算最高等級。
 
 手動驗證：
 
