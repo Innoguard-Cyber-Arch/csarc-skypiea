@@ -101,12 +101,15 @@ class ServiceConfig:
         roster: The file with the users, their roles and the ceiling each
             role grants per workspace. ``None`` while it is not set; a user
             then sees nothing.
+        audit_log: The append-only file of the audit chain. ``None`` while
+            it is not set; the service then provides no original.
     """
 
     listen: str = DEFAULT_SERVICE_LISTEN
     port: int = DEFAULT_SERVICE_PORT
     gateway_key: Path | None = None
     roster: Path | None = None
+    audit_log: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -450,7 +453,11 @@ class _Validator:
         return result
 
     def service(self, raw: Mapping[str, Any]) -> ServiceConfig:
-        self.known(raw, "service", ("listen", "port", "gateway_key", "roster"))
+        self.known(
+            raw,
+            "service",
+            ("listen", "port", "gateway_key", "roster", "audit_log"),
+        )
         listen = DEFAULT_SERVICE_LISTEN
         port = DEFAULT_SERVICE_PORT
         if "listen" in raw:
@@ -467,7 +474,8 @@ class _Validator:
                 self.add("service.port", f"must be a port from 1 to {MAX_PORT}")
         key = self.service_path(raw, "gateway_key")
         roster = self.service_path(raw, "roster")
-        return ServiceConfig(listen, port, key, roster)
+        audit = self.service_path(raw, "audit_log")
+        return ServiceConfig(listen, port, key, roster, audit)
 
     def service_path(self, raw: Mapping[str, Any], name: str) -> Path | None:
         if name not in raw:

@@ -1,6 +1,6 @@
 # 登入後唯讀服務：實作拆分與決定
 
-這份文件把 [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) 決定 9 的第二個 Milestone「登入後唯讀服務」拆成可以各自完成與驗證的工作，並列出開工前要由擁有者決定的事。ADR 的狀態仍是 Proposed。2026-12-30 擁有者對決定項回答「照建議」並選了 Milestone 期限 A，Milestone 11（[#223](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/223)）已建立；S1（[#224](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/224)）與 S3（[#225](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/225)）已開，其餘 task 在前置決定到位時才建立 Issue。來源 Issue：[#218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)。威脅模型：[threat-models/hosted-service.md](threat-models/hosted-service.md)，所有實作 Issue 都要引用它。
+這份文件把 [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) 決定 9 的第二個 Milestone「登入後唯讀服務」拆成可以各自完成與驗證的工作，並列出開工前要由擁有者決定的事。ADR 的狀態仍是 Proposed。2026-12-30 擁有者對決定項回答「照建議」並選了 Milestone 期限 A，Milestone 11（[#223](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/223)）已建立；S1（[#224](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/224)）、S3（[#225](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/225)）與 S6（[#231](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/231)）已開，其餘 task 在前置決定到位時才建立 Issue。來源 Issue：[#218](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/218)。威脅模型：[threat-models/hosted-service.md](threat-models/hosted-service.md)，所有實作 Issue 都要引用它。
 
 ## 範圍
 
@@ -67,4 +67,4 @@
 
 ## 建立 Issue 的方式
 
-Milestone 與 tracker 已建立。依上表建立 S1 到 S10 的 Task Issue，S1、S3 已開，其餘在前置決定到位時才建立。每張 Issue 的「風險與控制」至少有一列 `security`，引用本表「對應威脅」的編號，預計證據指向測試。實作的 PR 描述寫出它處理了威脅模型的哪些編號，並在合併後更新威脅模型的「現有控制」，把「計畫」改成已有的測試名稱。
+Milestone 與 tracker 已建立。依上表建立 S1 到 S10 的 Task Issue，S1、S3、S6 已開，其餘在前置決定到位時才建立。每張 Issue 的「風險與控制」至少有一列 `security`，引用本表「對應威脅」的編號，預計證據指向測試。實作的 PR 描述寫出它處理了威脅模型的哪些編號，並在合併後更新威脅模型的「現有控制」，把「計畫」改成已有的測試名稱。

@@ -516,6 +516,7 @@ listen = "127.0.0.1"
 port = 8080
 gateway_key = "~/path/to/gateway.pub"
 roster = "~/path/to/roster.toml"
+audit_log = "~/path/to/audit.jsonl"
 ```
 
 ```bash
@@ -546,6 +547,22 @@ roles = ["reader"]
 - 每次請求都問名冊；同一次讀取最多用 60 秒（`MAX_CACHE_SECONDS`），到期就重讀。讀不到、不是 TOML 或形狀不對時，一律拒絕，不沿用上一次的結果；錯誤只寫檔名與鍵名，不重複內容。
 - 卡的等級是卡自己的分類。筆記與島的等級由服務自己算：取它引用的卡、列出的筆記（含結論）和 `builds-on` 的島裡最高的等級。筆記自己標的等級只能把結果拉高，不能拉低（`check` 本來就要求筆記不低於引用的卡）。只要引用到使用者看不到的卡，整個筆記或島就不可見，不會只遮一部分。
 - 沒有分類、不在工作區等級裡的等級、引用不存在的卡、列出不存在的筆記或島、島之間繞圈，都算最高等級。
+
+### 稽核鏈（S6）
+
+服務每次提供原文、每次拒絕一個要求，都先寫一筆紀錄，寫成功才提供（`csarc_skypiea.service_audit` 的 `audit_first`）；寫不進去就不提供，丟出 `AuditError`。S7 的原文端點會接上它，現在還沒有端點呼叫。
+
+- 檔案是 `[service] audit_log`，一行一筆 JSON，欄位固定：`seq`、`time`（UTC）、`who`、`action`、`item`、`level`、`result`（`served` 或 `refused`）、`reason`（拒絕時的代碼）、`prev`、`hash`。`hash` 是其餘欄位的 sha256，`prev` 是前一筆的 `hash`，第一筆是 64 個 0。紀錄不含連結、簽章、金鑰與查詢字串；含 `://` 或 `?`、控制字元或過長的值會被拒絕寫入。
+- 開檔只用附加方式，寫完強制落盤，同時寫的執行緒與行程用檔案鎖排隊；路徑是符號連結或不是一般檔案就拒絕。最後一筆壞掉或只寫了一半時，服務不再寫，要先修檔案。只給服務帳號附加權限是部署的事（S9）。
+- 檢查與錨點：
+
+```bash
+csarc-skypiea service-audit verify
+csarc-skypiea service-audit verify --anchors audit-anchors.txt
+csarc-skypiea service-audit anchor
+```
+
+  `verify` 逐行檢查格式、序號連續、`prev` 與 `hash`，第一個壞的行就停下並指出行號，結束碼為 1。鏈本身看不出尾巴被截掉，所以要定期把 `anchor` 輸出的最後一行（序號、雜湊、時間）貼進內容 repo `audit/` 的 PR；`verify --anchors` 會確認檔裡每個錨點都在鏈上。建議每 24 小時一次，排程與開 PR 屬部署（S9）。
 
 手動驗證：
 

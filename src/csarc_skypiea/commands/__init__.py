@@ -12,6 +12,7 @@ from csarc_skypiea.commands import (
     public,
     rag,
     serve,
+    service_audit,
     sources,
     store,
     text,
@@ -40,6 +41,7 @@ COMMANDS: tuple[Command, ...] = (
     rag.COMMAND,
     public.COMMAND,
     serve.COMMAND,
+    service_audit.COMMAND,
     gui.COMMAND,
 )
 
