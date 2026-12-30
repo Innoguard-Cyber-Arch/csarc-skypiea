@@ -55,6 +55,19 @@ send_tlp = ["TLP:CLEAR", "TLP:GREEN"]
 6. **團隊工作區和自己的工作區可以在不同機器上**：每台機器只設定它被允許打開的工作區。
 7. **依分級選 store**（Issue #216，2026-12-30）：新檔案寫到每一個 `primary = true` 且 `max_level` 不低於該檔分級的 store；只有沒有任何 store 接受時才拒絕，訊息列出每個主要 store 的上限。使用者不用為了分級調整 `primary` 與 `max_level`；不更動任何 store 的 `max_level`。接受該分級的 store 打不開時，整個寫入失敗並指出是哪個 store。威脅模型見 [route-by-level](../threat-models/route-by-level.md)。
 8. **非主要 store 保留，維持唯讀**：沒有 `primary = true` 的 store 只用來讀取（依 `stores` 清單順序找檔案），寫入和補齊都不寫到它。不新增「只補齊」的設定值：補齊要把檔案寫進 store，與「非主要不寫入」互相矛盾，而且多一個旗標就多一種要使用者判斷的組合。設定檔格式不變，舊設定照用。
+9. **登入後服務的設定放在 `[service]`**（Issue #224，2026-12-30）：
+
+```toml
+[service]
+listen = "127.0.0.1"          # 預設；只有回環位址不需要旗標
+port = 8080
+gateway_key = "~/path/to/gateway.pub"   # 驗證身分閘道簽發憑證的金鑰檔
+```
+
+   - 沒有 `gateway_key`、檔案不存在、不是檔案或是空的，`serve` 就不啟動，並說明缺什麼。檔案內容不印出。
+   - `listen` 不是回環位址時，`serve` 需要明確的 `--allow-non-loopback`；代表所有位址的 `0.0.0.0`、`::` 與空字串一律拒絕，要寫出閘道連到服務的那一個位址。
+   - 金鑰檔只放驗證用的公開金鑰，不放任何 store 的金鑰；store 的金鑰仍只用參照（決定 4）。
+   - 威脅模型見 [hosted-service](../threat-models/hosted-service.md)（T1、T13）。
 
 ownership 與驗證：本套件的維護者負責。設定的 JSON Schema 放在 repo 裡，測試用範例設定（不含真實路徑和 secret）。
 
