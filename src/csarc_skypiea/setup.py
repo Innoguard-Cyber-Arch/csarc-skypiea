@@ -11,6 +11,7 @@ written, and an existing file is never overwritten.
 """
 
 import json
+import os
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -44,6 +45,20 @@ class InitResult:
     notes: Path
     sources: Path
     name: str
+
+
+def check_folders(notes: Path, sources: Path) -> None:
+    """Refuse two folders that would mix the notes with the original files.
+
+    Raises:
+        InitError: The folders are the same, or one is inside the other.
+    """
+    if notes == sources or notes in sources.parents or sources in notes.parents:
+        raise InitError(
+            "The folder of the notes and the folder of the original files "
+            "must be two separate folders, neither inside the other: "
+            "the original files do not belong in the notes repository."
+        )
 
 
 def _quote(text: str) -> str:
@@ -102,8 +117,11 @@ def init_config(
             "changed. Edit it by hand, or write a new one elsewhere with "
             "'csarc-skypiea --config <file> init'."
         )
-    notes = notes.expanduser()
-    sources = sources.expanduser()
+    # An absolute path with no '..': a relative one would depend on where a
+    # later command runs. Links are not followed.
+    notes = Path(os.path.abspath(notes.expanduser()))
+    sources = Path(os.path.abspath(sources.expanduser()))
+    check_folders(notes, sources)
     text = render_config(name, notes, sources, levels)
     try:
         parse_config(tomllib.loads(text), config)

@@ -35,7 +35,7 @@ from csarc_skypiea.config import load_config
 from csarc_skypiea.gui import netguard
 from csarc_skypiea.gui.data import GuiData
 from csarc_skypiea.gui.documents import ENDPOINTS, DocumentService
-from csarc_skypiea.gui.server import GuiServer
+from csarc_skypiea.gui.server import GuiServer, LocalServer
 from csarc_skypiea.net import NetworkError, Response
 
 # Reuse the fixtures of the GUI tests.
@@ -53,7 +53,7 @@ TOPICS = "topics:\n  - id: attacks\n    name: Attacks\n"
 COOKIES: dict[str, str] = {}
 
 
-def session(server: GuiServer) -> str:
+def session(server: LocalServer) -> str:
     """Return the session cookie of ``server``; the token works once."""
     key = server.session.token
     if key not in COOKIES:
@@ -62,7 +62,7 @@ def session(server: GuiServer) -> str:
 
 
 def post(
-    server: GuiServer,
+    server: LocalServer,
     path: str,
     body: object,
     *,
