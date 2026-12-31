@@ -506,9 +506,9 @@ csarc-skypiea store mirror --manifest rag/team.json rag/team-store --store team-
 - 憑證照 store 的設定讀，不會印出，也不寫進資料夾。
 - `--json` 的鍵：`folder`、`listed`（清單列了幾份不同的檔案）、`copied`（這次複製的，每份有 `address`、`store`）、`present`（原本就在的數量）、`failed`（每份有 `address`、`error`）、`unlisted`（清單沒列的檔案數）。失敗時結束碼照樣是 1，失敗原因只放在 JSON 裡。
 
-## 登入後服務（骨架與身分）
+## 登入後服務
 
-`serve` 是[部署成服務](docs/adr/hosted-service-and-public-demo.md)的第二個 Milestone 的第一步，只有骨架：它只讀（只接受 GET 與 HEAD，其他一律 405），只有 `/health` 不需要身分，其他路徑沒有通過身分檢查一律回 401，還沒有任何內容端點。身分走可信標頭路線（S2，擁有者 2026-12-31 決定）：同一台主機上的閘道驗證使用者，把電子郵件與角色放進標頭交給服務；沒有 JWT、沒有金鑰、沒有換金鑰的排程。威脅模型見 [docs/threat-models/hosted-service.md](docs/threat-models/hosted-service.md)。
+`serve` 是[部署成服務](docs/adr/hosted-service-and-public-demo.md)的第二個 Milestone 的服務：它只讀（只接受 GET 與 HEAD，其他一律 405），只有 `/health` 不需要身分，其他路徑沒有通過身分檢查一律回 401；通過後只回答使用者看得到的內容（見〈內容端點（S4）〉）。身分走可信標頭路線（S2，擁有者 2026-12-31 決定）：同一台主機上的閘道驗證使用者，把電子郵件與角色放進標頭交給服務；沒有 JWT、沒有金鑰、沒有換金鑰的排程。威脅模型見 [docs/threat-models/hosted-service.md](docs/threat-models/hosted-service.md)。
 
 ```toml
 [service]
@@ -532,7 +532,7 @@ csarc-skypiea serve --listen 127.0.0.1 --port 9000
 - 沒有 `identity = "trusted-headers"`，或綁的不是回環位址，服務不啟動，並說明缺什麼。這個模式下 `--allow-non-loopback` 無效（還是拒絕）；`0.0.0.0`、`::` 與空字串一律拒絕。
 - 每個 `/health` 以外的請求：連線對端必須是回環位址（`127.0.0.0/8`、`::1`），`X-CSARC-Email` 與 `X-CSARC-Role` 各必須剛好出現一次、不能是空的，電子郵件要合格式，角色只能是 `admins`、`developers`、`testers`、`users`（小寫，完全相符）。不符一律回 401，並在稽核檔寫一筆拒絕紀錄（`who` 是 `asserted:<email>`，電子郵件只是閘道宣稱的，沒有簽章；解析不出就是 `unknown`；`reason` 是 `peer-not-loopback`、`email-missing`、`email-duplicate`、`email-empty`、`email-invalid`、`role-missing`、`role-duplicate`、`role-empty`、`role-unknown` 其中之一）。`X-CSARC-Groups`、`X-CSARC-App-Role`、`Authorization` 與其他標頭一律不看，角色只來自 `X-CSARC-Role`。
 - 通過檢查的 `(email, role)` 交給 S3 的 `visible(user, item)`：`Roster.asserted(email, role)` 用 `roster` 檔裡的 `[roles.<角色>]` 算出每個工作區的上限，沒有列到的角色什麼都看不到；這個模式不需要也不讀 `[users]`，服務沒有人員名冊。`roster` 沒設或讀不到時，一律看不到（讀不到回 503 並寫稽核）。
-- 沒有端點之前，通過身分檢查的請求只得到 404。
+- 通過身分檢查的請求，路徑不在〈內容端點〉的表裡就是 404。
 - 日誌只寫方法、路徑與狀態，不寫查詢字串。
 - 接受的風險（第一版，擁有者決定）：主機上的本機管理者可以自己從回環連線送出這兩個標頭而冒充任何人，標頭沒有簽章；移除一個人的角色，要等閘道那邊的下一次套用設定，再加上最多 60 秒的名冊快取才生效。之後再評估主機防火牆規則。見[威脅模型](docs/threat-models/hosted-service.md)的 T1、T2、T4。
 
@@ -560,6 +560,24 @@ roles = ["reader"]
 - 每次請求都問名冊；同一次讀取最多用 60 秒（`MAX_CACHE_SECONDS`），到期就重讀。讀不到、不是 TOML 或形狀不對時，一律拒絕，不沿用上一次的結果；錯誤只寫檔名與鍵名，不重複內容。
 - 卡的等級是卡自己的分類。筆記與島的等級由服務自己算：取它引用的卡、列出的筆記（含結論）和 `builds-on` 的島裡最高的等級。筆記自己標的等級只能把結果拉高，不能拉低（`check` 本來就要求筆記不低於引用的卡）。只要引用到使用者看不到的卡，整個筆記或島就不可見，不會只遮一部分。
 - 沒有分類、不在工作區等級裡的等級、引用不存在的卡、列出不存在的筆記或島、島之間繞圈，都算最高等級。
+
+### 內容端點（S4）
+
+通過身分檢查後，服務只回答下表的路徑，每一條都從 `Scope` 取內容；`Scope` 只含 `visible(user, item)` 放行的項目，沒有任何路由能碰到被篩掉的東西。
+
+| 路徑 | 內容 |
+| --- | --- |
+| `/api/workspaces` | 使用者有授權的工作區與各自的上限 |
+| `/api/w/<工作區>/layout` | 使用者看得到的島的版面 |
+| `/api/w/<工作區>/cards`、`/card/<卡 ID>` | 卡的清單；一張卡的作者、年份、版本與檔案雜湊（不含 store 名稱與本機位置），以及引用它且使用者看得到的筆記 |
+| `/api/w/<工作區>/notes`、`/note/<路徑>` | 筆記的清單；一份筆記的文字與引用 |
+| `/api/w/<工作區>/islands`、`/island/<代碼>` | 島的清單；一座島的問題、立場、證據與引用的卡 |
+
+- 隱藏的項目、不存在的項目、使用者沒有授權的工作區、不在表裡的路徑，回的是同一個 404（狀態、標頭、本文都相同），不用 403，也不回數量。清單只含看得到的項目，不附總數。
+- 筆記的路徑只用來查已載入的筆記；服務不把請求裡的路徑當檔案路徑，連結檔案與資料夾外的檔案不讀。
+- 版面是用使用者看得到的島、卡與筆記重新算的，不是從全部內容的版面裡切出一部分：看得到的島的位置只取決於看得到的東西，空缺與擠在一起的角落不會透露隱藏了什麼。版面不含檔案與 store 的狀態（服務沒有 store）。這和 ADR 寫的「取子集、不重排」不同，原因與取捨見 [hosted-service-and-public-demo](docs/adr/hosted-service-and-public-demo.md) 的 Unresolved 9。
+- 每個請求先經 S8 的限制（超過回 429 與 `Retry-After`，回應太大回 413），內容讀不到且沒有舊的讀取時回 503。回應都帶 `"stale"`：有設 `content_interval` 時是內容是否過期（S5），否則是 `null`（不知道）。
+- 內容讀取結果最多沿用 30 秒；讀取失敗時沿用上一次成功的結果。
 
 ### 稽核鏈（S6）
 

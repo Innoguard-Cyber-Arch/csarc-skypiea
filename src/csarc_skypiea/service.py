@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from email.message import Message
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import cast
+from typing import Any, cast
 
 from csarc_skypiea.config import SERVICE_IDENTITY_HEADERS, ServiceConfig
 from csarc_skypiea.service_audit import (
@@ -40,7 +40,9 @@ from csarc_skypiea.service_audit import (
     AuditLog,
     Entry,
 )
+from csarc_skypiea.service_limits import KIND_READ, Limiter, LimitError, Permit
 from csarc_skypiea.service_policy import Roster, RosterError, User
+from csarc_skypiea.service_view import Catalog, CatalogError, Route, find
 
 HEALTH_PATH = "/health"
 ALLOWED_METHODS = ("GET", "HEAD")
@@ -244,8 +246,79 @@ class ServiceHandler(BaseHTTPRequestHandler):
                 "roster-unreadable", email, send_body, unavailable=True
             )
             return
-        # No endpoint yet: whoever is known sees only that nothing is here.
+        catalog = self._service.catalog
+        found_route = find(path) if catalog is not None else None
+        if catalog is None or found_route is None:
+            self._not_found(send_body)
+            return
+        self._serve(found_route, catalog, self.user, send_body)
+
+    def _not_found(self, send_body: bool) -> None:
+        """Send the one 404 answer: hidden, missing and unknown look alike."""
         self._send(HTTPStatus.NOT_FOUND, {"error": "No such path."}, send_body)
+
+    def _serve(
+        self,
+        found_route: tuple[Route, tuple[str, ...]],
+        catalog: Catalog,
+        user: User,
+        send_body: bool,
+    ) -> None:
+        """Answer a route for a known user, within the limits."""
+        limiter = self._service.limiter
+        permit: Permit | None = None
+        try:
+            if limiter is not None:
+                permit = limiter.admit(user.name, KIND_READ)
+        except LimitError as error:
+            self._limited(error, send_body)
+            return
+        try:
+            self._answer_route(found_route, catalog, user, permit, send_body)
+        finally:
+            if permit is not None:
+                permit.release()
+
+    def _answer_route(
+        self,
+        found_route: tuple[Route, tuple[str, ...]],
+        catalog: Catalog,
+        user: User,
+        permit: Permit | None,
+        send_body: bool,
+    ) -> None:
+        try:
+            scope = catalog.scope(user)
+        except CatalogError:
+            self._send(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "The content cannot be read."},
+                send_body,
+            )
+            return
+        route, parts = found_route
+        document = route.answer(scope, *parts)
+        if document is None:
+            self._not_found(send_body)
+            return
+        stale = self._service.stale
+        document["stale"] = stale() if stale is not None else None
+        data = json.dumps(document).encode()
+        try:
+            if permit is not None:
+                permit.check_size(len(data))
+        except LimitError as error:
+            self._limited(error, send_body)
+            return
+        self._send_data(HTTPStatus.OK, data, send_body)
+
+    def _limited(self, error: LimitError, send_body: bool) -> None:
+        self._send(
+            HTTPStatus(error.status),
+            {"error": str(error)},
+            send_body,
+            {"Retry-After": str(error.retry_after)},
+        )
 
     def _refuse(
         self,
@@ -293,11 +366,19 @@ class ServiceHandler(BaseHTTPRequestHandler):
     def _send(
         self,
         status: HTTPStatus,
-        body: dict[str, str],
+        body: dict[str, Any],
         send_body: bool,
         headers: dict[str, str] | None = None,
     ) -> None:
-        data = json.dumps(body).encode()
+        self._send_data(status, json.dumps(body).encode(), send_body, headers)
+
+    def _send_data(
+        self,
+        status: HTTPStatus,
+        data: bytes,
+        send_body: bool,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -344,6 +425,9 @@ class ServiceServer(ThreadingHTTPServer):
         checked: ServiceSettings,
         audit: AuditLog | None = None,
         roster: Roster | None = None,
+        catalog: Catalog | None = None,
+        limiter: Limiter | None = None,
+        stale: Callable[[], bool] | None = None,
     ) -> None:
         """Bind to the checked address and port.
 
@@ -352,6 +436,11 @@ class ServiceServer(ThreadingHTTPServer):
             audit: Where refusals are recorded; ``None`` records nothing.
             roster: The roles and their ceilings; ``None`` gives every
                 user no grant.
+            catalog: The content to answer with; ``None`` gives no content
+                endpoint at all.
+            limiter: The limits of every request; ``None`` sets none.
+            stale: Tells whether the content may be older than its branch;
+                ``None`` says it is not known.
         """
         if ":" in checked.host:
             self.address_family = socket.AF_INET6
@@ -359,6 +448,9 @@ class ServiceServer(ThreadingHTTPServer):
         self.checked = checked
         self.audit = audit
         self.roster = roster
+        self.catalog = catalog
+        self.limiter = limiter
+        self.stale = stale
 
     @property
     def url(self) -> str:
