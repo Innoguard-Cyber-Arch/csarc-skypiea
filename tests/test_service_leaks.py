@@ -13,11 +13,11 @@ import socket
 
 import pytest
 from test_gui import loopback_only
-from test_service import ServiceServer, key, running
+from test_service import ServiceServer, running
 
 # The service fixtures come from test_service so that one place changes
 # when the way a test service is started changes.
-_ = (key, loopback_only, running)
+_ = (loopback_only, running)
 
 FAKE_TOKEN = "tok-9f3a1c77d0b24e5aa1"  # noqa: S105
 FAKE_SIGNATURE = "sig-4b8e0d62c91f7a30"

@@ -1,7 +1,7 @@
 """The ``serve`` command: the read-only login service.
 
 Only the skeleton for now (see :mod:`csarc_skypiea.service`): ``/health``
-answers, every other path asks for a credential from the gateway.
+answers, every other path needs the identity headers of the gateway.
 """
 
 import argparse
@@ -10,7 +10,9 @@ import contextlib
 from csarc_skypiea.commands.base import Command, Context
 from csarc_skypiea.commands.service_content import describe
 from csarc_skypiea.service import ServiceError, ServiceServer, settings
+from csarc_skypiea.service_audit import AuditLog
 from csarc_skypiea.service_content import ContentUpdater, WorkspaceUpdate
+from csarc_skypiea.service_policy import roster_from_config
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -31,8 +33,8 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--allow-non-loopback",
         action="store_true",
-        help="listen on an address that is not loopback; keep it behind "
-        "the gateway",
+        help="has no effect with identity 'trusted-headers': the service "
+        "listens on loopback only",
     )
 
 
@@ -75,7 +77,14 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
         ctx.err(f"ERROR: {error}")
         return 1
     try:
-        server = ServiceServer(checked)
+        audit_path = ctx.config.service.audit_log
+        server = ServiceServer(
+            checked,
+            AuditLog(audit_path) if audit_path is not None else None,
+            roster_from_config(ctx.config)
+            if ctx.config.service.roster is not None
+            else None,
+        )
     except OSError as error:
         ctx.err(
             f"ERROR: Cannot listen on '{checked.host}:{checked.port}': "
@@ -93,8 +102,9 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
             )
         ctx.out(
             f"NOTICE: The service answers at '{server.url}'. Only '/health' "
-            "answers without a credential; every other path gets 401 until "
-            "the gateway check is built. Press Ctrl-C to stop."
+            "answers without an identity; every other path needs the "
+            "gateway headers and gets 401 without them. Press Ctrl-C to "
+            "stop."
         )
         ctx.stdout.flush()
         with contextlib.suppress(KeyboardInterrupt):

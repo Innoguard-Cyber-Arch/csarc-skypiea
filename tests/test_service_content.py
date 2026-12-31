@@ -700,8 +700,6 @@ def test_serve_updates_the_content_when_an_interval_is_set(
     repos: Repos,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    key = tmp_path / "gateway.pub"
-    key.write_text("not a real key\n")
     monkeypatch.setattr(
         ServiceServer,
         "serve_forever",
@@ -709,7 +707,8 @@ def test_serve_updates_the_content_when_an_interval_is_set(
     )
     repos.push("b.md", "second\n")
     config = config_with(
-        tmp_path, f'[service]\ngateway_key = "{key}"\ncontent_interval = 60\n'
+        tmp_path,
+        '[service]\nidentity = "trusted-headers"\ncontent_interval = 60\n',
     )
     status, out, err = run_main(config, repos.checkout, "serve", "--port", "0")
     assert status == 0, err
@@ -723,8 +722,6 @@ def test_serve_does_not_update_without_an_interval(
     repos: Repos,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    key = tmp_path / "gateway.pub"
-    key.write_text("not a real key\n")
     monkeypatch.setattr(
         ServiceServer,
         "serve_forever",
@@ -735,7 +732,7 @@ def test_serve_does_not_update_without_an_interval(
         ContentUpdater, "start", lambda self: started.append(True)
     )
     repos.push("b.md", "second\n")
-    config = config_with(tmp_path, f'[service]\ngateway_key = "{key}"\n')
+    config = config_with(tmp_path, '[service]\nidentity = "trusted-headers"\n')
     status, out, _ = run_main(config, repos.checkout, "serve", "--port", "0")
     assert status == 0
     assert started == []
@@ -748,8 +745,6 @@ def test_serve_reports_a_failing_update_and_keeps_the_old_content(
     repos: Repos,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    key = tmp_path / "gateway.pub"
-    key.write_text("not a real key\n")
     monkeypatch.setattr(
         ServiceServer,
         "serve_forever",
@@ -757,7 +752,8 @@ def test_serve_reports_a_failing_update_and_keeps_the_old_content(
     )
     shutil.rmtree(repos.origin)
     config = config_with(
-        tmp_path, f'[service]\ngateway_key = "{key}"\ncontent_interval = 60\n'
+        tmp_path,
+        '[service]\nidentity = "trusted-headers"\ncontent_interval = 60\n',
     )
     status, _, err = run_main(config, repos.checkout, "serve", "--port", "0")
     assert status == 0

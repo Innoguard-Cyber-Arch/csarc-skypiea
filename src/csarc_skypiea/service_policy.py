@@ -435,6 +435,23 @@ class Roster:
         roles = data.users.get(name)
         if roles is None:
             return None
+        return User(name, roles, self._grants(data, roles))
+
+    def asserted(self, email: str, role: str) -> User:
+        """Return the user a verified header pair names, as the roster says.
+
+        The email is only asserted by the gateway; the roster holds no
+        people. Only the role decides, and a role the roster does not list
+        gives no grant, so the user sees nothing.
+
+        Raises:
+            RosterError: The roster cannot be read; the caller denies.
+        """
+        return User(email, (role,), self._grants(self._current(), (role,)))
+
+    def _grants(
+        self, data: RosterData, roles: Sequence[str]
+    ) -> dict[str, Ceiling]:
         grants: dict[str, Ceiling] = {}
         for role in roles:
             for workspace, level in data.roles.get(role, {}).items():
@@ -447,7 +464,7 @@ class Roster:
                     held.level
                 ):
                     grants[workspace] = Ceiling(levels, level)
-        return User(name, roles, grants)
+        return grants
 
     def _current(self) -> RosterData:
         with self._lock:

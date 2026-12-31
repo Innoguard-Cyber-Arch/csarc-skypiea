@@ -37,6 +37,7 @@ TLP_LABELS = (
 )
 DEFAULT_CACHE_PATH = "~/.cache/csarc-skypiea"
 DEFAULT_SERVICE_LISTEN = "127.0.0.1"
+SERVICE_IDENTITY_HEADERS = "trusted-headers"
 DEFAULT_SERVICE_PORT = 8080
 MAX_PORT = 65535
 DEFAULT_CACHE_BYTES = 5 * 1024**3
@@ -105,9 +106,10 @@ class ServiceConfig:
         listen: The address to listen on. Only a loopback address by
             default; any other address needs an explicit flag on ``serve``.
         port: The port to listen on.
-        gateway_key: The file with the key that verifies what the identity
-            gateway signs. ``None`` while it is not set; the service does not
-            start without it.
+        identity: How the service learns who asks. Only ``trusted-headers``
+            exists: the gateway on this machine sends the verified email and
+            role in headers. ``None`` while it is not set; the service does
+            not start without it.
         roster: The file with the users, their roles and the ceiling each
             role grants per workspace. ``None`` while it is not set; a user
             then sees nothing.
@@ -123,7 +125,7 @@ class ServiceConfig:
 
     listen: str = DEFAULT_SERVICE_LISTEN
     port: int = DEFAULT_SERVICE_PORT
-    gateway_key: Path | None = None
+    identity: str | None = None
     roster: Path | None = None
     audit_log: Path | None = None
     content_branch: str = DEFAULT_CONTENT_BRANCH
@@ -478,7 +480,7 @@ class _Validator:
             (
                 "listen",
                 "port",
-                "gateway_key",
+                "identity",
                 "roster",
                 "audit_log",
                 "content_branch",
@@ -500,14 +502,25 @@ class _Validator:
                 port = value
             else:
                 self.add("service.port", f"must be a port from 1 to {MAX_PORT}")
-        key = self.service_path(raw, "gateway_key")
+        identity = self.service_identity(raw)
         roster = self.service_path(raw, "roster")
         audit = self.service_path(raw, "audit_log")
         branch, interval = self.service_content(raw)
         limits = self.service_limits(raw)
         return ServiceConfig(
-            listen, port, key, roster, audit, branch, interval, limits
+            listen, port, identity, roster, audit, branch, interval, limits
         )
+
+    def service_identity(self, raw: Mapping[str, Any]) -> str | None:
+        if "identity" not in raw:
+            return None
+        text = self.string(raw["identity"], "service.identity")
+        if text and text != SERVICE_IDENTITY_HEADERS:
+            self.add(
+                "service.identity", f"must be '{SERVICE_IDENTITY_HEADERS}'"
+            )
+            return None
+        return text or None
 
     def service_limits(self, raw: Mapping[str, Any]) -> Limits:
         if "limits" not in raw:
