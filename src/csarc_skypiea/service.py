@@ -21,6 +21,7 @@ these headers, and a person removed from a role loses access only at the
 next apply plus the 60 second cache of the roster.
 """
 
+import contextlib
 import ipaddress
 import json
 import re
@@ -40,10 +41,32 @@ from csarc_skypiea.service_audit import (
     AuditLog,
     Entry,
 )
-from csarc_skypiea.service_limits import KIND_READ, Limiter, LimitError, Permit
+from csarc_skypiea.service_limits import (
+    KIND_ORIGINAL,
+    KIND_READ,
+    Limiter,
+    LimitError,
+    Permit,
+)
+from csarc_skypiea.service_original import (
+    REASON_CHANGED,
+    MissingError,
+    Stores,
+    Stream,
+    UnavailableError,
+    chunks,
+    provide,
+)
 from csarc_skypiea.service_page import POLICY, Page, page
 from csarc_skypiea.service_policy import Roster, RosterError, User
-from csarc_skypiea.service_view import Catalog, CatalogError, Route, find
+from csarc_skypiea.service_view import (
+    Catalog,
+    CatalogError,
+    Original,
+    Route,
+    find,
+)
+from csarc_skypiea.store.errors import DigestMismatchError, StoreError
 
 HEALTH_PATH = "/health"
 ALLOWED_METHODS = ("GET", "HEAD")
@@ -295,6 +318,16 @@ class ServiceHandler(BaseHTTPRequestHandler):
         send_body: bool,
     ) -> None:
         """Answer a route for a known user, within the limits."""
+        if found_route[0].name == "original" and not send_body:
+            # Whatever the file is, a HEAD says the same: it is not served,
+            # so a HEAD cannot tell a visible original from a hidden one.
+            self._send(
+                HTTPStatus.METHOD_NOT_ALLOWED,
+                {"error": "Use GET."},
+                send_body,
+                {"Allow": "GET"},
+            )
+            return
         limiter = self._service.limiter
         permit: Permit | None = None
         try:
@@ -331,6 +364,13 @@ class ServiceHandler(BaseHTTPRequestHandler):
         if document is None:
             self._not_found(send_body)
             return
+        if isinstance(document, Original):
+            # An original has its own admission: it counts against the daily
+            # allowance, so the place of the read request is given back.
+            if permit is not None:
+                permit.release()
+            self._deliver(document, user)
+            return
         stale = self._service.stale
         document["stale"] = stale() if stale is not None else None
         data = json.dumps(document).encode()
@@ -341,6 +381,135 @@ class ServiceHandler(BaseHTTPRequestHandler):
             self._limited(error, send_body)
             return
         self._send_data(HTTPStatus.OK, data, send_body)
+
+    def _deliver(self, found: Original, user: User) -> None:
+        """Provide an original the user may see, audit first."""
+        server = self._service
+        if server.stores is None or server.audit is None:
+            self._send(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "Originals are not provided here."},
+                True,
+            )
+            return
+        permit: Permit | None = None
+        try:
+            if server.limiter is not None:
+                permit = server.limiter.admit(
+                    user.name,
+                    KIND_ORIGINAL,
+                    item=found.digest,
+                    level=found.level,
+                )
+        except LimitError as error:
+            self._limited(error, True)
+            return
+        try:
+            self._provide(found, user, server.stores, server.audit, permit)
+        finally:
+            if permit is not None:
+                permit.release()
+
+    def _provide(
+        self,
+        found: Original,
+        user: User,
+        stores: Stores,
+        audit: AuditLog,
+        permit: Permit | None,
+    ) -> None:
+        try:
+            store = stores.find(found.workspace, found.digest)
+            if store is None:
+                self._not_found(True)
+                return
+            result = provide(
+                audit,
+                user.name,
+                found,
+                store,
+                permit.check_size if permit is not None else None,
+            )
+        except MissingError:
+            self._not_found(True)
+        except LimitError as error:
+            self._limited(error, True)
+        except UnavailableError, AuditError:
+            self._send(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "The original cannot be provided now."},
+                True,
+            )
+        else:
+            if isinstance(result, Stream):
+                self._stream(result, found, user, audit, permit)
+            else:
+                self._redirect(result.url)
+
+    def _redirect(self, url: str) -> None:
+        """Send the member to the short-lived link (the only place it goes)."""
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", url)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
+    def _stream(
+        self,
+        stream: Stream,
+        found: Original,
+        user: User,
+        audit: AuditLog,
+        permit: Permit | None,
+    ) -> None:
+        """Send the blob; it was checked before this and is checked again."""
+        self.send_response(HTTPStatus.OK)
+        # The media type is the card's word, not ours: the member always gets
+        # a download of unknown type, never a page that runs here.
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(stream.size))
+        self.send_header(
+            "Content-Disposition", f'attachment; filename="{stream.digest}"'
+        )
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header(
+            "Content-Security-Policy", "default-src 'none'; sandbox"
+        )
+        self.end_headers()
+        reason = ""
+        try:
+            for piece in chunks(stream):
+                if permit is not None:
+                    permit.send(len(piece))
+                self.wfile.write(piece)
+        except LimitError as error:
+            reason = error.reason
+        except DigestMismatchError:
+            reason = REASON_CHANGED
+        except StoreError:
+            reason = "store-error"
+        except OSError:
+            # The member went away; nothing more to send.
+            self.close_connection = True
+            return
+        if reason:
+            # Bytes are out, so the answer cannot change; cut the connection
+            # and say so in the chain.
+            self.close_connection = True
+            with contextlib.suppress(AuditError):
+                audit.record(
+                    Entry(
+                        user.name,
+                        KIND_ORIGINAL,
+                        found.digest,
+                        found.level,
+                        RESULT_REFUSED,
+                        reason,
+                    )
+                )
 
     def _limited(self, error: LimitError, send_body: bool) -> None:
         self._send(
@@ -460,6 +629,7 @@ class ServiceServer(ThreadingHTTPServer):
         catalog: Catalog | None = None,
         limiter: Limiter | None = None,
         stale: Callable[[], bool] | None = None,
+        stores: Stores | None = None,
     ) -> None:
         """Bind to the checked address and port.
 
@@ -473,6 +643,7 @@ class ServiceServer(ThreadingHTTPServer):
             limiter: The limits of every request; ``None`` sets none.
             stale: Tells whether the content may be older than its branch;
                 ``None`` says it is not known.
+            stores: Where the originals are; ``None`` provides no original.
         """
         if ":" in checked.host:
             self.address_family = socket.AF_INET6
@@ -483,6 +654,7 @@ class ServiceServer(ThreadingHTTPServer):
         self.catalog = catalog
         self.limiter = limiter
         self.stale = stale
+        self.stores = stores
 
     @property
     def url(self) -> str:

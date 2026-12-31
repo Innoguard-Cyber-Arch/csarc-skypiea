@@ -580,6 +580,19 @@ roles = ["reader"]
 - 每個請求先經 S8 的限制（超過回 429 與 `Retry-After`，回應太大回 413），內容讀不到且沒有舊的讀取時回 503。回應都帶 `"stale"`：有設 `content_interval` 時是內容是否過期（S5），否則是 `null`（不知道）。
 - 內容讀取結果最多沿用 30 秒；讀取失敗時沿用上一次成功的結果。
 
+### 原文端點（S7）
+
+`GET /api/w/<工作區>/original/<64 位十六進位雜湊>` 提供一份原文。威脅模型 T8、T9、T11、T13。
+
+- 只收 64 位小寫十六進位的雜湊；路徑、名稱、`sha256:` 前綴、大寫、長度不對的值、帶 `..` 的值都是同一個 404。查詢字串不被讀。
+- 能要的只有「看得到的卡」記著的檔案雜湊。沒有任何看得到的卡記著它的雜湊（隱藏的卡、不存在、store 裡沒人認的孤兒檔），回和不存在完全一樣的 404。隱藏的卡和看得到的卡有相同的位元組時，經由看得到的那張卡提供，稽核記那張卡的等級。
+- 每一次提供都先寫稽核（`audit_first`，`action` 是 `original`，`item` 是雜湊，不含連結），寫不進去就回 503，不發連結也不送位元組。檔案不在 store、讀回的雜湊對不上、或超過 `max_bytes`，在寫稽核之前就拒絕，不留下「已提供」的紀錄。
+- store 能發短期連結（S3）：回 302，`Location` 是 60 秒有效、只對這一個物件、只能 GET 的連結（由 store 簽，服務不改它），回應帶 `Cache-Control: no-store` 與 `Referrer-Policy: no-referrer`。連結在稽核寫完之後才簽；完整連結只出現在這個 302 的 `Location`，不進日誌、稽核與錯誤訊息。稽核記到「發出連結」，不記實際下載（殘餘風險，見威脅模型）。
+- 其他 store（本機資料夾）：服務自己讀。送出第一個位元組之前先讀一遍並重算雜湊，不符就拒絕；送出時一邊送一邊重算，送完不符就切斷連線並補一筆 `refused`（原因 `digest-changed`）。大小與時間經 S8 的 `Permit.check_size` 與 `Permit.send`；回應固定是下載（`application/octet-stream`、`attachment`、`nosniff`、`Cache-Control: no-store`），不用卡裡記的媒體類型。
+- 不支援 Range：服務串流時一律回整份（受 `max_bytes` 限制）；連結則由 store 處理 Range。HEAD 一律回 405，不透露哪些雜湊看得到。
+- 每份原文先過 S8：每日上限計入、超過回 429 並留稽核；服務啟動時從稽核鏈讀回最近 24 小時的量。
+- store 與金鑰：`serve` 依工作區的 `stores` 開 store，金鑰只來自設定檔裡的 `env:` 或 `keychain:` 參照（見 [deployment/login-service](docs/deployment/login-service.md)）；打不開的 store 被略過，全部打不開回 503，訊息不含 store 名稱。
+
 ### 登入後的前端（S10）
 
 服務自己送出一個唯讀的畫面：`/` 與 `/index.html` 是頁面，`/static/login.js`、`/static/login.css` 與共用的 `/static/public.js`、`/static/public.css` 是它載入的檔案。這幾個路徑和其他路徑一樣要有閘道的身分標頭、經過 S8 的限制；表裡沒有的路徑（包括 `/static/` 底下的其他名字）回同一個 404，請求不能指定要讀的檔案。威脅模型 T6、T15。
@@ -596,7 +609,7 @@ roles = ["reader"]
 
 ### 稽核鏈（S6）
 
-服務每次提供原文、每次拒絕一個要求，都先寫一筆紀錄，寫成功才提供（`csarc_skypiea.service_audit` 的 `audit_first`）；寫不進去就不提供，丟出 `AuditError`。S7 的原文端點會接上它，現在還沒有端點呼叫。
+服務每次提供原文、每次拒絕一個要求，都先寫一筆紀錄，寫成功才提供（`csarc_skypiea.service_audit` 的 `audit_first`）；寫不進去就不提供，丟出 `AuditError`。S7 的原文端點用它。
 
 - 檔案是 `[service] audit_log`，一行一筆 JSON，欄位固定：`seq`、`time`（UTC）、`who`、`action`、`item`、`level`、`result`（`served` 或 `refused`）、`reason`（拒絕時的代碼）、`prev`、`hash`。`hash` 是其餘欄位的 sha256，`prev` 是前一筆的 `hash`，第一筆是 64 個 0。紀錄不含連結、簽章、金鑰與查詢字串；含 `://` 或 `?`、控制字元或過長的值會被拒絕寫入。
 - 開檔只用附加方式，寫完強制落盤，同時寫的執行緒與行程用檔案鎖排隊；路徑是符號連結或不是一般檔案就拒絕。最後一筆壞掉或只寫了一半時，服務不再寫，要先修檔案。只給服務帳號附加權限是部署的事（S9）。
@@ -627,7 +640,7 @@ csarc-skypiea service-content update
 
 ### 頻率與每日上限（S8）
 
-登入後服務的端點（S4、S7）每提出一個請求，先呼叫 `service_limits.Limiter.admit`；超過上限就丟出帶狀態碼與等待秒數的錯誤，端點回 429（過大 413、串流太久 408）並帶 `Retry-After`。這一步還沒有端點可接，所以現在只有設定與檢查指令。威脅模型 T3（帳號被盜後大量下載）與 T12（大量請求）。
+登入後服務的端點（S4、S7）每提出一個請求，先呼叫 `service_limits.Limiter.admit`；超過上限就丟出帶狀態碼與等待秒數的錯誤，端點回 429（過大 413、串流太久 408）並帶 `Retry-After`。威脅模型 T3（帳號被盜後大量下載）與 T12（大量請求）。
 
 ```toml
 [service.limits]
@@ -651,7 +664,7 @@ csarc-skypiea service-limits show
 - 超過上限的請求寫一筆稽核（結果 `refused`，原因 `user-rate`、`global-rate`、`user-busy`、`global-busy`、`daily-limit`、`too-large`、`too-slow` 之一）；同一位使用者同一個原因每分鐘最多寫一筆，被擋的洪水不會寫滿稽核檔。稽核寫不進去時，請求照樣被拒絕。
 - 回給用戶端的訊息不含別人的名字，也不含數字。
 - `service-limits show` 印出生效的上限；設了 `audit_log` 時，另外列出每位使用者最近 24 小時取得的原文數與剩餘額度。它只讀，不寫任何東西。
-- 還沒做：Range 讀取的限制（S7 才有原文端點），以及依真實使用量調整數字。
+- 還沒做：依真實使用量調整數字。服務串流原文時不支援 Range（回整份，受 `max_bytes` 限制）；連結的 Range 由 store 處理，不經服務。
 
 ## 本機 GUI
 

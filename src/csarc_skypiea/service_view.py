@@ -16,6 +16,9 @@ from a :class:`Scope`, and a scope only holds what ``visible`` allowed:
 - An item that is hidden, an item that does not exist and a workspace the
   user holds no grant on all give ``None``; the caller answers all three
   with the same 404.
+- An original is asked for by the digest of a file that a visible card
+  holds; a digest that no visible card holds is as unknown as one that does
+  not exist (:class:`Original`; the delivery is in ``service_original``).
 - The views are written out field by field. Nothing is copied from the
   documents of the local GUI, which carry store names, file locations and
   citing notes of any level.
@@ -169,6 +172,27 @@ class Catalog:
 
 
 @dataclass(frozen=True)
+class Original:
+    """A file the user may ask for, found through a card the user may see.
+
+    Attributes:
+        workspace: The workspace of the card.
+        digest: The bare hex sha256 of the file.
+        card: The ID of the visible card that holds the file.
+        level: The level of that card.
+        size: The size the card says; the store's own size decides later.
+        media_type: The media type the card says; never sent to the member.
+    """
+
+    workspace: str
+    digest: str
+    card: str
+    level: str
+    size: int
+    media_type: str
+
+
+@dataclass(frozen=True)
 class Opened:
     """What one user may see of one workspace.
 
@@ -178,6 +202,7 @@ class Opened:
         cards: The visible cards by ID.
         notes: The visible notes by path.
         islands: The visible islands by code.
+        files: The files of the visible cards, by bare hex digest.
     """
 
     loaded: Loaded
@@ -185,6 +210,7 @@ class Opened:
     cards: Mapping[str, SourceCard]
     notes: Mapping[str, Note]
     islands: Mapping[str, Island]
+    files: Mapping[str, Original]
 
 
 class Scope:
@@ -199,14 +225,15 @@ class Scope:
             if grant is None:
                 continue
             shown = [i for i in content.items if visible(user, i)]
+            cards = {
+                i.id: content.cards[i.id]
+                for i in shown
+                if i.kind == KIND_CARD and i.id in content.cards
+            }
             self._opened[name] = Opened(
                 content,
                 grant.level,
-                {
-                    i.id: content.cards[i.id]
-                    for i in shown
-                    if i.kind == KIND_CARD and i.id in content.cards
-                },
+                cards,
                 {
                     i.id: content.notes[i.id]
                     for i in shown
@@ -217,6 +244,7 @@ class Scope:
                     for i in shown
                     if i.kind == KIND_ISLAND and i.id in content.islands
                 },
+                _files(name, cards),
             )
 
     def workspace(self, name: str) -> Opened | None:
@@ -230,6 +258,35 @@ class Scope:
     def grants(self) -> list[tuple[str, str]]:
         """Return each workspace the user holds a grant on and its ceiling."""
         return [(n, self._opened[n].ceiling) for n in sorted(self._opened)]
+
+
+def _files(
+    workspace: str, cards: Mapping[str, SourceCard]
+) -> dict[str, Original]:
+    """Return the files of the visible cards by bare digest.
+
+    A digest that a visible card holds is askable, even when a hidden card
+    holds the same bytes: the bytes are the same and a visible card says
+    which level they have. The first card by ID names the file.
+    """
+    found: dict[str, Original] = {}
+    for card_id in sorted(cards):
+        card = cards[card_id]
+        for version in card.versions:
+            for record in version.files:
+                digest = record.sha256.removeprefix("sha256:")
+                found.setdefault(
+                    digest,
+                    Original(
+                        workspace,
+                        digest,
+                        card.id,
+                        card.classification,
+                        record.size,
+                        record.media_type,
+                    ),
+                )
+    return found
 
 
 # The views.
@@ -398,13 +455,13 @@ class Route:
     Attributes:
         name: A short name, for tests and docs.
         pattern: Matches the whole path; its groups are passed on.
-        answer: Takes the scope and the groups; returns the document, or
-            None for the one 404 answer.
+        answer: Takes the scope and the groups; returns the document, an
+            :class:`Original` to deliver, or None for the one 404 answer.
     """
 
     name: str
     pattern: re.Pattern[str]
-    answer: Callable[..., dict[str, Any] | None]
+    answer: Callable[..., dict[str, Any] | Original | None]
 
 
 def _in(
@@ -479,6 +536,11 @@ def _island(scope: Scope, workspace: str, code: str) -> dict[str, Any] | None:
     return _in(scope, workspace, lambda o: island_view(o, unquote(code)))
 
 
+def _original(scope: Scope, workspace: str, digest: str) -> Original | None:
+    opened = scope.workspace(unquote(workspace))
+    return None if opened is None else opened.files.get(digest)
+
+
 _W = r"/api/w/([^/]+)"
 ROUTES: tuple[Route, ...] = (
     Route("me", re.compile(r"/api/me"), _me),
@@ -490,6 +552,11 @@ ROUTES: tuple[Route, ...] = (
     Route("note", re.compile(_W + r"/note/(.+)"), _note),
     Route("islands", re.compile(_W + r"/islands"), _islands),
     Route("island", re.compile(_W + r"/island/([^/]+)"), _island),
+    Route(
+        "original",
+        re.compile(_W + r"/original/([0-9a-f]{64})"),
+        _original,
+    ),
 )
 
 

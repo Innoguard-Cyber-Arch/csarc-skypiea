@@ -541,6 +541,7 @@ SAMPLE = {
     "note": "/api/w/team/note/notes/open.md",
     "islands": "/api/w/team/islands",
     "island": "/api/w/team/island/pub",
+    "original": "/api/w/team/original/" + "ab" * 32,
 }
 
 
