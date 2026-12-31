@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Callable, Iterator
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, cast
 
@@ -209,22 +210,60 @@ def test_the_policy_is_as_strict_as_the_local_gui_or_stricter() -> None:
     assert "'unsafe-eval'" not in POLICY
 
 
+class Tags(HTMLParser):
+    """Collect the tags of a page: each tag with its attributes, and the
+    text that sits inside a script or style element."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+        self.inside: str | None = None
+        self.inline: list[str] = []
+
+    def handle_starttag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
+        self.tags.append((tag, dict(attrs)))
+        if tag in ("script", "style"):
+            self.inside = tag
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self.inside:
+            self.inside = None
+
+    def handle_data(self, data: str) -> None:
+        if self.inside and data.strip():
+            self.inline.append(self.inside)
+
+
 def test_the_page_has_no_inline_script_or_style() -> None:
-    page = source("index.html")
-    for tag in re.findall(r"<script\b[^>]*>", page):
-        assert "src=" in tag
-    assert not re.search(r"<script[^>]*>(?!\s*</script>)", page)
-    assert "<style" not in page
-    assert not re.search(r"\sstyle=|\son[a-z]+=", page)
+    parsed = Tags()
+    parsed.feed(source("index.html"))
+    scripts = [attrs for tag, attrs in parsed.tags if tag == "script"]
+    assert scripts
+    assert all(attrs.get("src") for attrs in scripts)
+    assert parsed.inline == []
+    assert "style" not in [tag for tag, _ in parsed.tags]
+    for _, attrs in parsed.tags:
+        assert "style" not in attrs
+        assert not [name for name in attrs if name.startswith("on")]
 
 
 # No write control, no write call, nothing kept.
 
 
 def test_the_front_end_has_no_write_control() -> None:
-    page = source("index.html")
-    for tag in ("form", "input", "textarea", "select", "button", "iframe"):
-        assert f"<{tag}" not in page, tag
+    parsed = Tags()
+    parsed.feed(source("index.html"))
+    found = {tag for tag, _ in parsed.tags}
+    assert not found & {
+        "form",
+        "input",
+        "textarea",
+        "select",
+        "button",
+        "iframe",
+    }
     script = source("login.js")
     # The buttons are navigation (list rows); there is no submit or input.
     for word in ("'input'", "'textarea'", "'form'", "'select'", "submit"):
