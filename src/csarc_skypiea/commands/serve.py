@@ -1,7 +1,8 @@
 """The ``serve`` command: the read-only login service.
 
-Only the skeleton for now (see :mod:`csarc_skypiea.service`): ``/health``
-answers, every other path needs the identity headers of the gateway.
+See :mod:`csarc_skypiea.service`: ``/health`` answers; every other path needs
+the identity headers of the gateway and then answers from what the user may
+see (:mod:`csarc_skypiea.service_view`), within the limits.
 """
 
 import argparse
@@ -10,9 +11,11 @@ import contextlib
 from csarc_skypiea.commands.base import Command, Context
 from csarc_skypiea.commands.service_content import describe
 from csarc_skypiea.service import ServiceError, ServiceServer, settings
-from csarc_skypiea.service_audit import AuditLog
+from csarc_skypiea.service_audit import AuditError, AuditLog, iter_records
 from csarc_skypiea.service_content import ContentUpdater, WorkspaceUpdate
+from csarc_skypiea.service_limits import Limiter
 from csarc_skypiea.service_policy import roster_from_config
+from csarc_skypiea.service_view import Catalog
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -76,22 +79,32 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
     except ServiceError as error:
         ctx.err(f"ERROR: {error}")
         return 1
+    updater = content_updater(ctx)
     try:
         audit_path = ctx.config.service.audit_log
+        audit = AuditLog(audit_path) if audit_path is not None else None
+        limiter = Limiter(ctx.config.service.limits, log=audit)
+        if audit_path is not None:
+            limiter.seed(iter_records(audit_path))
         server = ServiceServer(
             checked,
-            AuditLog(audit_path) if audit_path is not None else None,
+            audit,
             roster_from_config(ctx.config)
             if ctx.config.service.roster is not None
             else None,
+            Catalog(ctx.mounted or ((ctx.workspace, ctx.notes),)),
+            limiter,
+            (lambda: updater.status().stale) if updater is not None else None,
         )
+    except AuditError as error:
+        ctx.err(f"ERROR: {error}")
+        return 1
     except OSError as error:
         ctx.err(
             f"ERROR: Cannot listen on '{checked.host}:{checked.port}': "
             f"{error.strerror}."
         )
         return 1
-    updater = content_updater(ctx)
     try:
         if updater is not None:
             updater.start()
@@ -119,7 +132,7 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
 
 COMMAND = Command(
     name="serve",
-    help="start the read-only login service (skeleton: /health only)",
+    help="start the read-only login service",
     configure=configure,
     run=run,
     serves_mounted=True,
