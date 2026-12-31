@@ -562,6 +562,77 @@ def test_an_empty_list_leaves_no_heading_and_no_word(tmp_path: Path) -> None:
 
 
 @needs_node
+def test_a_stored_file_gets_a_link_to_the_original_endpoint(
+    tmp_path: Path,
+) -> None:
+    hexa = "ab" * 32
+    seen = run_page(
+        tmp_path,
+        {"answers": {}},
+        """
+        const hexa = 'ab'.repeat(32);
+        const card = {
+          id: 'w:a', title: 'T',
+          versions: [{ id: 'v:a@x', label: 'x', type: 'x', files: [
+            { sha256: `sha256:${hexa}`, size: 10,
+              media_type: 'application/pdf' },
+            { sha256: `sha256:${hexa.toUpperCase()}`, size: 1 },
+            { sha256: 'sha256:zz', size: 1 },
+            { sha256: `../${hexa}`, size: 1 },
+          ] }],
+        };
+        const on = { originalPath: (h) => m.paths.original('team', h) };
+        const links = (nodes) => nodes.filter((n) => n).flatMap(all)
+          .filter((x) => x.tag === 'a');
+        const withLink = m.renderCard(doc, card, on);
+        const without = m.renderCard(doc, card, {});
+        return {
+          hrefs: links(withLink).map((x) => x.attrs),
+          texts: links(withLink).map(text),
+          page: withLink.map(text).join('|'),
+          none: links(without).length,
+        };
+        """,
+    )
+    assert [a["href"] for a in seen["hrefs"]] == [
+        f"/api/w/team/original/{hexa}"
+    ]
+    assert seen["hrefs"][0]["rel"] == "noopener noreferrer"
+    assert seen["hrefs"][0]["target"] == "_blank"
+    assert seen["texts"] == ["原文\uff08application/pdf\uff0c10 位元組\uff09"]
+    assert hexa not in seen["page"]
+    assert seen["none"] == 0
+
+
+@needs_node
+def test_a_privileged_screen_links_a_visible_original_and_never_names_it(
+    running: Running,
+    tmp_path: Path,
+) -> None:
+    data = answers(running, "admins")
+    card = data["/api/w/team/card/w:deep-2022"]
+    digest = card["versions"][0]["files"][0]["sha256"].removeprefix("sha256:")
+    seen = run_page(
+        tmp_path,
+        {"answers": data},
+        """
+        await m.start(doc, fetchFn);
+        const rows = all(ids.list).filter((x) => x.tag === 'button');
+        await rows.find((r) => text(r).includes('w:deep-2022'))
+          .listeners.click();
+        const anchors = all(ids.detail).filter((x) => x.tag === 'a');
+        return { hrefs: anchors.map((a) => a.attrs.href),
+                 shown: text(ids.detail), calls };
+        """,
+    )
+    assert seen["hrefs"] == [f"/api/w/team/original/{digest}"]
+    assert digest not in seen["shown"]
+    # Showing the link reads nothing: only a click of the member would.
+    assert all(c["method"] == "GET" for c in seen["calls"])
+    assert not any("/original/" in c["path"] for c in seen["calls"])
+
+
+@needs_node
 def test_every_path_the_page_builds_is_a_route_of_the_service(
     tmp_path: Path,
 ) -> None:
@@ -575,6 +646,7 @@ def test_every_path_the_page_builds_is_a_route_of_the_service(
           m.paths.cards(w), m.paths.notes(w), m.paths.islands(w),
           m.paths.card(w, 'w:open-2024'), m.paths.island(w, 'pub'),
           m.paths.note(w, 'notes/open.md'),
+          m.paths.original(w, 'ab'.repeat(32)),
         ];
         """,
     )
@@ -594,6 +666,7 @@ def test_every_path_the_page_builds_is_a_route_of_the_service(
             "card",
             "island",
             "note",
+            "original",
         ]
     )
 

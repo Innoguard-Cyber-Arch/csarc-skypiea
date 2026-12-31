@@ -20,6 +20,8 @@ export const TEXT = {
   cards: '文獻',
   notes: '筆記',
   versions: '版本',
+  original: '原文',
+  bytes: '位元組',
   citedBy: '被這些筆記引用',
   claims: '主張',
   sources: '引用的來源',
@@ -73,6 +75,7 @@ export const paths = {
   notes: (w) => `/api/w/${segment(w)}/notes`,
   islands: (w) => `/api/w/${segment(w)}/islands`,
   card: (w, id) => `/api/w/${segment(w)}/card/${segment(id)}`,
+  original: (w, hex) => `/api/w/${segment(w)}/original/${hex}`,
   island: (w, code) => `/api/w/${segment(w)}/island/${segment(code)}`,
   // A note path has folders; each part is one encoded segment.
   note: (w, path) => `/api/w/${segment(w)}/note/${String(path).split('/').map(segment).join('/')}`,
@@ -147,11 +150,34 @@ function line(doc, text) {
   return el(doc, 'p', { text });
 }
 
+// The server names a file by "sha256:<64 hex digits>"; the original path takes
+// the bare digits. Anything else is not a link.
+const DIGEST = /^(?:sha256:)?([0-9a-f]{64})$/;
+
+// One link per stored file of a version. The text names the kind and the size,
+// never the digest; the link opens in a new tab and sends no referrer.
+function originalLinks(doc, version, on) {
+  if (!on.originalPath) return [];
+  const links = [];
+  for (const file of version.files ?? []) {
+    const found = DIGEST.exec(String(file.sha256 ?? ''));
+    if (!found) continue;
+    const label = [file.media_type, file.size === undefined ? '' : `${file.size} ${TEXT.bytes}`]
+      .filter((p) => p !== '' && p !== undefined && p !== null)
+      .join('，');
+    links.push(el(doc, 'a', {
+      text: label ? `${TEXT.original}（${label}）` : TEXT.original,
+      attrs: { href: on.originalPath(found[1]), target: '_blank', rel: 'noopener noreferrer' },
+    }));
+  }
+  return links;
+}
+
 export function renderCard(doc, card, on) {
   const authors = (card.authors ?? []).join(', ');
   const versions = (card.versions ?? []).map((v) => el(doc, 'li', {
     text: [v.id, v.label, v.type].filter((p) => p).join('　'),
-  }));
+  }, originalLinks(doc, v, on).flatMap((link) => [doc.createTextNode('　'), link])));
   const cited = (card.cited_by ?? []).map((c) => row(doc, c.path, () => on.note(c.path)));
   return [
     el(doc, 'h2', { text: card.id }),
@@ -209,6 +235,7 @@ export async function start(doc, fetchFn) {
   let workspace = null;
   const on = {
     card: (id) => show(paths.card(workspace, id), (c) => renderCard(doc, c, on)),
+    originalPath: (hex) => paths.original(workspace, hex),
     island: (code) => show(paths.island(workspace, code), (i) => renderIsland(doc, i, on)),
     note: (path) => show(paths.note(workspace, path), (n) => renderNote(doc, n)),
   };
