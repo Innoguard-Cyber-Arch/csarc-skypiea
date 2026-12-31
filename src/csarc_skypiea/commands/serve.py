@@ -2,11 +2,15 @@
 
 See :mod:`csarc_skypiea.service`: ``/health`` answers; every other path needs
 the identity headers of the gateway and then answers from what the user may
-see (:mod:`csarc_skypiea.service_view`), within the limits.
+see (:mod:`csarc_skypiea.service_view`), within the limits. An original
+file is provided from the stores of the workspace, through a short-lived link
+or read by the service (:mod:`csarc_skypiea.service_original`); the service
+holds only the references to its read-only keys, never a key.
 """
 
 import argparse
 import contextlib
+from collections.abc import Callable
 
 from csarc_skypiea.commands.base import Command, Context
 from csarc_skypiea.commands.service_content import describe
@@ -14,8 +18,10 @@ from csarc_skypiea.service import ServiceError, ServiceServer, settings
 from csarc_skypiea.service_audit import AuditError, AuditLog, iter_records
 from csarc_skypiea.service_content import ContentUpdater, WorkspaceUpdate
 from csarc_skypiea.service_limits import Limiter
+from csarc_skypiea.service_original import Stores
 from csarc_skypiea.service_policy import roster_from_config
 from csarc_skypiea.service_view import Catalog
+from csarc_skypiea.store import ContentStore, StoreUnavailableError, open_store
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -67,6 +73,27 @@ def content_updater(ctx: Context) -> ContentUpdater | None:
     )
 
 
+def store_opener(ctx: Context) -> Callable[[str], list[ContentStore]]:
+    """Return how the service opens the stores of a served workspace.
+
+    A store that cannot be opened (a missing key) is left out; the service
+    answers 503 only when no store of the workspace can be opened.
+    """
+    mounted = {w.name: w for w, _ in ctx.mounted} or {
+        ctx.workspace.name: ctx.workspace
+    }
+
+    def opener(name: str) -> list[ContentStore]:
+        workspace = mounted[name]
+        opened: list[ContentStore] = []
+        for config in ctx.config.stores_for(workspace):
+            with contextlib.suppress(StoreUnavailableError):
+                opened.append(open_store(config, workspace))
+        return opened
+
+    return opener
+
+
 def run(ctx: Context, args: argparse.Namespace) -> int:
     """Start the service and serve until the operator stops it."""
     try:
@@ -95,6 +122,7 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
             Catalog(ctx.mounted or ((ctx.workspace, ctx.notes),)),
             limiter,
             (lambda: updater.status().stale) if updater is not None else None,
+            Stores(store_opener(ctx)),
         )
     except AuditError as error:
         ctx.err(f"ERROR: {error}")
