@@ -519,6 +519,9 @@ roster = "~/path/to/roster.toml"
 audit_log = "~/path/to/audit.jsonl"
 content_branch = "main"
 content_interval = 300
+
+[service.limits]
+original_daily = 100
 ```
 
 ```bash
@@ -586,6 +589,34 @@ csarc-skypiea service-content update
 - 過期的定義：還沒檢查過、上次檢查有失敗、或超過 3 個間隔沒有成功，都算「內容過期」。舊內容照常提供，成功一次就解除。狀態在 `ContentUpdater.status()`；顯示給使用者是 S4 與 S10 的事。
 - 快轉不是原子替換：更新當下端點可能讀到新舊混合的檔案；每次讀檔仍都過 `visible`，不會因此多給內容。
 
+
+### 頻率與每日上限（S8）
+
+登入後服務的端點（S4、S7）每提出一個請求，先呼叫 `service_limits.Limiter.admit`；超過上限就丟出帶狀態碼與等待秒數的錯誤，端點回 429（過大 413、串流太久 408）並帶 `Retry-After`。這一步還沒有端點可接，所以現在只有設定與檢查指令。威脅模型 T3（帳號被盜後大量下載）與 T12（大量請求）。
+
+```toml
+[service.limits]
+user_per_minute = 120       # 每位使用者每分鐘的請求數
+global_per_minute = 1200    # 所有使用者每分鐘的請求數
+user_concurrent = 6         # 每位使用者同時進行的請求數
+global_concurrent = 64      # 所有使用者同時進行的請求數
+max_bytes = 104857600       # 一個回應最多的位元組數（100 MiB）
+stream_seconds = 300        # 一個回應最多送多久
+original_daily = 100        # 每位使用者 24 小時內最多取得幾份原文
+```
+
+```bash
+csarc-skypiea service-limits show
+```
+
+- 上面是預設值，是保守的起始值，不是用量分析的結果；每個數字都可以改，超出範圍（零、負數、不是整數、超過上界）或使用者上限高於全域上限，設定檔會被拒絕並指出是哪一項。用真實的使用量調整它們。
+- 只有「使用者名稱」是鍵，不依賴閘道選型；一位使用者超過上限不影響別人。被拒絕的請求不消耗任何額度，所以一個狂打請求的人用不掉全域的額度。
+- 頻率是每分鐘的額度，一次最多連續用掉四分之一分鐘的量（預設每人 30 個），之後按穩定的速度回復。
+- 每日上限是滾動的 24 小時，不是日曆日，也不會因為服務重啟而歸零：啟動時從稽核鏈讀回最近 24 小時已提供的原文。稽核檔有一行讀不懂就報錯，不會當成沒有用量。
+- 超過上限的請求寫一筆稽核（結果 `refused`，原因 `user-rate`、`global-rate`、`user-busy`、`global-busy`、`daily-limit`、`too-large`、`too-slow` 之一）；同一位使用者同一個原因每分鐘最多寫一筆，被擋的洪水不會寫滿稽核檔。稽核寫不進去時，請求照樣被拒絕。
+- 回給用戶端的訊息不含別人的名字，也不含數字。
+- `service-limits show` 印出生效的上限；設了 `audit_log` 時，另外列出每位使用者最近 24 小時取得的原文數與剩餘額度。它只讀，不寫任何東西。
+- 還沒做：Range 讀取的限制（S7 才有原文端點），以及依真實使用量調整數字。
 
 ## 本機 GUI
 
