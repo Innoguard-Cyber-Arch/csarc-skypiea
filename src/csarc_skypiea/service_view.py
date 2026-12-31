@@ -416,6 +416,11 @@ def _in(
     return None if opened is None else make(opened)
 
 
+def _me(scope: Scope) -> dict[str, Any]:
+    """Return who the user is and the roles the roster gives them."""
+    return {"user": scope.user.name, "roles": list(scope.user.roles)}
+
+
 def _workspaces(scope: Scope) -> dict[str, Any]:
     return {
         "workspaces": [
@@ -476,6 +481,7 @@ def _island(scope: Scope, workspace: str, code: str) -> dict[str, Any] | None:
 
 _W = r"/api/w/([^/]+)"
 ROUTES: tuple[Route, ...] = (
+    Route("me", re.compile(r"/api/me"), _me),
     Route("workspaces", re.compile(r"/api/workspaces"), _workspaces),
     Route("layout", re.compile(_W + r"/layout"), _layout),
     Route("cards", re.compile(_W + r"/cards"), _cards),

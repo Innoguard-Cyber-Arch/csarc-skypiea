@@ -41,6 +41,7 @@ from csarc_skypiea.service_audit import (
     Entry,
 )
 from csarc_skypiea.service_limits import KIND_READ, Limiter, LimitError, Permit
+from csarc_skypiea.service_page import POLICY, Page, page
 from csarc_skypiea.service_policy import Roster, RosterError, User
 from csarc_skypiea.service_view import Catalog, CatalogError, Route, find
 
@@ -246,6 +247,10 @@ class ServiceHandler(BaseHTTPRequestHandler):
                 "roster-unreadable", email, send_body, unavailable=True
             )
             return
+        shown = page(path)
+        if shown is not None:
+            self._serve_page(shown, self.user, send_body)
+            return
         catalog = self._service.catalog
         found_route = find(path) if catalog is not None else None
         if catalog is None or found_route is None:
@@ -256,6 +261,31 @@ class ServiceHandler(BaseHTTPRequestHandler):
     def _not_found(self, send_body: bool) -> None:
         """Send the one 404 answer: hidden, missing and unknown look alike."""
         self._send(HTTPStatus.NOT_FOUND, {"error": "No such path."}, send_body)
+
+    def _serve_page(self, shown: Page, user: User, send_body: bool) -> None:
+        """Send one file of the front end, within the limits."""
+        limiter = self._service.limiter
+        permit: Permit | None = None
+        try:
+            if limiter is not None:
+                permit = limiter.admit(user.name, KIND_READ)
+        except LimitError as error:
+            self._limited(error, send_body)
+            return
+        try:
+            self._send_data(
+                HTTPStatus.OK,
+                shown.body,
+                send_body,
+                {
+                    "Content-Security-Policy": POLICY,
+                    "Referrer-Policy": "no-referrer",
+                },
+                media_type=shown.media_type,
+            )
+        finally:
+            if permit is not None:
+                permit.release()
 
     def _serve(
         self,
@@ -378,9 +408,11 @@ class ServiceHandler(BaseHTTPRequestHandler):
         data: bytes,
         send_body: bool,
         headers: dict[str, str] | None = None,
+        *,
+        media_type: str = "application/json",
     ) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", media_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")

@@ -209,4 +209,8 @@ export async function start(doc, fetchFn) {
   }
 }
 
-if (typeof document !== 'undefined') start(document, (path) => fetch(path));
+// The login front end (gui/login) imports this file for its helpers; it
+// marks its page, and then this file does not start the demo.
+if (typeof document !== 'undefined' && document.documentElement?.dataset?.page !== 'login') {
+  start(document, (path) => fetch(path));
+}
