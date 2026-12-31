@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant" data-page="login">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>csarc-skypiea</title>
+<link rel="stylesheet" href="/static/public.css">
+<link rel="stylesheet" href="/static/login.css">
+<script type="module" src="/static/login.js"></script>
+</head>
+<body>
+<header class="bar">
+  <h1>csarc-skypiea</h1>
+  <span class="mark">唯讀</span>
+  <span id="who"></span>
+  <span id="workspaces"></span>
+</header>
+<p id="stale" class="stale" role="status" hidden></p>
+<p id="error" role="alert" hidden></p>
+<div class="app">
+  <nav id="list" aria-label="島、文獻與筆記"></nav>
+  <main><div id="map" aria-label="島的地圖"></div></main>
+  <aside id="detail" aria-live="polite"></aside>
+</div>
+</body>
+</html>

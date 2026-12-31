@@ -200,7 +200,7 @@ class Running:
 
 def start(
     roster: Roster,
-    catalog: Catalog,
+    catalog: Catalog | None,
     *,
     limiter: Limiter | None = None,
     stale: Callable[[], bool] | None = None,
@@ -532,6 +532,7 @@ def test_the_workspace_list_holds_only_workspaces_with_a_grant(
 # Every route goes through the one filter.
 
 SAMPLE = {
+    "me": "/api/me",
     "workspaces": "/api/workspaces",
     "layout": "/api/w/team/layout",
     "cards": "/api/w/team/cards",
@@ -577,8 +578,8 @@ def test_every_route_asks_visible_and_shows_nothing_when_it_says_no(
     route, parts = found
     document = route.answer(catalog.scope(user), *parts)
     assert asked, "the route did not ask visible"
-    if name == "workspaces":
-        # The grant itself is not an item; the lists are still filtered.
+    if name in ("workspaces", "me"):
+        # The grant and the name are not items; the lists are filtered.
         return
     if name in ("cards", "notes", "islands", "layout"):
         assert document is not None
@@ -624,7 +625,7 @@ def test_the_answer_says_whether_the_content_may_be_old(
 def test_a_server_without_a_catalog_has_no_content_routes(
     roster: Roster,
 ) -> None:
-    for running in start(roster, None):  # ty: ignore[invalid-argument-type]
+    for running in start(roster, None):
         assert running.get("/api/w/team/cards").status == 404
 
 

@@ -29,7 +29,7 @@
 | S7 | 原文提供與短期連結（[#244](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/244)；服務不支援串流時的 Range，稽核鏈沒有到期欄位，見 README〈原文端點（S7）〉）：服務持有唯讀金鑰；先寫稽核，再提供原文；支援短期連結的 store 發連結，其餘串流 | 連結有效期、單一物件、只允許 GET；稽核先於連結；回應與日誌不含金鑰、bucket 名稱、完整連結；識別只收 64 位十六進位雜湊；讀回後重算雜湊 | S3、S4、S6，且 D3 | T8、T9、T11、T13 |
 | S8 | 頻率與用量上限（[#237](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/237)）：每人與全域的頻率、並行、大小與每日原文取得量；超過回 429 並留稽核 | 上限數字可設定；超過的行為與稽核有測試 | S7，且 D4 | T3、T12 |
 | S9 | 部署準備（本 repo 這一側，[#241](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/241) 做了不依賴 S2 與 S7 的部分，見 [部署文件](deployment/login-service.md)）：祕密與金鑰的存放要求、日誌不含連結與權杖、健康檢查、cookie 設定、部署文件；實際的主機與閘道不在本 repo | 日誌掃描測試；部署文件列出需要的設定與事後處置；cookie 屬性有測試 | S7 | T9、T15 |
-| S10 | 登入模式的唯讀前端：重用公開 demo 的前端，加上登入狀態與「內容過期」提示，沒有任何寫入按鈕 | 瀏覽器實際檢查；CSP 與本機 GUI 同等嚴格；沒有寫入端點可呼叫 | S4 | T6、T15 |
+| S10 | 登入模式的唯讀前端（[#245](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/245)）：重用公開 demo 的前端的建立函式與樣式，加上登入狀態與「內容過期」提示，沒有任何寫入按鈕；服務自己在 `/` 送出頁面 | 瀏覽器實際檢查；CSP 與本機 GUI 同等嚴格；沒有寫入端點可呼叫 | S4 | T6、T15 |
 
 順序：先做 S1；之後 S2、S3、S5、S6 可以平行；S4 要等 S2 和 S3；S7 要等 S4 和 S6；再依序 S8、S9；S10 在 S4 之後隨時可做。最長的接續路徑是 S1 → S2 或 S3 → S4 → S7 → S8 → S9，共 6 張，每張 `feat` PR 都要擁有者對 exact head 授權。
 
