@@ -25,6 +25,7 @@ from csarc_skypiea.service import (
     peer_is_loopback,
 )
 from csarc_skypiea.service_audit import AuditLog, verify
+from csarc_skypiea.service_limits import Limiter, LimitError, Limits
 from csarc_skypiea.service_policy import (
     FileRoster,
     Item,
@@ -364,3 +365,16 @@ def test_a_refusal_is_still_a_401_when_the_audit_cannot_be_written(
 def test_the_headers_are_read_as_a_mapping_of_one_each() -> None:
     sent: Mapping[str, str] = {"X-CSARC-Email": EMAIL, "X-CSARC-Role": "users"}
     assert identify("127.0.0.1", headers(*sent.items())) == (EMAIL, "users")
+
+
+def test_limits_key_on_the_identified_user(tmp_path: Path) -> None:
+    limiter = Limiter(Limits(user_per_minute=1), log=AuditLog(tmp_path / "a"))
+    found = identify("127.0.0.1", headers(*GOOD))
+    assert not isinstance(found, Refusal)
+    who = found[0]
+    with limiter.admit(who):
+        pass
+    with pytest.raises(LimitError):
+        limiter.admit(who)
+    with limiter.admit("other@example.test"):
+        pass

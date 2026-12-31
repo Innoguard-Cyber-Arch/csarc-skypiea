@@ -54,6 +54,7 @@
 | 架構圖 | `docs/assets/architecture-workspaces-and-repos.png`；`.svg` 是原始檔，改圖時改 SVG 再匯出 PNG |
 | bibliopolis-open 選型研究 | `docs/bibliopolis-open-review.md` |
 | 登入後唯讀服務的拆分、決定項與 Milestone 提案 | `docs/hosted-service-plan.md`；威脅模型在 `docs/threat-models/hosted-service.md` |
+| 把登入後服務放到主機上：設定、祕密、日誌、定期工作與事後處置 | `docs/deployment/login-service.md` |
 | Delivery Milestone 格式 | `.csarc/docs/milestone-description.md` |
 | 文件治理 | `.csarc/docs/documentation-policy.md` |
 

@@ -27,7 +27,7 @@ import os
 import re
 import stat
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -428,6 +428,43 @@ def _line_problem(raw: bytes, last: Record | None, number: int) -> Record | str:
     if record.prev != expected_prev:
         return f"{where}: it does not follow the record before it"
     return record
+
+
+def iter_records(path: Path) -> Iterator[Record]:
+    """Yield the records of the file in order, for counting.
+
+    A file that does not exist has no records. The links between records
+    are not checked here; :func:`verify` does that. A line that is not a
+    record, or a file that ends in a partial record, is an error, so a
+    damaged file never gives a smaller count than the real one.
+
+    Raises:
+        AuditError: The file cannot be read or holds a line that is not a
+            record.
+    """
+    try:
+        handle = path.open("rb")
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise AuditError(
+            f"Cannot read the audit log '{path}': {error.strerror}."
+        ) from error
+    with handle:
+        number = 0
+        while raw := handle.readline(MAX_LINE + 2):
+            number += 1
+            parsed = (
+                _parse(raw[:-1])
+                if raw.endswith(b"\n")
+                else "the line is partial or too long"
+            )
+            if isinstance(parsed, str):
+                raise AuditError(
+                    f"Line {number} of the audit log '{path}' is not a "
+                    f"record: {parsed}."
+                )
+            yield parsed
 
 
 def latest(path: Path) -> Record:

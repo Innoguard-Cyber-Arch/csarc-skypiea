@@ -22,6 +22,7 @@ from csarc_skypiea.service_content import (
     check_branch,
     check_interval,
 )
+from csarc_skypiea.service_limits import Limits, check_limits
 
 CONFIG_ENV = "CSARC_SKYPIEA_CONFIG"
 DEFAULT_CONFIG_PATH = "~/.config/csarc-skypiea/config.toml"
@@ -118,6 +119,8 @@ class ServiceConfig:
             follows; only that branch is fetched.
         content_interval: Seconds between content updates, 60 to 86400.
             ``None`` means ``serve`` does not update content by itself.
+        limits: How much one user and all users may take; the cautious
+            defaults when ``[service.limits]`` is not set.
     """
 
     listen: str = DEFAULT_SERVICE_LISTEN
@@ -127,6 +130,7 @@ class ServiceConfig:
     audit_log: Path | None = None
     content_branch: str = DEFAULT_CONTENT_BRANCH
     content_interval: int | None = None
+    limits: Limits = field(default_factory=Limits)
 
 
 @dataclass(frozen=True)
@@ -481,6 +485,7 @@ class _Validator:
                 "audit_log",
                 "content_branch",
                 "content_interval",
+                "limits",
             ),
         )
         listen = DEFAULT_SERVICE_LISTEN
@@ -501,8 +506,9 @@ class _Validator:
         roster = self.service_path(raw, "roster")
         audit = self.service_path(raw, "audit_log")
         branch, interval = self.service_content(raw)
+        limits = self.service_limits(raw)
         return ServiceConfig(
-            listen, port, identity, roster, audit, branch, interval
+            listen, port, identity, roster, audit, branch, interval, limits
         )
 
     def service_identity(self, raw: Mapping[str, Any]) -> str | None:
@@ -515,6 +521,15 @@ class _Validator:
             )
             return None
         return text or None
+
+    def service_limits(self, raw: Mapping[str, Any]) -> Limits:
+        if "limits" not in raw:
+            return Limits()
+        table = self.table(raw["limits"], "service.limits")
+        limits, problems = check_limits(table)
+        for name, message in problems:
+            self.add(f"service.limits.{name}", message)
+        return limits
 
     def service_content(self, raw: Mapping[str, Any]) -> tuple[str, int | None]:
         branch = DEFAULT_CONTENT_BRANCH
