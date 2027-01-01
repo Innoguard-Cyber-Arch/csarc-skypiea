@@ -3,7 +3,7 @@
 - **狀態：**Proposed
 - **日期：**2027-01-01
 - **來源 Issue：**[Issue #217](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/217)
-- **實作 PR：**PR_LINK（只有文件；workflow、權限與程式要另開 Issue）
+- **實作 PR：**[PR #254](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/254)（只有文件；workflow、權限與程式要另開 Issue）
 - **關係：**接續 [hosted-service-and-public-demo](hosted-service-and-public-demo.md) 決定 3、4（公開層的內容規則與匯出指令），回答它 Unresolved 1 裡「公開 demo」的部分。威脅模型：[threat-models/publish-public-demo](../threat-models/publish-public-demo.md)。
 
 ## 問題與限制
