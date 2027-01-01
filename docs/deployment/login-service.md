@@ -33,6 +33,7 @@
 | 設定 | 必要 | 說明 |
 | --- | --- | --- |
 | `[service] listen`、`port` | 否 | 預設 `127.0.0.1`、`8080`。閘道在同一台主機時維持預設 |
+| `[service] hosts` | 閘道送的 `Host` 不是回環名稱時必要 | 服務只回應列在這裡的 `Host` 值（要含 port，預設 port 除外）；其他回 421 並留稽核，`/health` 也一樣。沒設時只回應 `127.0.0.1`、`localhost`、`[::1]` 與監聽位址加監聽的 port |
 | `[service] roster` | 是 | 名冊檔路徑，只用其中的 `[roles.<角色>]`（每個角色在各工作區的等級上限，只能等於或低於組織預設：`admins` 到 `secret`、`developers` 到 `private`、`testers` 與 `users` 到 `public`；放寬時整份名冊拒絕；`personal` 任何人都看不到）；服務沒有人員名冊。沒有設定時沒有人看得到任何東西（預設拒絕）；讀不到時一律拒絕 |
 | `[service] audit_log` | 是 | 稽核鏈檔路徑。沒有設定時，服務不提供任何原文 |
 | `[service] content_branch`、`content_interval` | 建議 | 內容只追這一個分支；間隔 60 到 86400 秒，建議 300。沒設就不自動更新 |
