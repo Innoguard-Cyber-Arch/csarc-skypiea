@@ -84,8 +84,10 @@ ARGV_BY_COMMAND = {
 # test_service_audit.py checks it, and 'service-content' needs a git
 # checkout; test_service_content.py checks it, and 'service-limits' only
 # prints configured numbers; test_service_limits.py checks it. 'text' needs
-# an extracted card; its workspace line is checked below.
+# an extracted card; its workspace line is checked below. 'demo' needs a git
+# checkout with a remote; test_public_demo.py checks it.
 SERVING_COMMANDS = {
+    "demo",
     "gui",
     "serve",
     "service-audit",
@@ -624,6 +626,7 @@ READING = [
     ["text", "w:x", "1"],
     ["layout"],
     ["export-public", "--dry-run"],
+    ["demo", "preview", "--out", "x"],
     ["topics"],
     ["gui"],
     ["serve"],

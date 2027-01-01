@@ -23,7 +23,7 @@
 1. **發布位置：一個只提供靜態檔的小型 Cloudflare Worker。**它只提供靜態檔，沒有任何 binding 與祕密，和其他任何網站分開，一個 Worker 只放這個 demo。要不要放一小段 Worker 程式由部署端決定。帳號、名稱、網址與設定檔屬於部署，在本 repo 之外管理。版本預覽網址（Version URLs，`preview_urls`）必須關閉。
 2. **發布的單位是私有內容 repo 裡一個不可變的 GitHub release。**
    - 非 prerelease、啟用不可變（immutable）並帶 release attestation。
-   - 只有一個 tar 資產：`export-public` 寫出的靜態檔，加上 `manifest.json`（`schema_version`，以及 `static_assets`：每個路徑到 sha256）。`manifest.json` 由打包步驟從匯出清單產生（實作 Issue 新增，尚未存在）。
+   - 只有一個 tar 資產：`export-public` 寫出的靜態檔，加上 `manifest.json`（`schema_version`，以及 `static_assets`：每個路徑到 sha256）。`manifest.json` 由打包步驟（`demo pack`）從匯出清單產生。
    - 部署端用三個值指定版本：tag、tar 的 SHA-256、repository id。
    - release 說明另記內容 commit SHA、工具的完整 commit SHA、匯出日期與 `export-manifest.json` 的 SHA-256。
    - 這個 release 只能建在私有的內容 repo，絕不建在本公開 repo。release 資產不進 git 歷史。
@@ -33,10 +33,10 @@
    - 擁有者看過 `preview` 並授權後，把那份匯出打包成決定 2 的 release。
    - `publish`：指定 tag、tar 的 SHA-256 與 repository id，下載、驗證並套用。發布前要另外再問擁有者一次。
 4. **只發布 `export-public` 的輸出。**公開的靜態檔只有 `export-public` 寫出的檔案，打包與套用都不加檔、不改檔；`manifest.json` 只用來驗證，部署設定放在資料夾外面。
-5. **套用前重跑邊界檢查。**`export-public` 寫完會自己檢查一次。`publish` 在上傳前再跑一次獨立檢查（實作 Issue 新增的指令，尚未存在）：
+5. **套用前重跑邊界檢查。**`export-public` 寫完會自己檢查一次。`publish` 在上傳前再跑一次獨立檢查（也可以單獨執行 `demo check`）：
    - repository id 是內容 repo；release 是指定的 tag、不是 prerelease、不可變且 attestation 驗證通過；tar 的 SHA-256 等於指定的值；
    - tar 裡的每個檔案都列在 `manifest.json` 且雜湊相符，沒有清單外的檔案、連結、隱藏檔或跑出資料夾的路徑；
-   - 用 release 紀錄的內容 commit 重新跑公開邊界檢查（被拒絕項目的 ID 與標題、本機路徑）與前端唯讀檢查；
+   - 用 release 紀錄的內容 commit 重新跑公開邊界檢查（被拒絕項目的 ID 與標題、本機路徑）與前端唯讀檢查，並重新匯出，和 tar 裡的檔案逐位元組相同；
    - 那個內容 commit 仍是遠端預設分支最新的 commit，舊版本不能把撤掉的內容放回去；
    - 至少有一座放行的公開島。沒有就拒絕並說明原因，不發布空頁面。
 6. **失敗就不發布。**任何檢查失敗、讀不到遠端或中途取消，就不上傳，網站維持原狀。沒有略過檢查的參數。
