@@ -707,7 +707,7 @@ csarc-skypiea --notes path/to/notes gui --port 8765 --no-browser
 2. 看過匯出的內容後，`demo pack --export <那個資料夾> --out <檔名>.tar --notes-file <檔名> --tool-commit <工具的完整 commit SHA>`：從匯出清單產生 `manifest.json`，打包成 tar，印出 tar 的 SHA-256。`--notes-file` 寫出的四行要原樣放進 release 說明。
 3. 擁有者授權後，自己在私有內容 repo 建立不可變的 release，只放這一個 tar。
 4. `demo check --tag <tag> --sha256 <tar 的 SHA-256> --repository-id <內容 repo 的 ID>`：只檢查，不發布。
-5. `demo publish` 加同樣三個值與 `--apply <你的部署程式>`：重跑同樣的檢查，要你在終端機輸入 tag，再執行部署程式，唯一的參數是驗證過的靜態檔資料夾。部署設定與 token 由那個程式處理，放在本 repo 之外。套用後確認沒有登入時打不開首頁與 `data/` 檔。
+5. `demo publish` 加同樣三個值與 `--apply <你的部署程式>`：重跑同樣的檢查，要你在終端機輸入 tag，再執行部署程式，唯一的參數是驗證過的靜態檔資料夾。部署設定與 token 由那個程式處理，放在本 repo 之外。套用後確認沒有登入時打不開首頁與 `data/` 檔。用 `python3 scripts/demo_login_check.py` 檢查：位址設在 `CSARC_DEMO_URL`，`demo preview` 的匯出資料夾設在 `CSARC_DEMO_EXPORT`；它不帶任何憑證要求首頁與每個 `data/` 檔，結束碼 0 才算通過。
 
 任何檢查失敗都不會執行部署程式，沒有略過檢查的參數。需要已登入的 `gh`；內容 repo 的 `origin` 要指向 github.com。commit 裡有連結或 submodule 時拒絕。
 
