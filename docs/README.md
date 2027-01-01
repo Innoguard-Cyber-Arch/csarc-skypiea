@@ -56,6 +56,7 @@
 | bibliopolis-open 選型研究 | `docs/bibliopolis-open-review.md` |
 | 登入後唯讀服務的拆分、決定項與 Milestone 提案 | `docs/hosted-service-plan.md`；威脅模型在 `docs/threat-models/hosted-service.md` |
 | 把登入後服務放到主機上：設定、祕密、日誌、定期工作與事後處置 | `docs/deployment/login-service.md` |
+| 登入後服務上線前的端到端驗收清單與腳本 | `docs/deployment/acceptance.md`；`scripts/acceptance_check.py` |
 | Delivery Milestone 格式 | `.csarc/docs/milestone-description.md` |
 | 文件治理 | `.csarc/docs/documentation-policy.md` |
 
