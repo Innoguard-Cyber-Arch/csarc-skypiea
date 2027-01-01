@@ -19,5 +19,11 @@ if [[ ! -x "$root/scripts/ci" || -d "$root/scripts/ci" ]]; then
   echo "NOTICE: scripts/ci is missing or not executable, so no local check ran. Add the repository's own check there." >&2
   exit 0
 fi
+# Git runs a hook with its own repository in GIT_DIR and related variables.
+# Left set, they make every git command in scripts/ci (a test that builds a
+# throwaway repository, for example) act on the repository being pushed.
+while IFS= read -r variable; do
+  unset "$variable"
+done < <(git rev-parse --local-env-vars)
 cd "$root"
 CI=true ./scripts/ci

@@ -14,6 +14,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from csarc_skypiea.service_content import (
+    DEFAULT_BRANCH as DEFAULT_CONTENT_BRANCH,
+)
+from csarc_skypiea.service_content import (
+    ContentError,
+    check_branch,
+    check_interval,
+)
+from csarc_skypiea.service_limits import Limits, check_limits
+
 CONFIG_ENV = "CSARC_SKYPIEA_CONFIG"
 DEFAULT_CONFIG_PATH = "~/.config/csarc-skypiea/config.toml"
 STORE_KINDS = ("local", "s3")
@@ -26,6 +36,10 @@ TLP_LABELS = (
     "TLP:RED",
 )
 DEFAULT_CACHE_PATH = "~/.cache/csarc-skypiea"
+DEFAULT_SERVICE_LISTEN = "127.0.0.1"
+SERVICE_IDENTITY_HEADERS = "trusted-headers"
+DEFAULT_SERVICE_PORT = 8080
+MAX_PORT = 65535
 DEFAULT_CACHE_BYTES = 5 * 1024**3
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 # A level name; it cannot hold a path, a setting, or a credential reference.
@@ -82,6 +96,41 @@ class CacheConfig:
         default_factory=lambda: Path(DEFAULT_CACHE_PATH).expanduser()
     )
     max_bytes: int = DEFAULT_CACHE_BYTES
+
+
+@dataclass(frozen=True)
+class ServiceConfig:
+    """The read-only login service started by ``serve``.
+
+    Attributes:
+        listen: The address to listen on. Only a loopback address by
+            default; any other address needs an explicit flag on ``serve``.
+        port: The port to listen on.
+        identity: How the service learns who asks. Only ``trusted-headers``
+            exists: the gateway on this machine sends the verified email and
+            role in headers. ``None`` while it is not set; the service does
+            not start without it.
+        roster: The file with the users, their roles and the ceiling each
+            role grants per workspace. ``None`` while it is not set; a user
+            then sees nothing.
+        audit_log: The append-only file of the audit chain. ``None`` while
+            it is not set; the service then provides no original.
+        content_branch: The branch of the content repository the service
+            follows; only that branch is fetched.
+        content_interval: Seconds between content updates, 60 to 86400.
+            ``None`` means ``serve`` does not update content by itself.
+        limits: How much one user and all users may take; the cautious
+            defaults when ``[service.limits]`` is not set.
+    """
+
+    listen: str = DEFAULT_SERVICE_LISTEN
+    port: int = DEFAULT_SERVICE_PORT
+    identity: str | None = None
+    roster: Path | None = None
+    audit_log: Path | None = None
+    content_branch: str = DEFAULT_CONTENT_BRANCH
+    content_interval: int | None = None
+    limits: Limits = field(default_factory=Limits)
 
 
 @dataclass(frozen=True)
@@ -162,6 +211,7 @@ class Config:
     policies: Mapping[str, WorkspacePolicy]
     cache: CacheConfig = field(default_factory=CacheConfig)
     default_workspaces: tuple[str, ...] = ()
+    service: ServiceConfig = field(default_factory=ServiceConfig)
 
     def select_workspaces(
         self, requested: Sequence[str] | None = None
@@ -341,9 +391,11 @@ class _Validator:
                 "stores",
                 "policy",
                 "cache",
+                "service",
             ),
         )
         cache = self.cache(self.table(data.get("cache", {}), "cache"))
+        service = self.service(self.table(data.get("service", {}), "service"))
         stores = self.stores(self.table(data.get("stores", {}), "stores"))
         workspaces = self.workspaces(
             self.table(data.get("workspaces", {}), "workspaces"), stores
@@ -386,6 +438,7 @@ class _Validator:
             policies,
             cache,
             defaults,
+            service,
         )
 
     def workspace_listed(
@@ -419,6 +472,92 @@ class _Validator:
             else:
                 self.add("cache.max_bytes", "must be a positive integer")
         return result
+
+    def service(self, raw: Mapping[str, Any]) -> ServiceConfig:
+        self.known(
+            raw,
+            "service",
+            (
+                "listen",
+                "port",
+                "identity",
+                "roster",
+                "audit_log",
+                "content_branch",
+                "content_interval",
+                "limits",
+            ),
+        )
+        listen = DEFAULT_SERVICE_LISTEN
+        port = DEFAULT_SERVICE_PORT
+        if "listen" in raw:
+            listen = self.string(raw["listen"], "service.listen") or listen
+        if "port" in raw:
+            value = raw["port"]
+            if (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and 1 <= value <= MAX_PORT
+            ):
+                port = value
+            else:
+                self.add("service.port", f"must be a port from 1 to {MAX_PORT}")
+        identity = self.service_identity(raw)
+        roster = self.service_path(raw, "roster")
+        audit = self.service_path(raw, "audit_log")
+        branch, interval = self.service_content(raw)
+        limits = self.service_limits(raw)
+        return ServiceConfig(
+            listen, port, identity, roster, audit, branch, interval, limits
+        )
+
+    def service_identity(self, raw: Mapping[str, Any]) -> str | None:
+        if "identity" not in raw:
+            return None
+        text = self.string(raw["identity"], "service.identity")
+        if text and text != SERVICE_IDENTITY_HEADERS:
+            self.add(
+                "service.identity", f"must be '{SERVICE_IDENTITY_HEADERS}'"
+            )
+            return None
+        return text or None
+
+    def service_limits(self, raw: Mapping[str, Any]) -> Limits:
+        if "limits" not in raw:
+            return Limits()
+        table = self.table(raw["limits"], "service.limits")
+        limits, problems = check_limits(table)
+        for name, message in problems:
+            self.add(f"service.limits.{name}", message)
+        return limits
+
+    def service_content(self, raw: Mapping[str, Any]) -> tuple[str, int | None]:
+        branch = DEFAULT_CONTENT_BRANCH
+        interval: int | None = None
+        if "content_branch" in raw:
+            text = self.string(raw["content_branch"], "service.content_branch")
+            if text:
+                try:
+                    branch = check_branch(text)
+                except ContentError as error:
+                    self.add("service.content_branch", str(error))
+        if "content_interval" in raw:
+            try:
+                interval = check_interval(raw["content_interval"])
+            except ContentError as error:
+                self.add("service.content_interval", str(error))
+        return branch, interval
+
+    def service_path(self, raw: Mapping[str, Any], name: str) -> Path | None:
+        if name not in raw:
+            return None
+        where = f"service.{name}"
+        text = self.string(raw[name], where)
+        path = Path(text).expanduser() if text else None
+        if path is not None and not path.is_absolute():
+            self.add(where, "must be an absolute path or start with '~'")
+            return None
+        return path
 
     # Value checks. Each returns None and records an issue on failure.
 

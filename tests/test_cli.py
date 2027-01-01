@@ -79,9 +79,20 @@ ARGV_BY_COMMAND = {
 }
 
 
-# 'gui' serves until it is stopped; test_gui.py checks its workspace line.
-# 'text' needs an extracted card; its workspace line is checked below.
-SERVING_COMMANDS = {"gui", "text"}
+# 'gui' and 'serve' serve until they are stopped; test_gui.py and
+# test_service.py check them. 'service-audit' needs an audit file;
+# test_service_audit.py checks it, and 'service-content' needs a git
+# checkout; test_service_content.py checks it, and 'service-limits' only
+# prints configured numbers; test_service_limits.py checks it. 'text' needs
+# an extracted card; its workspace line is checked below.
+SERVING_COMMANDS = {
+    "gui",
+    "serve",
+    "service-audit",
+    "service-content",
+    "service-limits",
+    "text",
+}
 
 
 def test_every_command_has_a_workspace_case() -> None:
@@ -615,6 +626,11 @@ READING = [
     ["export-public", "--dry-run"],
     ["topics"],
     ["gui"],
+    ["serve"],
+    ["service-audit", "verify"],
+    ["service-audit", "anchor"],
+    ["service-content", "update"],
+    ["service-limits", "show"],
     ["island", "list"],
     ["island", "show", "pi"],
     ["store", "verify", DIGEST],

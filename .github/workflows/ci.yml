@@ -5,7 +5,9 @@
 # merge-check (the pinned merge checker), both pull_request only: they read the
 # pull request, which a merge group or a manual run does not have. audit (push
 # to main, dry run: it lists untraced merges and does not open Issues). A
-# manual run is never merge evidence.
+# manual run is never merge evidence. verify and merge-check check out pull
+# request code, so on a pull_request they also require a head from this
+# repository: a fork head is skipped and its code never runs here.
 name: CI
 run-name: "CI ${{ github.event_name }} ${{ github.event.pull_request.number || github.sha }}"
 
@@ -22,7 +24,7 @@ concurrency:
 jobs:
   verify:
     name: verify
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [ubuntu-24.04]
     timeout-minutes: 30
     steps:
@@ -96,7 +98,7 @@ jobs:
 
   merge-check:
     name: merge-check
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [ubuntu-24.04]
     timeout-minutes: 15
     permissions:
@@ -199,5 +201,10 @@ jobs:
           tar -xzf "$tarball" -C "$dir"
           roots=("$dir"/csarc-merge-check-v*/)
           root="${roots[0]}"
+          baseline="$(printf '%s\n' "$config" | sed -n 's/^audit_baseline: *//p' | tr -d "'\"")"
+          if [ -n "$baseline" ] && [[ ! "$baseline" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: audit_baseline '$baseline' is not 40 hex digits. Set a commit sha in .csarc/config.yml." >&2
+            exit 1
+          fi
           PYTHONPATH="$root/checker" python3 -m csarc_merge_check audit \
-            --repo "$REPO" --branch main
+            --repo "$REPO" --branch main ${baseline:+--baseline "$baseline"}

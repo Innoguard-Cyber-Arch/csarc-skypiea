@@ -506,6 +506,166 @@ csarc-skypiea store mirror --manifest rag/team.json rag/team-store --store team-
 - 憑證照 store 的設定讀，不會印出，也不寫進資料夾。
 - `--json` 的鍵：`folder`、`listed`（清單列了幾份不同的檔案）、`copied`（這次複製的，每份有 `address`、`store`）、`present`（原本就在的數量）、`failed`（每份有 `address`、`error`）、`unlisted`（清單沒列的檔案數）。失敗時結束碼照樣是 1，失敗原因只放在 JSON 裡。
 
+## 登入後服務
+
+`serve` 是[部署成服務](docs/adr/hosted-service-and-public-demo.md)的第二個 Milestone 的服務：它只讀（只接受 GET 與 HEAD，其他一律 405），只有 `/health` 不需要身分，其他路徑沒有通過身分檢查一律回 401；通過後只回答使用者看得到的內容（見〈內容端點（S4）〉）。身分走可信標頭路線（S2，擁有者 2026-12-31 決定）：同一台主機上的閘道驗證使用者，把電子郵件與角色放進標頭交給服務；沒有 JWT、沒有金鑰、沒有換金鑰的排程。威脅模型見 [docs/threat-models/hosted-service.md](docs/threat-models/hosted-service.md)。
+
+```toml
+[service]
+listen = "127.0.0.1"
+port = 8080
+identity = "trusted-headers"
+roster = "~/path/to/roles.toml"
+audit_log = "~/path/to/audit.jsonl"
+content_branch = "main"
+content_interval = 300
+
+[service.limits]
+original_daily = 100
+```
+
+```bash
+csarc-skypiea serve
+csarc-skypiea serve --listen 127.0.0.1 --port 9000
+```
+
+- 沒有 `identity = "trusted-headers"`，或綁的不是回環位址，服務不啟動，並說明缺什麼。這個模式下 `--allow-non-loopback` 無效（還是拒絕）；`0.0.0.0`、`::` 與空字串一律拒絕。
+- 每個 `/health` 以外的請求：連線對端必須是回環位址（`127.0.0.0/8`、`::1`），`X-CSARC-Email` 與 `X-CSARC-Role` 各必須剛好出現一次、不能是空的，電子郵件要合格式，角色只能是 `admins`、`developers`、`testers`、`users`（小寫，完全相符）。不符一律回 401，並在稽核檔寫一筆拒絕紀錄（`who` 是 `asserted:<email>`，電子郵件只是閘道宣稱的，沒有簽章；解析不出就是 `unknown`；`reason` 是 `peer-not-loopback`、`email-missing`、`email-duplicate`、`email-empty`、`email-invalid`、`role-missing`、`role-duplicate`、`role-empty`、`role-unknown` 其中之一）。`X-CSARC-Groups`、`X-CSARC-App-Role`、`Authorization` 與其他標頭一律不看，角色只來自 `X-CSARC-Role`。
+- 通過檢查的 `(email, role)` 交給 S3 的 `visible(user, item)`：`Roster.asserted(email, role)` 用 `roster` 檔裡的 `[roles.<角色>]` 算出每個工作區的上限，沒有列到的角色什麼都看不到；這個模式不需要也不讀 `[users]`，服務沒有人員名冊。`roster` 沒設或讀不到時，一律看不到（讀不到回 503 並寫稽核）。
+- 通過身分檢查的請求，路徑不在〈內容端點〉的表裡就是 404。
+- 日誌只寫方法、路徑與狀態，不寫查詢字串。
+- 接受的風險（第一版，擁有者決定）：主機上的本機管理者可以自己從回環連線送出這兩個標頭而冒充任何人，標頭沒有簽章；移除一個人的角色，要等閘道那邊的下一次套用設定，再加上最多 60 秒的名冊快取才生效。之後再評估主機防火牆規則。見[威脅模型](docs/threat-models/hosted-service.md)的 T1、T2、T4。
+
+手動驗證：
+
+1. 設定 `identity = "trusted-headers"`，跑 `csarc-skypiea serve --port 8824`；另一個終端機 `curl -i http://127.0.0.1:8824/health` 回 200 與 `{"status": "ok"}`，`curl -i http://127.0.0.1:8824/api/layout?x=1` 回 401，加上 `-H 'X-CSARC-Email: user@example.test' -H 'X-CSARC-Role: users'` 變成 404，角色寫 `root` 回 401，`curl -i -X POST http://127.0.0.1:8824/health` 回 405 並有 `Allow: GET, HEAD`。
+2. 服務的終端機只有 `GET /health 200` 這種行，沒有 `?x=1`。
+3. 拿掉 `[service]` 再跑一次：印出缺少身分模式的錯誤，沒有監聽；`--listen 0.0.0.0`、`--listen 192.0.2.10`，以及加了 `--allow-non-loopback` 的 `--listen 192.0.2.10`，各自被拒絕。
+
+### 誰看得到什麼（S3）
+
+可見性規則在 `csarc_skypiea.service_policy`，之後所有端點都只問 `visible(user, item)`，沒有別的判斷。規則：
+
+- 使用者是純資料：名稱、角色，以及角色加總出的「每個工作區的等級上限」。沒有明確授權就什麼都看不到（預設拒絕）；名冊不認得的名稱沒有使用者。
+- 名冊是 `[service] roster` 指的 TOML 檔，隔在介面後面，之後可以換來源。每個角色寫它在各工作區的上限，每位使用者寫它的角色（可信標頭模式只用角色表，不用使用者表）；同一個工作區有多個角色時取最高的上限。授權寫到不存在的工作區或等級，等於沒有授權。
+
+```toml
+[roles.reader]
+team = "personal"
+
+[users.alice]
+roles = ["reader"]
+```
+
+- 每次請求都問名冊；同一次讀取最多用 60 秒（`MAX_CACHE_SECONDS`），到期就重讀。讀不到、不是 TOML 或形狀不對時，一律拒絕，不沿用上一次的結果；錯誤只寫檔名與鍵名，不重複內容。
+- 卡的等級是卡自己的分類。筆記與島的等級由服務自己算：取它引用的卡、列出的筆記（含結論）和 `builds-on` 的島裡最高的等級。筆記自己標的等級只能把結果拉高，不能拉低（`check` 本來就要求筆記不低於引用的卡）。只要引用到使用者看不到的卡，整個筆記或島就不可見，不會只遮一部分。
+- 沒有分類、不在工作區等級裡的等級、引用不存在的卡、列出不存在的筆記或島、島之間繞圈，都算最高等級。
+
+### 內容端點（S4）
+
+通過身分檢查後，服務只回答下表的路徑，每一條都從 `Scope` 取內容；`Scope` 只含 `visible(user, item)` 放行的項目，沒有任何路由能碰到被篩掉的東西。
+
+| 路徑 | 內容 |
+| --- | --- |
+| `/api/me` | 登入的使用者（閘道送來的身分）與名冊給的角色；前端用它顯示「誰在看」 |
+| `/api/workspaces` | 使用者有授權的工作區與各自的上限 |
+| `/api/w/<工作區>/layout` | 使用者看得到的島的版面 |
+| `/api/w/<工作區>/cards`、`/card/<卡 ID>` | 卡的清單；一張卡的作者、年份、版本與檔案雜湊（不含 store 名稱與本機位置），以及引用它且使用者看得到的筆記 |
+| `/api/w/<工作區>/notes`、`/note/<路徑>` | 筆記的清單；一份筆記的文字與引用 |
+| `/api/w/<工作區>/islands`、`/island/<代碼>` | 島的清單；一座島的問題、立場、證據與引用的卡 |
+
+- 隱藏的項目、不存在的項目、使用者沒有授權的工作區、不在表裡的路徑，回的是同一個 404（狀態、標頭、本文都相同），不用 403，也不回數量。清單只含看得到的項目，不附總數。
+- 筆記的路徑只用來查已載入的筆記；服務不把請求裡的路徑當檔案路徑，連結檔案與資料夾外的檔案不讀。
+- 版面是用使用者看得到的島、卡與筆記重新算的，不是從全部內容的版面裡切出一部分：看得到的島的位置只取決於看得到的東西，空缺與擠在一起的角落不會透露隱藏了什麼。版面不含檔案與 store 的狀態（服務沒有 store）。擁有者 2026-12-31 決定這樣做（不用「取子集、不重排」，那只用於公開 demo 的匯出）；代價是不同角色看到的位置不同，見 [hosted-service-and-public-demo](docs/adr/hosted-service-and-public-demo.md) 的 Unresolved 9。
+- 每個請求先經 S8 的限制（超過回 429 與 `Retry-After`，回應太大回 413），內容讀不到且沒有舊的讀取時回 503。回應都帶 `"stale"`：有設 `content_interval` 時是內容是否過期（S5），否則是 `null`（不知道）。
+- 內容讀取結果最多沿用 30 秒；讀取失敗時沿用上一次成功的結果。
+
+### 原文端點（S7）
+
+`GET /api/w/<工作區>/original/<64 位十六進位雜湊>` 提供一份原文。威脅模型 T8、T9、T11、T13。
+
+- 只收 64 位小寫十六進位的雜湊；路徑、名稱、`sha256:` 前綴、大寫、長度不對的值、帶 `..` 的值都是同一個 404。查詢字串不被讀。
+- 能要的只有「看得到的卡」記著的檔案雜湊。沒有任何看得到的卡記著它的雜湊（隱藏的卡、不存在、store 裡沒人認的孤兒檔），回和不存在完全一樣的 404。隱藏的卡和看得到的卡有相同的位元組時，經由看得到的那張卡提供，稽核記那張卡的等級。
+- 每一次提供都先寫稽核（`audit_first`，`action` 是 `original`，`item` 是雜湊，不含連結），寫不進去就回 503，不發連結也不送位元組。檔案不在 store、讀回的雜湊對不上、或超過 `max_bytes`，在寫稽核之前就拒絕，不留下「已提供」的紀錄。
+- store 能發短期連結（S3）：回 302，`Location` 是 60 秒有效、只對這一個物件、只能 GET 的連結（由 store 簽，服務不改它），回應帶 `Cache-Control: no-store` 與 `Referrer-Policy: no-referrer`。連結在稽核寫完之後才簽；完整連結只出現在這個 302 的 `Location`，不進日誌、稽核與錯誤訊息。稽核記到「發出連結」，不記實際下載（殘餘風險，見威脅模型）。
+- 其他 store（本機資料夾）：服務自己讀。送出第一個位元組之前先讀一遍並重算雜湊，不符就拒絕；送出時一邊送一邊重算，送完不符就切斷連線並補一筆 `refused`（原因 `digest-changed`）。大小與時間經 S8 的 `Permit.check_size` 與 `Permit.send`；回應固定是下載（`application/octet-stream`、`attachment`、`nosniff`、`Cache-Control: no-store`），不用卡裡記的媒體類型。
+- 不支援 Range：服務串流時一律回整份（受 `max_bytes` 限制）；連結則由 store 處理 Range。HEAD 一律回 405，不透露哪些雜湊看得到。
+- 每份原文先過 S8：每日上限計入、超過回 429 並留稽核；服務啟動時從稽核鏈讀回最近 24 小時的量。
+- store 與金鑰：`serve` 依工作區的 `stores` 開 store，金鑰只來自設定檔裡的 `env:` 或 `keychain:` 參照（見 [deployment/login-service](docs/deployment/login-service.md)）；打不開的 store 被略過，全部打不開回 503，訊息不含 store 名稱。
+
+### 登入後的前端（S10）
+
+服務自己送出一個唯讀的畫面：`/` 與 `/index.html` 是頁面，`/static/login.js`、`/static/login.css` 與共用的 `/static/public.js`、`/static/public.css` 是它載入的檔案。這幾個路徑和其他路徑一樣要有閘道的身分標頭、經過 S8 的限制；表裡沒有的路徑（包括 `/static/` 底下的其他名字）回同一個 404，請求不能指定要讀的檔案。威脅模型 T6、T15。
+
+- 畫面只讀：只用 GET 讀上面〈內容端點（S4）〉的路徑，沒有表單、輸入欄位或寫入按鈕，程式碼裡沒有 POST、PUT、DELETE、PATCH，也沒有可呼叫的寫入端點。
+- 重用公開 demo 的前端（`gui/public/`）的元素建立函式與樣式：資料一律用文字節點畫出，不用 `innerHTML`。資料的形狀不同（服務給的是每位使用者的版面、清單與詳細內容，不是匯出的靜態檔），所以地圖與清單是 `gui/login/` 的新程式。公開 demo 的匯出不會帶出 `gui/login/`。
+- 畫面顯示登入的使用者、角色與這個工作區的等級上限；伺服器說內容可能過期（S5 的 `stale` 是 `true`）時，頁首出現警告，否則不出現。
+- 畫面只畫伺服器給的東西：被隱藏的島、卡與筆記不會有空位、數量、占位的字樣或空標題（沒有內容的清單連標題也不畫）。地圖是伺服器用看得到的內容算出來的版面。
+- 政策：`default-src 'none'`，只放行本站的指令碼、樣式、圖片與連線；沒有行內指令碼，所以不需要雜湊；不能被嵌入，也不能送出表單。它不比本機 GUI 的政策寬鬆（測試逐項比較）。回應帶 `Cache-Control: no-store`、`Referrer-Policy: no-referrer` 與 `nosniff`。
+- 服務不設 cookie，畫面也不讀寫 cookie、`localStorage`、`sessionStorage` 或 IndexedDB；選的工作區只留在這一頁的記憶體裡。
+- 失敗時只顯示固定的訊息（沒登入、找不到、太頻繁並附等待秒數、暫時讀不到），不顯示伺服器回的字。
+- 瀏覽器檢查（2026-12-31，內建瀏覽器，閘道用一個只加標頭的轉送程式代替，內容是虛構的）：看過一般使用者（`users`）與管理員（`admins`）的畫面，頁首的身分、角色與等級上限，清單、地圖、點卡、點島、點筆記的詳細內容，手機寬度的排版，鍵盤焦點的外框；一般使用者的畫面沒有被隱藏的島、卡與筆記，也沒有空位或占位字樣；頁面沒有 cookie 與瀏覽器儲存，主控台沒有錯誤或政策違規，載入的只有上面五個檔案與讀取用的 GET。看過卡詳細內容裡的原文連結（連結位址、新分頁與不帶 referrer 的屬性）。沒有看過的：點開原文（下載需要使用者同意，這個測試的 store 也沒有存那個檔案）、「內容過期」警告（沒設內容更新，服務無法回 `stale: true`，這一項只用真實答案在測試裡驗證）、多個工作區的切換、真實閘道與網域。
+- 開啟原文：卡的詳細內容裡，每個存著的檔案有一個「原文」連結，指向上面〈原文端點（S7）〉的路徑；連結在新分頁開啟、不帶 referrer，文字只寫類型與大小，不寫雜湊。畫面本身不讀原文，使用者點了才有請求（也才寫稽核）。只有格式是 64 位十六進位雜湊的檔案才有連結。
+
+### 稽核鏈（S6）
+
+服務每次提供原文、每次拒絕一個要求，都先寫一筆紀錄，寫成功才提供（`csarc_skypiea.service_audit` 的 `audit_first`）；寫不進去就不提供，丟出 `AuditError`。S7 的原文端點用它。
+
+- 檔案是 `[service] audit_log`，一行一筆 JSON，欄位固定：`seq`、`time`（UTC）、`who`、`action`、`item`、`level`、`result`（`served` 或 `refused`）、`reason`（拒絕時的代碼）、`prev`、`hash`。`hash` 是其餘欄位的 sha256，`prev` 是前一筆的 `hash`，第一筆是 64 個 0。紀錄不含連結、簽章、金鑰與查詢字串；含 `://` 或 `?`、控制字元或過長的值會被拒絕寫入。
+- 開檔只用附加方式，寫完強制落盤，同時寫的執行緒與行程用檔案鎖排隊；路徑是符號連結或不是一般檔案就拒絕。最後一筆壞掉或只寫了一半時，服務不再寫，要先修檔案。只給服務帳號附加權限是部署的事（S9）。
+- 檢查與錨點：
+
+```bash
+csarc-skypiea service-audit verify
+csarc-skypiea service-audit verify --anchors audit-anchors.txt
+csarc-skypiea service-audit anchor
+```
+
+  `verify` 逐行檢查格式、序號連續、`prev` 與 `hash`，第一個壞的行就停下並指出行號，結束碼為 1。鏈本身看不出尾巴被截掉，所以要定期把 `anchor` 輸出的最後一行（序號、雜湊、時間）貼進內容 repo `audit/` 的 PR；`verify --anchors` 會確認檔裡每個錨點都在鏈上。建議每 24 小時一次，排程與開 PR 屬部署（S9）。
+
+### 內容更新（S5）
+
+服務讀的是內容 repo 的檢出資料夾（工作區的 `path`，用 `--workspace` 掛載的每一個）。`service_content` 讓它跟上設定的分支，並在失敗時說「內容過期」。資料夾應該是服務專用的，不要指到個人的開發工作目錄。
+
+```bash
+csarc-skypiea service-content update
+```
+
+- 只抓 `content_branch`（預設 `main`），不抓其他分支與標籤，用 `merge --ff-only` 前進。遠端不是目前的快轉（歷史被改寫，或檢出有自己的提交）、檢出不在那個分支、有未提交的變更、不是 git 檢出、抓取失敗或逾時，資料夾都不動，回報固定的原因。
+- 內容 repo 的檔案不會被執行：git 用參數串列呼叫（不經 shell）、關掉 hook 路徑、不遞迴子模組、不互動詢問憑證。憑證是主機給的唯讀設定（例如部署金鑰），程式不收、不存、不印；git 的輸出不會進狀態或日誌，只留原因代碼。
+- 設了 `content_interval`（秒，60 到 86400，建議 300）時，`serve` 啟動先更新一次，之後每個間隔更新一次，結束時停止；失敗或恢復時印一行，不是每次都印。沒設就不自動更新，只能手動跑 `service-content update`。有任何工作區失敗時，指令結束碼為 1。
+- 過期的定義：還沒檢查過、上次檢查有失敗、或超過 3 個間隔沒有成功，都算「內容過期」。舊內容照常提供，成功一次就解除。狀態在 `ContentUpdater.status()`；S4 把它放進每個回應的 `"stale"`，S10 的畫面在它是 `true` 時顯示警告。
+- 快轉不是原子替換：更新當下端點可能讀到新舊混合的檔案；每次讀檔仍都過 `visible`，不會因此多給內容。
+
+
+### 頻率與每日上限（S8）
+
+登入後服務的端點（S4、S7）每提出一個請求，先呼叫 `service_limits.Limiter.admit`；超過上限就丟出帶狀態碼與等待秒數的錯誤，端點回 429（過大 413、串流太久 408）並帶 `Retry-After`。威脅模型 T3（帳號被盜後大量下載）與 T12（大量請求）。
+
+```toml
+[service.limits]
+user_per_minute = 120       # 每位使用者每分鐘的請求數
+global_per_minute = 1200    # 所有使用者每分鐘的請求數
+user_concurrent = 6         # 每位使用者同時進行的請求數
+global_concurrent = 64      # 所有使用者同時進行的請求數
+max_bytes = 104857600       # 一個回應最多的位元組數（100 MiB）
+stream_seconds = 300        # 一個回應最多送多久
+original_daily = 100        # 每位使用者 24 小時內最多取得幾份原文
+```
+
+```bash
+csarc-skypiea service-limits show
+```
+
+- 上面是預設值，是保守的起始值，不是用量分析的結果；每個數字都可以改，超出範圍（零、負數、不是整數、超過上界）或使用者上限高於全域上限，設定檔會被拒絕並指出是哪一項。用真實的使用量調整它們。
+- 只有「使用者名稱」是鍵，不依賴閘道選型；一位使用者超過上限不影響別人。被拒絕的請求不消耗任何額度，所以一個狂打請求的人用不掉全域的額度。
+- 頻率是每分鐘的額度，一次最多連續用掉四分之一分鐘的量（預設每人 30 個），之後按穩定的速度回復。
+- 每日上限是滾動的 24 小時，不是日曆日，也不會因為服務重啟而歸零：啟動時從稽核鏈讀回最近 24 小時已提供的原文。稽核檔有一行讀不懂就報錯，不會當成沒有用量。
+- 超過上限的請求寫一筆稽核（結果 `refused`，原因 `user-rate`、`global-rate`、`user-busy`、`global-busy`、`daily-limit`、`too-large`、`too-slow` 之一）；同一位使用者同一個原因每分鐘最多寫一筆，被擋的洪水不會寫滿稽核檔。稽核寫不進去時，請求照樣被拒絕。
+- 回給用戶端的訊息不含別人的名字，也不含數字。
+- `service-limits show` 印出生效的上限；設了 `audit_log` 時，另外列出每位使用者最近 24 小時取得的原文數與剩餘額度。它只讀，不寫任何東西。
+- 還沒做：依真實使用量調整數字。服務串流原文時不支援 Range（回整份，受 `max_bytes` 限制）；連結的 Range 由 store 處理，不經服務。
+
 ## 本機 GUI
 
 `gui` 在本機開一個只讀的網頁，用 3D 畫出目前工作區的群島。和其他命令一樣，在筆記 repo 的根目錄跑，或用 `--notes` 指定。

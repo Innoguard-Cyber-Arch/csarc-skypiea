@@ -1,0 +1,5 @@
+.stale { margin: 0; padding: 10px 14px; background: #fff4d6; color: #6b4a00; border-bottom: 1px solid #e3c878; }
+#who { color: #1d2530; }
+#workspaces button.row { display: inline-block; width: auto; border: 1px solid #d9dee6; }
+.hint { color: #5d6877; }
+svg .island:focus, svg .house:focus { outline: none; stroke: #8f1d17; stroke-width: 0.4; }
