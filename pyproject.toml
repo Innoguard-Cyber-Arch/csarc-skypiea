@@ -15,6 +15,7 @@ csarc-skypiea = "csarc_skypiea.cli:main"
 Repository = "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea"
 
 [project.optional-dependencies]
+access = ["pyjwt[crypto]>=2.10,<3"]
 pdf = ["pypdf>=6,<8"]
 s3 = ["keyring>=25,<26"]
 

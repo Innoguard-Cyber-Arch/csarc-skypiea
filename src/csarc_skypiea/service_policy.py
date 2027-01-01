@@ -510,14 +510,31 @@ class Roster:
     def asserted(self, email: str, role: str) -> User:
         """Return the user a verified header pair names, as the roster says.
 
-        The email is only asserted by the gateway; the roster holds no
-        people. Only the role decides, and a role the roster does not list
-        gives no grant, so the user sees nothing.
+        The email is only asserted by the gateway, and this does not look it
+        up (see :meth:`holds`). Only the role decides, and a role the roster
+        does not list gives no grant, so the user sees nothing.
 
         Raises:
             RosterError: The roster cannot be read; the caller denies.
         """
         return User(email, (role,), self._grants(self._current(), (role,)))
+
+    def holds(self, email: str, role: str) -> bool:
+        """Return whether ``[users]`` gives ``email`` the role ``role``.
+
+        The email is compared without case. Two entries that differ only in
+        case are ambiguous and give nothing.
+
+        Raises:
+            RosterError: The roster cannot be read; the caller denies.
+        """
+        wanted = email.lower()
+        found = [
+            roles
+            for name, roles in self._current().users.items()
+            if name.lower() == wanted
+        ]
+        return len(found) == 1 and role in found[0]
 
     def _grants(
         self, data: RosterData, roles: Sequence[str]
