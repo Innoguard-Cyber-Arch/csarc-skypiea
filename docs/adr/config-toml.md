@@ -61,6 +61,7 @@ send_tlp = ["TLP:CLEAR", "TLP:GREEN"]
 [service]
 listen = "127.0.0.1"          # 預設；只有回環位址不需要旗標
 port = 8080
+hosts = ["notes.example.com"]  # 只回應這些 Host 值；沒設就只回應回環名稱加監聽的 port
 identity = "trusted-headers"   # 身分來自同機閘道的標頭；只收回環連線
 roster = "~/path/to/roster.toml"        # 角色與每個角色的等級上限（Issue #225；可信標頭模式不用使用者表）
 audit_log = "~/path/to/audit.jsonl"     # 稽核鏈的附加專用檔案（Issue #231）
