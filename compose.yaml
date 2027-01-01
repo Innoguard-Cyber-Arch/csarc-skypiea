@@ -1,0 +1,49 @@
+# The read-only login service, for a Linux host. See
+# docs/deployment/login-service.md before using it. No secret belongs in
+# this file or in a file next to it.
+services:
+  login:
+    build:
+      context: .
+      args:
+        SERVICE_UID: ${CSARC_SKYPIEA_UID:-10001}
+        SERVICE_GID: ${CSARC_SKYPIEA_GID:-10001}
+    image: csarc-skypiea-login:local
+    # The service listens on the loopback address of the host itself. Do not
+    # replace this with published ports: the service would have to listen on
+    # every address of the container and accept peers that are not loopback.
+    network_mode: host
+    command:
+      - serve
+      - --listen
+      - "127.0.0.1"
+      - --port
+      - "${CSARC_SKYPIEA_PORT:-8765}"
+    volumes:
+      - ${CSARC_SKYPIEA_ETC:?folder with config.toml and the roster}:/etc/csarc-skypiea:ro
+      - ${CSARC_SKYPIEA_CONTENT:?content checkout}:/srv/content
+      - ${CSARC_SKYPIEA_STATE:?folder of the audit log}:/var/lib/csarc-skypiea
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen("http://127.0.0.1:${CSARC_SKYPIEA_PORT:-8765}/health", timeout=4)
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    mem_limit: ${CSARC_SKYPIEA_MEMORY:-256m}
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    stop_signal: SIGINT
+    restart: unless-stopped
