@@ -245,6 +245,9 @@ def log_patches(root: Path, revisions: list[str]) -> dict[str, list[str]]:
         "--unified=0",
         "--no-color",
         "--no-ext-diff",
+        # Attributes in the checked commits must not hide the added lines.
+        "--text",
+        "--no-textconv",
         "--no-renames",
         "--diff-merges=remerge",
         "--src-prefix=a/",
@@ -254,7 +257,8 @@ def log_patches(root: Path, revisions: list[str]) -> dict[str, list[str]]:
     )
     patches: dict[str, list[str]] = {}
     current: list[str] = []
-    for line in output.splitlines():
+    # Only a line feed ends a line of a patch; a file may hold other breaks.
+    for line in output.split("\n"):
         if line.startswith(COMMIT_MARK):
             current = patches.setdefault(line[1:].strip(), [])
         else:
@@ -340,7 +344,9 @@ def main(argv: list[str], environ: dict[str, str] | None = None) -> int:
     try:
         top = git(Path.cwd(), "rev-parse", "--show-toplevel").strip()
         root = Path(top)
-        rules = load_template_rules(root)
+        # The patterns come from beside this script, not from the checkout
+        # it reads, so a trusted copy also brings trusted patterns.
+        rules = load_template_rules(Path(__file__).resolve().parents[1])
         terms, source = load_denylist(root, arguments.denylist, environ)
         rules = Rules(rules.local_path, rules.tail, tuple(terms))
         if arguments.pre_push:

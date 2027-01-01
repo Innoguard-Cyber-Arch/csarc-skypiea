@@ -29,6 +29,7 @@ from csarc_skypiea.config import (
     load_config,
 )
 from csarc_skypiea.gui.first_run import serve_setup
+from csarc_skypiea.gui.netguard import GuardedHttp, PublicUrllibClient
 from csarc_skypiea.identifiers import IdentifierError
 from csarc_skypiea.islands import IslandError
 from csarc_skypiea.net import HttpClient, NetworkError, UrllibClient
@@ -148,7 +149,7 @@ def main(
     except WorkspaceError as error:
         err.write(f"ERROR: {error}\n")
         return EXIT_ERROR
-    client = UrllibClient() if http is None else http
+    client = default_client(args) if http is None else http
     serves = bool(getattr(args, "serves_mounted", False))
     if len(workspaces) > 1 and not serves:
         return run_mounted(args, config, workspaces, folders, out, err, client)
@@ -169,6 +170,17 @@ def main(
         # message-pattern: allow X1 scripts read the workspace line
         ctx.out(f"workspace: {ctx.workspace.name}")
     return run_handler(ctx, args)
+
+
+def default_client(args: argparse.Namespace) -> HttpClient:
+    """Return the HTTP client for one command.
+
+    ``fetch`` follows URLs that source records hold, so it refuses internal
+    addresses unless ``--allow-internal-network`` is given.
+    """
+    if getattr(args, "public_only", False):
+        return GuardedHttp(PublicUrllibClient())
+    return UrllibClient()
 
 
 def before_config(

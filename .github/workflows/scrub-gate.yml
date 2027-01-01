@@ -2,6 +2,8 @@
 # It runs scripts/scrub_gate.py on every commit that a pull request adds, so
 # a change to docs/ or src/ is checked even when the template's fast
 # verification tier skips scripts/verify-product.
+# The gate and its patterns are taken from the base commit, so the commits
+# under check cannot change how they are checked.
 name: scrub-gate
 
 on:
@@ -32,4 +34,6 @@ jobs:
       - name: Check the added commits for internal information
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 -I scripts/scrub_gate.py --base "$BASE_SHA"
+        run: |
+          git worktree add --quiet --detach "$RUNNER_TEMP/gate" "$BASE_SHA"
+          python3 -I "$RUNNER_TEMP/gate/scripts/scrub_gate.py" --base "$BASE_SHA"
