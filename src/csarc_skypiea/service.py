@@ -6,7 +6,8 @@ model is ``docs/threat-models/hosted-service.md``. The service fixes these
 before any content is served, so that each later endpoint is behind them:
 
 - It answers only ``GET`` and ``HEAD``; every other method gets 405.
-- It does not start without the identity mode ``trusted-headers`` and a
+- It does not start without an identity mode (``trusted-headers`` or
+  ``cloudflare-access``) and a
   loopback address. ``--allow-non-loopback`` does not work in this mode, and
   the service never listens on every address.
 - It answers only a request with one ``Host`` header that it was set to
@@ -17,6 +18,10 @@ before any content is served, so that each later endpoint is behind them:
   Every other request needs a loopback peer and exactly one
   ``X-CSARC-Email`` and one ``X-CSARC-Role`` header with a valid email and a
   known role; else it gets 401 and an audit record. No other header counts.
+- In the ``cloudflare-access`` mode the request also needs one Access token
+  that verifies and names the same email (:mod:`csarc_skypiea.service_access`),
+  and ``X-CSARC-Role`` must be a role that ``[users]`` of the roster gives
+  that email.
 - Nothing in a request names an address to connect to, and nothing in a
   request is logged beyond the method and the path without its query.
 
@@ -38,7 +43,18 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
 
-from csarc_skypiea.config import SERVICE_IDENTITY_HEADERS, ServiceConfig
+from csarc_skypiea.config import (
+    SERVICE_IDENTITIES,
+    SERVICE_IDENTITY_ACCESS,
+    SERVICE_IDENTITY_HEADERS,
+    ServiceConfig,
+)
+from csarc_skypiea.service_access import (
+    TOKEN_HEADER,
+    AccessVerifier,
+    KeysUnavailableError,
+    TokenError,
+)
 from csarc_skypiea.service_audit import (
     RESULT_REFUSED,
     AuditError,
@@ -96,7 +112,7 @@ class ServiceSettings:
     Attributes:
         host: The address to listen on.
         port: The port; ``0`` lets the system pick a free one.
-        identity: The identity mode; only ``trusted-headers``.
+        identity: The identity mode.
         hosts: The configured ``Host`` values; empty means the defaults.
     """
 
@@ -104,6 +120,8 @@ class ServiceSettings:
     port: int
     identity: str
     hosts: tuple[str, ...] = ()
+    access_team_domain: str = ""
+    access_audience: str = ""
 
 
 def is_loopback(host: str) -> bool:
@@ -137,9 +155,10 @@ def settings(
         ServiceError: The identity mode is not set, the address is every
             address or is not loopback, or the port is out of range.
     """
-    if config.identity != SERVICE_IDENTITY_HEADERS:
+    if config.identity not in SERVICE_IDENTITIES:
         raise ServiceError(
             "No identity mode is set, so the service does not start. Set "
+            f"'identity = \"{SERVICE_IDENTITY_ACCESS}\"' or "
             f"'identity = \"{SERVICE_IDENTITY_HEADERS}\"' in [service]."
         )
     host = config.listen if listen is None else listen
@@ -157,12 +176,19 @@ def settings(
         )
         raise ServiceError(
             f"'{host}' is not a loopback address. In the "
-            f"'{SERVICE_IDENTITY_HEADERS}' mode the service listens on "
+            f"'{config.identity}' mode the service listens on "
             f"loopback only, behind the gateway on this machine.{extra}"
         )
     if not 0 <= number <= 65535:
         raise ServiceError(f"'{number}' is not a port from 0 to 65535.")
-    return ServiceSettings(host, number, config.identity, config.hosts)
+    return ServiceSettings(
+        host,
+        number,
+        config.identity,
+        config.hosts,
+        config.access_team_domain,
+        config.access_audience,
+    )
 
 
 def allowed_hosts(checked: ServiceSettings, port: int) -> frozenset[str]:
@@ -292,8 +318,16 @@ class ServiceHandler(BaseHTTPRequestHandler):
             self._refuse(found.reason, found.who, send_body)
             return
         email, role = found
+        if not self._token_ok(email, send_body):
+            return
         roster = self._service.roster
         try:
+            # A verified email says who asks, not which role: the roster does.
+            if self._service.verifier is not None and (
+                roster is None or not roster.holds(email, role)
+            ):
+                self._refuse("role-not-granted", email, send_body)
+                return
             self.user = (
                 roster.asserted(email, role)
                 if roster is not None
@@ -318,6 +352,31 @@ class ServiceHandler(BaseHTTPRequestHandler):
             self._not_found(send_body)
             return
         self._serve(found_route, catalog, self.user, send_body)
+
+    def _token_ok(self, email: str, send_body: bool) -> bool:
+        """Check the Access token when the mode asks; refuse otherwise."""
+        verifier = self._service.verifier
+        if verifier is None:
+            return True
+        token = _one_header(self.headers, TOKEN_HEADER, "token")
+        if isinstance(token, Refusal):
+            self._refuse(token.reason, email, send_body)
+            return False
+        try:
+            verifier.verify(token, email)
+        except TokenError as error:
+            self._refuse(error.reason, email, send_body)
+            return False
+        except KeysUnavailableError:
+            self._refuse(
+                "keys-unavailable",
+                email,
+                send_body,
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "The identity cannot be verified now.",
+            )
+            return False
+        return True
 
     def _not_found(self, send_body: bool) -> None:
         """Send the one 404 answer: hidden, missing and unknown look alike."""
@@ -657,6 +716,7 @@ class ServiceServer(ThreadingHTTPServer):
         limiter: Limiter | None = None,
         stale: Callable[[], bool] | None = None,
         stores: Stores | None = None,
+        verifier: AccessVerifier | None = None,
     ) -> None:
         """Bind to the checked address and port.
 
@@ -671,7 +731,21 @@ class ServiceServer(ThreadingHTTPServer):
             stale: Tells whether the content may be older than its branch;
                 ``None`` says it is not known.
             stores: Where the originals are; ``None`` provides no original.
+            verifier: The token check of the ``cloudflare-access`` mode;
+                ``None`` builds it from the settings. Other modes have none.
+
+        Raises:
+            AccessUnavailableError: The mode needs a package that is not
+                installed.
         """
+        # Decided by the mode alone, so this mode never runs without it.
+        if checked.identity != SERVICE_IDENTITY_ACCESS:
+            verifier = None
+        elif verifier is None:
+            verifier = AccessVerifier(
+                checked.access_team_domain, checked.access_audience
+            )
+        self.verifier = verifier
         if ":" in checked.host:
             self.address_family = socket.AF_INET6
         super().__init__((checked.host, checked.port), ServiceHandler)
