@@ -439,3 +439,41 @@ def test_config_pre_push_hook_blocks_the_push(
     blocked = run(work, environ, "git", "push", "-q", "origin", "main")
     assert blocked.returncode != 0
     assert "adds private-ip" in blocked.stderr
+
+
+def test_a_file_marked_binary_is_still_scanned(
+    repo: tuple[Path, dict[str, str]],
+) -> None:
+    work, environ = repo
+    address = ip(10, 1, 2, 3)
+    (work / ".gitattributes").write_text("*.bin binary\n", "utf-8")
+    text = f"one\x00two\r{address}\n"
+    commit(work, environ, "data.bin", text, "docs: add data")
+    result = run(work, environ, *gate_command("--base", "HEAD~1"))
+    assert result.returncode == 1, result.stdout
+    assert address in result.stderr
+
+
+def test_a_copy_outside_the_checkout_uses_its_own_rules(
+    repo: tuple[Path, dict[str, str]], tmp_path: Path
+) -> None:
+    work, environ = repo
+    trusted = tmp_path / "trusted"
+    shutil.copytree(work / "scripts", trusted / "scripts")
+    shutil.copytree(work / ".githooks", trusted / ".githooks")
+    # The checked commits replace both files with ones that pass everything.
+    (work / "scripts/scrub_gate.py").write_text("", "utf-8")
+    weak = "import re\nPATTERNS = TAIL = re.compile('(?!)')\n"
+    (work / ".githooks/pre-commit").write_text(weak, "utf-8")
+    commit(work, environ, "notes.md", f"{user_path()}\n", "docs: add notes")
+    result = run(
+        work,
+        environ,
+        sys.executable,
+        "-I",
+        str(trusted / "scripts/scrub_gate.py"),
+        "--base",
+        "HEAD~1",
+    )
+    assert result.returncode == 1, result.stdout
+    assert "local-path" in result.stderr

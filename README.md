@@ -157,6 +157,7 @@ csarc-skypiea source distribution w:<短碼> --version published
 - `search` 從 arXiv 找候選並列出；加 `--add` 才建卡。
 - `intake` 接受 DOI、arXiv ID 或 URL，從 arXiv 和 OpenAlex 補書目。DOI、arXiv ID（不含版本號）、OpenAlex ID 或 URL 相同時，更新同一張卡，不另建；只有標題相同時不合併，在卡上記 `possible_duplicates` 並發出警告。沒給 `--level`、`--tlp` 時，卡標成工作區最高等級和 `TLP:RED`。
 - `fetch` 依正式版、接受稿、預印本的順序找開放取用的 PDF，確認檔頭是 PDF 後寫進 primary store，並把 sha256 記在該版本。都找不到時，狀態改成「待人工下載」（`manual-download`）；連線失敗時狀態不變，之後再跑一次。
+- `fetch` 與 `fetch --missing` 預設拒絕回環、私有網段、link-local（含雲端中繼資料位址）等內部位址，轉址後的位址也檢查。要從內部網路下載，或經由內部位址的 proxy 連線時，加 `--allow-internal-network`。
 - `fetch --missing` 對狀態是 `downloaded` 的卡，補回缺少的檔案（只補到接受該卡分級的主要 store，不接受的 store 不算缺）：依卡上記的來源網址重新下載，sha256 和卡上記錄相同才寫入；不同就不寫入、回報不一致。沒有來源網址的檔案列出原因，不重試。有任何一個檔案沒補齊時結束碼是 1。
 - 某個版本的 PDF 連結被伺服器拒絕時，`fetch` 把 `fetch_status` 記在本機狀態檔（`~/.local/state/csarc-skypiea/blocked/`），不寫進卡，重試也不會改動受版本控制的內容：401 是 `login-required`；403、429 或拿到的不是 PDF 是 `fetch-blocked`；其他錯誤是 `not-found`。`queue`、GUI 與 `check` 讀這個狀態檔（`check` 只多印一行 NOTICE，JSON 多一個 `blocked` 欄位，不影響結束碼）；`check` 不依賴它，狀態檔遺失時重跑 `fetch` 就會重建。那個版本之後存進檔案，狀態就清掉。舊卡上已有的 `fetch_status` 照常讀取，下次存卡時移到狀態檔。
 - 重抓同一版本得到不同 sha256 時，`fetch` 回報舊值與新值、結束碼 1，不改卡也不寫入 store；確認檔案沒問題後加 `--accept-new-hash`，新檔案取代舊紀錄，並在該檔案紀錄的 `note` 留一行說明（含舊 hash），可在 PR 審查看見。

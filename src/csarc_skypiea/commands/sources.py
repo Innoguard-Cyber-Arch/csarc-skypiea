@@ -261,6 +261,14 @@ def configure_fetch(parser: argparse.ArgumentParser) -> None:
         help="restore store files that downloaded cards record but the "
         "local store lacks",
     )
+    parser.add_argument(
+        "--allow-internal-network",
+        dest="public_only",
+        action="store_false",
+        help="also download from loopback, private and other internal "
+        "addresses, or through a proxy on one",
+    )
+    parser.set_defaults(public_only=True)
     add_json_option(parser)
 
 
