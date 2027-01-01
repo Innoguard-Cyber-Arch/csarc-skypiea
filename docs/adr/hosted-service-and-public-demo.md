@@ -102,7 +102,7 @@
 
 ## Unresolved
 
-1. 公開 demo 的靜態主機與網域、發布流程由誰負責（屬部署，要與組織的部署規範對照）。公開 demo 的主機與發布流程已有設計（Proposed）：[publish-the-public-demo](publish-the-public-demo.md)。
+1. 公開 demo 的靜態主機與網域、發布流程由誰負責（屬部署，要與組織的部署規範對照）。公開 demo 的主機與發布流程已有設計（Proposed，2027-01-01 改為專用的靜態 Cloudflare Worker，不用 GitHub Pages）：[publish-the-public-demo](publish-the-public-demo.md)。
 2. 身分閘道要用組織現有的哪一種，以及角色如何對應到工作區政策（憑證格式已由標頭路線取代）。
 3. 「島是否公開」是記在 `island.yaml` 的欄位，還是由它引用的內容推導；以及公開島的修訂歷史是否一併公開。
 4. 筆記裡引用原文頁碼的內容算不算「提供原文」；引文長度的界線要由內容審查流程定。
