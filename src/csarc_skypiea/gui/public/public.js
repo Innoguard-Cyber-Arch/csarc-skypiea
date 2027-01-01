@@ -1,4 +1,4 @@
-// The read-only public demo. It loads the exported static JSON next to this
+// The read-only demo of the public tier. It loads the exported static JSON next to this
 // page and shows it; there is no write control and no server call. Every text
 // from the data goes into a text node (textContent), never into markup, so a
 // label with "<script>" shows as text and cannot run. This file imports
@@ -8,10 +8,10 @@ export const DATA = 'data';
 const SVG = 'http://www.w3.org/2000/svg';
 
 export const TEXT = {
-  demo: '公開 demo',
+  demo: '唯讀 demo',
   generated: '資料產生日期：',
-  login: '需要登入才能看到完整內容',
-  needsLogin: '需要登入',
+  login: '完整內容在登入服務',
+  needsLogin: '原文在登入服務',
   missing: '找不到資料：',
   islands: '島',
   cards: '文獻',

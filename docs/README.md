@@ -32,8 +32,8 @@
 | [rag-interface](adr/rag-interface.md) | 怎麼接 RAG（rag 服務不包進本套件），本機搜尋用 DuckDB |
 | [research-islands-and-local-gui](adr/research-islands-and-local-gui.md) | 每個研究主題是工作區裡的一座島，有生命週期；市政廳、房子、街區對應到哪些資料；GUI 是本機網頁，用 Three.js 畫 3D 的島和群島，呼叫和 CLI 同一個 library 層；文獻城邦只參考概念 |
 | [research-islands-as-reports](adr/research-islands-as-reports.md) | 島是由某個時間點的證據與立場建成的研究報告；大地與天空兩層；個人與團體各自保管、一個介面互相引用；本機搜尋與聯合搜尋的品質（Proposed） |
-| [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) | 部署成服務：登入前是靜態匯出的公開 demo、登入後才看完整資料；來源版本的散布欄位（版權狀況，預設只給筆記）；本機與組織資料在使用者機器上混合；三個 Milestone 由低風險開始 |
-| [publish-the-public-demo](adr/publish-the-public-demo.md) | 公開 demo 由擁有者在自己的 Mac 匯出固定版本，手動套用到專用的靜態 Cloudflare Worker；發布前重跑邊界檢查、失敗不發布、可以撤回（Proposed） |
+| [hosted-service-and-public-demo](adr/hosted-service-and-public-demo.md) | 部署成服務：靜態匯出的公開層 demo（2027-01-01 起要登入才能看）、登入後才看完整資料；來源版本的散布欄位（版權狀況，預設只給筆記）；本機與組織資料在使用者機器上混合；三個 Milestone 由低風險開始 |
+| [publish-the-public-demo](adr/publish-the-public-demo.md) | 只含公開層的靜態 demo 放在登入之後：擁有者在自己的 Mac 匯出固定版本，手動套用到專用的靜態 Cloudflare Worker；發布前重跑邊界檢查、失敗不發布、可以撤回（Proposed） |
 
 ## 待決定（各 ADR 的 Unresolved 彙整）
 
