@@ -2,7 +2,7 @@
 
 這份文件列出把 `csarc-skypiea serve` 放到一台主機上時，這個 repo 要求的設定、祕密的放法、日誌的內容與出事後的處置。它是 [hosted-service-plan](../hosted-service-plan.md) 的 S9（本 repo 這一側），威脅模型是 [hosted-service](../threat-models/hosted-service.md)。
 
-實際的主機、費用、WARP 的路由與登錄設定、身分閘道、防火牆與名冊的維護不在本 repo，由部署的負責人決定（計畫的 D2）。D2 已在 2027-01-01 決定走 WARP，沒有網域，見〈成員要先做的事〉。這份文件不寫任何真實的位址或名稱，也不替還沒決定的事先下結論。
+實際的主機、費用、Access 的設定、身分閘道、防火牆與名冊的維護不在本 repo，由部署的負責人決定（計畫的 D2）。成員經 Cloudflare Access 登入（2027-01-01），見〈成員要先做的事〉。這份文件不寫任何真實的位址或名稱，也不替還沒決定的事先下結論。
 
 文件只寫目前主線已經有的行為。還沒有的部分在最後一節列出，並標明由哪一個 Task 補；在它們完成之前，不要把服務對外開放給真實使用者。
 
@@ -51,22 +51,38 @@ repo 根目錄的 `Dockerfile` 與 `compose.yaml` 把服務包成一個容器，
 | `[service] audit_log` | 是 | 稽核鏈檔路徑。沒有設定時，服務不提供任何原文 |
 | `[service] content_branch`、`content_interval` | 建議 | 內容只追這一個分支；間隔 60 到 86400 秒，建議 300。沒設就不自動更新 |
 | `[service.limits]` | 否 | 頻率與每日上限，預設值是保守的起始值，要用真實用量調整。用 `service-limits show` 看生效的數字 |
-| `[service] identity` | 是 | 必須是 `"trusted-headers"`；沒有就不啟動。身分來自同一台主機上的閘道送來的 `X-CSARC-Email` 與 `X-CSARC-Role`，沒有金鑰要放。對閘道的要求見下一節 |
+| `[service] identity` | 是 | `"cloudflare-access"`（經 Access 的部署，見〈Access 權杖的驗證〉）或 `"trusted-headers"`；沒有就不啟動。身分來自同一台主機上的閘道送來的 `X-CSARC-Email` 與 `X-CSARC-Role`，沒有金鑰要放。對閘道的要求見下一節 |
 | 原文的 store 與其唯讀金鑰 | 是 | 工作區的 `stores` 與參照，見〈原文與 store 金鑰〉 |
 
 不要把任何金鑰、權杖、連結或 bucket 的名稱與端點寫進設定檔、名冊、內容 repo 或本 repo 的任何檔案。
 
 ## 成員要先做的事
 
-依 D2（2027-01-01 擁有者決定，選丙），服務沒有公開主機名稱，成員只能經 WARP 連到它。成員第一次使用之前要：
+擁有者 2027-01-01 決定：成員經 Cloudflare Access 登入，和組織的其他服務一樣，取代原先只經 WARP 的做法（只改這個服務）。不做 TLS 解密，不需要裝置憑證。
 
-1. 在自己的電腦安裝 WARP 用戶端。
-2. 用組織的帳號登錄到組織的 WARP 設定。
-3. 連上 WARP 之後才連得到服務。沒登錄或沒連上時連不到，是預期的行為，不是服務的故障。
+1. 成員用組織的帳號在 Access 的登入頁登入。
+2. 沒登入或不在允許名單的人在 Access 就被擋下。
 
-登錄的步驟、名單與路由由部署負責人維護，不在本 repo。服務不要為了方便連線而開到 WARP 以外的路徑（公開主機名稱、隧道、轉接）。
+Access 的應用程式、允許名單與它前面的路由由部署負責人維護，不在本 repo。
 
-還沒有答案的部分：身分怎麼經 WARP 交給服務（閘道是否仍能送 `X-CSARC-Email` 與 `X-CSARC-Role`），以及服務監聽在哪個位址，由部署負責人向組織的閘道管理者確認。答案出來之前，下面的〈對閘道的要求〉維持原樣，不要把它當成已經適用於 WARP 的路徑。
+## Access 權杖的驗證
+
+設定 `[service] identity = "cloudflare-access"` 時，服務除了兩個身分標頭，還要求請求帶一個通過驗證的 `Cf-Access-Jwt-Assertion`：
+
+```toml
+[service]
+identity = "cloudflare-access"
+access_team_domain = "<team>.cloudflareaccess.com"
+access_audience = "<Access 應用程式的 audience tag>"
+```
+
+- 需要 `csarc-skypiea[access]` 的套件（映像已包含）；缺套件或缺任一設定值，服務不啟動。
+- 檢查：RS256 簽章（公鑰從團隊的 certs 端點依 `kid` 取得）、issuer、audience、`exp`、`nbf`（容許 30 秒時差），以及權杖的 email 和 `X-CSARC-Email` 相同（不分大小寫）。任一不符回 401 並寫稽核（`reason` 以 `token-` 開頭）。
+- 公鑰保留一小時；遇到不認得的 `kid` 會重讀，最多每 60 秒一次。沒有一小時內讀到的公鑰時回 503（`keys-unavailable`），不放行。
+- 主機要能用 HTTPS 連到團隊的 certs 端點。
+- 權杖不驗角色：`X-CSARC-Role` 仍由服務前面的閘道設定，下面〈對閘道的要求〉照樣適用。
+- 閘道若送出不是回環名稱的 `Host`，要設 `[service] hosts`；清單裡要保留 `127.0.0.1:<埠>`，否則容器的健康檢查會失敗。
+- `identity = "trusted-headers"` 不驗權杖。經 Access 的部署要用 `cloudflare-access`。
 
 ## 對閘道的要求
 
@@ -129,7 +145,7 @@ repo 根目錄的 `Dockerfile` 與 `compose.yaml` 把服務包成一個容器，
 
 ## 拒絕啟動的情況
 
-`serve` 在下列情況不啟動，並說明缺什麼：沒有設定 `identity = "trusted-headers"`、綁到代表所有位址的位址、綁的不是回環位址（這個模式下 `--allow-non-loopback` 無效）、埠不在 0 到 65535、埠被佔用。這是故意的：缺設定時寧可不啟動，也不降級成沒有檢查。
+`serve` 在下列情況不啟動，並說明缺什麼：沒有設定 `identity`、`cloudflare-access` 缺設定值或套件、綁到代表所有位址的位址、綁的不是回環位址（這個模式下 `--allow-non-loopback` 無效）、埠不在 0 到 65535、埠被佔用。這是故意的：缺設定時寧可不啟動，也不降級成沒有檢查。
 
 ## 事後處置
 
@@ -186,6 +202,6 @@ repo 根目錄的 `Dockerfile` 與 `compose.yaml` 把服務包成一個容器，
 
 | 缺的 | 補的 Task | 在那之前 |
 | --- | --- | --- |
-| 主機、費用、WARP 的路由與登錄設定、防火牆、閘道、名冊的維護、排程 | 部署負責人（D2） | 不在本 repo |
+| 主機、費用、Access 的設定、防火牆、閘道、名冊的維護、排程 | 部署負責人（D2） | 不在本 repo |
 
 威脅 T9（金鑰外洩）有日誌、回應與稽核檔不含祕密的測試，涵蓋原文端點的成功與各種失敗。威脅 T15（cookie 污染）目前的做法是服務完全不設 cookie，並有測試；日後若要設，必須是 `Secure`、`HttpOnly`、`SameSite=Strict`、不設 `Domain`，並更新威脅模型。

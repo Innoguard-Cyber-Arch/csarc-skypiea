@@ -38,6 +38,12 @@ TLP_LABELS = (
 DEFAULT_CACHE_PATH = "~/.cache/csarc-skypiea"
 DEFAULT_SERVICE_LISTEN = "127.0.0.1"
 SERVICE_IDENTITY_HEADERS = "trusted-headers"
+# The same headers, and the Cloudflare Access token must verify as well.
+SERVICE_IDENTITY_ACCESS = "cloudflare-access"
+SERVICE_IDENTITIES = (SERVICE_IDENTITY_HEADERS, SERVICE_IDENTITY_ACCESS)
+# Only a team domain of the provider: the keys are fetched from this host.
+_TEAM_DOMAIN = re.compile(r"[a-z0-9-]+\.cloudflareaccess\.com")
+_AUDIENCE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 DEFAULT_SERVICE_PORT = 8080
 # A ``Host`` header value: a name or a bracketed address, and maybe a port.
 _HOST_VALUE = re.compile(
@@ -112,10 +118,15 @@ class ServiceConfig:
         port: The port to listen on.
         hosts: The ``Host`` values the service answers. Empty means the
             loopback names with the port it listens on.
-        identity: How the service learns who asks. Only ``trusted-headers``
-            exists: the gateway on this machine sends the verified email and
-            role in headers. ``None`` while it is not set; the service does
-            not start without it.
+        identity: How the service learns who asks. ``trusted-headers``: the
+            gateway on this machine sends the verified email and role in
+            headers. ``cloudflare-access``: the same, and the Access token of
+            the request must verify too. ``None`` while it is not set; the
+            service does not start without it.
+        access_team_domain: The Access team domain; set only with
+            ``cloudflare-access``.
+        access_audience: The audience tag of the Access application; set
+            only with ``cloudflare-access``.
         roster: The file with the users, their roles and the ceiling each
             role grants per workspace. ``None`` while it is not set; a user
             then sees nothing.
@@ -138,6 +149,8 @@ class ServiceConfig:
     content_interval: int | None = None
     limits: Limits = field(default_factory=Limits)
     hosts: tuple[str, ...] = ()
+    access_team_domain: str = ""
+    access_audience: str = ""
 
 
 @dataclass(frozen=True)
@@ -489,6 +502,8 @@ class _Validator:
                 "port",
                 "hosts",
                 "identity",
+                "access_team_domain",
+                "access_audience",
                 "roster",
                 "audit_log",
                 "content_branch",
@@ -525,6 +540,7 @@ class _Validator:
             interval,
             limits,
             self.service_hosts(raw),
+            *self.service_access(raw, identity),
         )
 
     def service_hosts(self, raw: Mapping[str, Any]) -> tuple[str, ...]:
@@ -544,12 +560,35 @@ class _Validator:
         if "identity" not in raw:
             return None
         text = self.string(raw["identity"], "service.identity")
-        if text and text != SERVICE_IDENTITY_HEADERS:
-            self.add(
-                "service.identity", f"must be '{SERVICE_IDENTITY_HEADERS}'"
-            )
+        if text and text not in SERVICE_IDENTITIES:
+            names = " or ".join(f"'{name}'" for name in SERVICE_IDENTITIES)
+            self.add("service.identity", f"must be {names}")
             return None
         return text or None
+
+    def service_access(
+        self, raw: Mapping[str, Any], identity: str | None
+    ) -> tuple[str, str]:
+        found: list[str] = []
+        for name, pattern, what in (
+            ("access_team_domain", _TEAM_DOMAIN, "<team>.cloudflareaccess.com"),
+            ("access_audience", _AUDIENCE, "the audience tag"),
+        ):
+            where = f"service.{name}"
+            text = self.string(raw[name], where) if name in raw else None
+            if identity != SERVICE_IDENTITY_ACCESS:
+                # Set but unused would look like a check that is not made.
+                if name in raw:
+                    self.add(
+                        where,
+                        f"needs identity = '{SERVICE_IDENTITY_ACCESS}'",
+                    )
+            elif name not in raw:
+                self.add(where, f"is required: {what}")
+            elif text and not pattern.fullmatch(text):
+                self.add(where, f"must be {what}")
+            found.append(text or "")
+        return found[0], found[1]
 
     def service_limits(self, raw: Mapping[str, Any]) -> Limits:
         if "limits" not in raw:

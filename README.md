@@ -508,7 +508,7 @@ csarc-skypiea store mirror --manifest rag/team.json rag/team-store --store team-
 
 ## 登入後服務
 
-`serve` 是[部署成服務](docs/adr/hosted-service-and-public-demo.md)的第二個 Milestone 的服務：它只讀（只接受 GET 與 HEAD，其他一律 405），只有 `/health` 不需要身分，其他路徑沒有通過身分檢查一律回 401；通過後只回答使用者看得到的內容（見〈內容端點（S4）〉）。身分走可信標頭路線（S2，擁有者 2026-12-31 決定）：同一台主機上的閘道驗證使用者，把電子郵件與角色放進標頭交給服務；沒有 JWT、沒有金鑰、沒有換金鑰的排程。威脅模型見 [docs/threat-models/hosted-service.md](docs/threat-models/hosted-service.md)。
+`serve` 是[部署成服務](docs/adr/hosted-service-and-public-demo.md)的第二個 Milestone 的服務：它只讀（只接受 GET 與 HEAD，其他一律 405），只有 `/health` 不需要身分，其他路徑沒有通過身分檢查一律回 401；通過後只回答使用者看得到的內容（見〈內容端點（S4）〉）。身分走可信標頭路線（S2，擁有者 2026-12-31 決定）：同一台主機上的閘道驗證使用者，把電子郵件與角色放進標頭交給服務；沒有 JWT、沒有金鑰、沒有換金鑰的排程。經 Cloudflare Access 的部署改用 `identity = "cloudflare-access"`，另外驗證 Access 權杖，見[部署文件](docs/deployment/login-service.md)。威脅模型見 [docs/threat-models/hosted-service.md](docs/threat-models/hosted-service.md)。
 
 ```toml
 [service]

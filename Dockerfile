@@ -8,7 +8,8 @@ RUN pip install --no-cache-dir --disable-pip-version-check uv==0.12.15
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
-RUN UV_PYTHON_DOWNLOADS=never uv sync --locked --no-dev --no-editable
+RUN UV_PYTHON_DOWNLOADS=never uv sync --locked --no-dev --no-editable \
+    --extra access
 
 FROM base
 # git and ssh are for the content update of [service] content_interval.

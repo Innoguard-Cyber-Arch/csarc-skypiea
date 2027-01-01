@@ -15,6 +15,7 @@ from collections.abc import Callable
 from csarc_skypiea.commands.base import Command, Context
 from csarc_skypiea.commands.service_content import describe
 from csarc_skypiea.service import ServiceError, ServiceServer, settings
+from csarc_skypiea.service_access import AccessUnavailableError
 from csarc_skypiea.service_audit import AuditError, AuditLog, iter_records
 from csarc_skypiea.service_content import ContentUpdater, WorkspaceUpdate
 from csarc_skypiea.service_limits import Limiter
@@ -124,7 +125,7 @@ def run(ctx: Context, args: argparse.Namespace) -> int:
             (lambda: updater.status().stale) if updater is not None else None,
             Stores(store_opener(ctx)),
         )
-    except AuditError as error:
+    except (AuditError, AccessUnavailableError) as error:
         ctx.err(f"ERROR: {error}")
         return 1
     except OSError as error:
