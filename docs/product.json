@@ -7,11 +7,18 @@
   "handbook": null,
   "adrs": [
     {
+      "file": "docs/adr/publish-the-public-demo.md",
+      "title": "把 demo 的靜態匯出發布到登入後的網站",
+      "status": "Accepted",
+      "date": "2027-01-01",
+      "decision": "1. 發布位置：一個放在 Cloudflare Access 之後、只提供靜態檔的小型 Cloudflare Worker。    - Access 應用程式以一次性驗證碼做兩步登入；不需要 DNS zone；訪客只需要瀏覽器。    - Worker 對每一個請求（含每一個靜態檔）先驗證 Access 權杖（簽章、issuer、audience、有效期限），缺少、不符或無法驗證就拒絕。Cloudflare 預設可以不執行 Work⋯⋯"
+    },
+    {
       "file": "docs/adr/hosted-service-and-public-demo.md",
-      "title": "部署成服務：公開層的靜態 demo、登入後的完整資料，以及和本機資料混合",
+      "title": "部署成服務：登入前的公開 demo、登入後的完整資料，以及和本機資料混合",
       "status": "Proposed",
       "date": "2026-12-27",
-      "decision": "1. 一份程式、兩層：公開 demo 與登入服務。    - 公開 demo 是靜態內容：事先匯出、放在靜態主機上、部署端要登入才能看（2027-01-01 起），沒有伺服器程式、沒有寫入、自己沒有登入功能、不接觸 store 與原始檔。    - 登入服務是一個唯讀的網頁服務（第一版），部署在組織的虛擬機上，由組織既有的身分閘道保護；寫入與遠端掛載是後面的 Milestone（決定 9）。    - 兩層共用同一個前端與同一份版面資料格式；差別在於資料從哪裡來、有哪些端點。"
+      "decision": "1. 一份程式、兩層：公開 demo 與登入服務。    - 公開 demo 是靜態內容：事先匯出、放在靜態主機上，沒有伺服器程式、沒有寫入、自己沒有登入功能、不接觸 store 與原始檔。2027-01-01 起，部署端在它前面加登入，並在 Worker 驗證登入權杖。    - 登入服務是一個唯讀的網頁服務（第一版），部署在組織的虛擬機上，由組織既有的身分閘道保護；寫入與遠端掛載是後面的 Milestone（決定 9）。    ⋯⋯"
     },
     {
       "file": "docs/adr/research-islands-as-reports.md",
