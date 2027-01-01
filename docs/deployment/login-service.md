@@ -12,6 +12,19 @@
 - 只綁回環位址（可信標頭模式，`--allow-non-loopback` 無效）；代表所有位址的 `0.0.0.0`、`::` 與空字串一律拒絕。服務應該放在閘道後面，不直接面對網路。
 - 只有 `/health` 不需要身分，其他路徑沒有身分一律 401。
 
+## 容器
+
+repo 根目錄的 `Dockerfile` 與 `compose.yaml` 把服務包成一個容器，適用於 Linux 主機。基底映像以 digest 固定，更新時改 digest 並重新建置。映像裡沒有設定、內容或祕密。
+
+- 網路用主機網路（`network_mode: host`），服務只聽主機的 `127.0.0.1`。不要改成發布埠：那樣服務得在容器裡聽所有位址、接受不是回環的對端，本服務拒絕這兩件事。因此容器也連得到主機回環上的其他服務。
+- 埠由 `CSARC_SKYPIEA_PORT` 決定，預設 8765；健康檢查用 `/health`。
+- 三個必填的主機資料夾：`CSARC_SKYPIEA_ETC`（`config.toml` 與名冊，唯讀掛到 `/etc/csarc-skypiea`）、`CSARC_SKYPIEA_CONTENT`（內容檢出，掛到 `/srv/content`）、`CSARC_SKYPIEA_STATE`（稽核鏈的資料夾，掛到 `/var/lib/csarc-skypiea`）。設定檔裡的路徑要寫容器內的路徑。
+- `CSARC_SKYPIEA_UID`、`CSARC_SKYPIEA_GID` 要設成主機上服務帳號的編號，改了之後重新建置；否則 git 會拒絕操作內容檢出。
+- store 金鑰用 `env:` 參照。變數由部署端的祕密儲存放進行程環境，另用一個不進 repo 的 override 檔只列變數名稱（`environment: [名稱]`），不要把值寫進任何檔案。內容更新用的唯讀憑證也由部署端掛入。
+- 記憶體上限預設 256 MiB，用 `CSARC_SKYPIEA_MEMORY` 調整。量測假設：500 張卡、500 則筆記、25 座島、多人同時讀，行程峰值約 47 MiB（macOS 上量，不含 git 更新內容）。內容遠多於此時要重新量。
+
+容器不改變〈對閘道的要求〉：主機上能連回環的行程仍然可以自己送身分標頭。
+
 ## 帳號與檔案
 
 用一個專用的作業系統帳號跑服務，這個帳號不用來登入，也不屬於任何管理群組。
