@@ -1,4 +1,4 @@
-"""Package, check and apply the public demo.
+"""Package, check and apply the read-only demo of the public tier.
 
 This implements the publish-the-public-demo ADR on top of
 :func:`~csarc_skypiea.public_export.export_public`:
@@ -758,7 +758,7 @@ def publish(
         site = Path(scratch) / "site"
         commit = check(notes, release, site)
         answer = confirm(
-            f"Type the tag '{release.tag}' to publish it to the public site: "
+            f"Type the tag '{release.tag}' to publish it to the demo site: "
         )
         if answer.strip() != release.tag:
             raise DemoError(

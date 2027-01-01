@@ -1,4 +1,4 @@
-"""The ``demo`` command: preview, pack, check and publish the public demo.
+"""The ``demo`` command: preview, pack, check and publish the demo.
 
 See :mod:`csarc_skypiea.public_demo`. No action creates a release, and only
 ``publish`` changes anything outside this computer, through the program that
@@ -133,7 +133,7 @@ ACTIONS = {
 
 COMMAND = Command(
     name="demo",
-    help="preview, pack, check or publish the public demo",
+    help="preview, pack, check or publish the read-only demo",
     configure=configure,
     run=run,
 )

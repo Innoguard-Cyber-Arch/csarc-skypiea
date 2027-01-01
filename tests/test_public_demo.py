@@ -482,6 +482,27 @@ def test_publish_does_not_apply(
     assert not program[1].exists()
 
 
+def test_the_wording_does_not_call_the_site_public(
+    repo: Path,
+    released: FakeGitHub,
+    program: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    asked: list[str] = []
+
+    def answer(question: str) -> str:
+        asked.append(question)
+        return "no"
+
+    monkeypatch.setattr(demo_command, "confirm", answer)
+    assert publish(repo, released, program[0])[0] == 1
+    assert "to the demo site" in asked[0]
+    with pytest.raises(SystemExit):
+        demo(repo, "--help")
+    assert "public" not in capsys.readouterr().out
+
+
 def test_publish_reports_a_failed_program(
     repo: Path,
     released: FakeGitHub,

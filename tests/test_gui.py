@@ -3616,9 +3616,9 @@ def test_static_export_shows_mark_date_and_login_note(demo: Path) -> None:
         );
         """,
     )
-    assert seen[0][0] == "公開 demo"
+    assert seen[0][0] == "唯讀 demo"
     assert seen[1][0] == f"資料產生日期\uff1a{index['generated']}"
-    assert seen[2][0] == "需要登入才能看到完整內容"
+    assert seen[2][0] == "完整內容在登入服務"
     assert seen[3][0] == ""
 
 
@@ -3636,7 +3636,7 @@ def test_static_export_missing_data_shows_error(demo: Path) -> None:
     assert "data/land.json" in seen[0]
     assert seen[0].startswith("找不到資料")
     assert seen[1] is False
-    assert seen[2] == "公開 demo"
+    assert seen[2] == "唯讀 demo"
 
 
 @needs_node
@@ -3662,12 +3662,12 @@ def test_static_export_original_needs_login(demo: Path) -> None:
         };
         """,
     )
-    assert "需要登入" in seen["locked"]["text"]
+    assert "原文在登入服務" in seen["locked"]["text"]
     assert seen["locked"]["links"] == []
     assert "sha256" not in seen["locked"]["text"]
     assert not any("pdf" in str(a) for a in seen["locked"]["attrs"])
     assert seen["open"]["links"] == ["https://example.org/ok.pdf"]
-    assert "需要登入" not in seen["open"]["text"]
+    assert "原文在登入服務" not in seen["open"]["text"]
     assert seen["unsafe"] is None
 
 
