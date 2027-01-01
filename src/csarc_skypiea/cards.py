@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 
 from csarc_skypiea.config import TLP_LABELS
+from csarc_skypiea.content_read import read_content
 
 SCHEMA = 1
 SOURCES_DIR = "sources"
@@ -348,7 +349,7 @@ def parse_card(text: str, where: str = "card") -> SourceCard:
     """
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError as error:
+    except (yaml.YAMLError, ValueError, RecursionError) as error:
         raise CardError([f"{where}: not valid YAML: {error}"]) from None
     return _CardReader(where).read(data)
 
@@ -593,9 +594,12 @@ class CardRepository:
         for path in sorted(self.folder.glob(f"*{CARD_SUFFIX}")):
             where = f"{SOURCES_DIR}/{path.name}"
             try:
-                card = parse_card(path.read_text(encoding="utf-8"), where)
+                card = parse_card(read_content(path), where)
             except CardError as error:
                 problems.extend(error.problems)
+                continue
+            except ValueError as error:
+                problems.append(f"{where}: cannot be read: {error}")
                 continue
             if path.stem != card.short:
                 problems.append(f"{where}: id: must match the file name")

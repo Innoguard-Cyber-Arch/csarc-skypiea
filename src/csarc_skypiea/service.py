@@ -9,6 +9,10 @@ before any content is served, so that each later endpoint is behind them:
 - It does not start without the identity mode ``trusted-headers`` and a
   loopback address. ``--allow-non-loopback`` does not work in this mode, and
   the service never listens on every address.
+- It answers only a request with one ``Host`` header that it was set to
+  answer (``[service] hosts``, else the loopback names and the port). Any
+  other gets 421 and an audit record, so a web page that points its own
+  name at this machine reaches nothing.
 - Only ``/health`` answers without an identity, and it holds no content.
   Every other request needs a loopback peer and exactly one
   ``X-CSARC-Email`` and one ``X-CSARC-Role`` header with a valid email and a
@@ -93,11 +97,13 @@ class ServiceSettings:
         host: The address to listen on.
         port: The port; ``0`` lets the system pick a free one.
         identity: The identity mode; only ``trusted-headers``.
+        hosts: The configured ``Host`` values; empty means the defaults.
     """
 
     host: str
     port: int
     identity: str
+    hosts: tuple[str, ...] = ()
 
 
 def is_loopback(host: str) -> bool:
@@ -156,7 +162,23 @@ def settings(
         )
     if not 0 <= number <= 65535:
         raise ServiceError(f"'{number}' is not a port from 0 to 65535.")
-    return ServiceSettings(host, number, config.identity)
+    return ServiceSettings(host, number, config.identity, config.hosts)
+
+
+def allowed_hosts(checked: ServiceSettings, port: int) -> frozenset[str]:
+    """Return the ``Host`` values to answer, in lower case.
+
+    Args:
+        checked: The settings after every check.
+        port: The port the server is bound to.
+    """
+    if checked.hosts:
+        return frozenset(value.lower() for value in checked.hosts)
+    listen = f"[{checked.host}]" if ":" in checked.host else checked.host
+    names = {"127.0.0.1", "[::1]", *LOOPBACK_NAMES, listen.lower()}
+    found = {f"{name}:{port}" for name in names}
+    # A client leaves out the port of plain HTTP.
+    return frozenset(found | names if port == 80 else found)
 
 
 def peer_is_loopback(address: str) -> bool:
@@ -250,6 +272,18 @@ class ServiceHandler(BaseHTTPRequestHandler):
 
     def _answer(self, *, send_body: bool) -> None:
         path = self.path.split("?", 1)[0]
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or hosts[0].strip().lower() not in (
+            self._service.hosts
+        ):
+            self._refuse(
+                "host-not-allowed",
+                UNKNOWN_WHO,
+                send_body,
+                HTTPStatus.MISDIRECTED_REQUEST,
+                "This service does not answer for that host.",
+            )
+            return
         if path == HEALTH_PATH:
             self._send(HTTPStatus.OK, {"status": "ok"}, send_body)
             return
@@ -267,7 +301,11 @@ class ServiceHandler(BaseHTTPRequestHandler):
             )
         except RosterError:
             self._refuse(
-                "roster-unreadable", email, send_body, unavailable=True
+                "roster-unreadable",
+                email,
+                send_body,
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "The roster cannot be read.",
             )
             return
         shown = page(path)
@@ -524,8 +562,8 @@ class ServiceHandler(BaseHTTPRequestHandler):
         reason: str,
         who: str,
         send_body: bool,
-        *,
-        unavailable: bool = False,
+        status: HTTPStatus = HTTPStatus.UNAUTHORIZED,
+        message: str = "A verified identity is required.",
     ) -> None:
         audit = self._service.audit
         if audit is not None:
@@ -541,18 +579,7 @@ class ServiceHandler(BaseHTTPRequestHandler):
                 audit.record(entry)
             except AuditError:
                 sys.stderr.write("audit record not written\n")
-        if unavailable:
-            self._send(
-                HTTPStatus.SERVICE_UNAVAILABLE,
-                {"error": "The roster cannot be read."},
-                send_body,
-            )
-        else:
-            self._send(
-                HTTPStatus.UNAUTHORIZED,
-                {"error": "A verified identity is required."},
-                send_body,
-            )
+        self._send(status, {"error": message}, send_body)
 
     def _refuse_method(self) -> None:
         self._send(
@@ -649,6 +676,7 @@ class ServiceServer(ThreadingHTTPServer):
             self.address_family = socket.AF_INET6
         super().__init__((checked.host, checked.port), ServiceHandler)
         self.checked = checked
+        self.hosts = allowed_hosts(checked, self.server_address[1])
         self.audit = audit
         self.roster = roster
         self.catalog = catalog

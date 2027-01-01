@@ -251,6 +251,9 @@ def _note_labels(
     labels: dict[str, list[str | None]] = defaultdict(list)
     for note in notes:
         labels[note.path].append(note.classification or None)
+        if note.damaged:
+            # What was not read may name a personal source: hide it whole.
+            labels[note.path].append(PERSONAL)
         labels[note.path] += _cited((c.id for c in note.citations), cards)
     return dict(labels)
 
