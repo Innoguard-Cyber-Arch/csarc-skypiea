@@ -5,6 +5,7 @@ in a module of this package and add it to :data:`COMMANDS`.
 """
 
 from csarc_skypiea.commands import (
+    demo,
     gui,
     islands,
     layout,
@@ -42,6 +43,7 @@ COMMANDS: tuple[Command, ...] = (
     topics.COMMAND,
     rag.COMMAND,
     public.COMMAND,
+    demo.COMMAND,
     serve.COMMAND,
     service_audit.COMMAND,
     service_content.COMMAND,
