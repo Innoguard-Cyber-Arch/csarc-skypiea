@@ -27,6 +27,7 @@ from csarc_skypiea.service_access import (
     TokenError,
 )
 from csarc_skypiea.service_audit import AuditLog, iter_records
+from csarc_skypiea.service_policy import FileRoster, Roster
 
 _ = loopback_only
 
@@ -171,6 +172,15 @@ def test_without_recent_keys_everything_is_refused() -> None:
         verifier.verify(token(), EMAIL)
 
 
+def roster_file(folder: Path, text: str | None = None) -> Path:
+    path = folder / "roles.toml"
+    if text is None:
+        # Another case than the header, as a person would write it.
+        text = f'[users."{EMAIL.title()}"]\nroles = ["users"]\n'
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 @pytest.fixture
 def served(tmp_path: Path) -> Iterator[tuple[ServiceServer, Certs, Path]]:
     certs = Certs("one")
@@ -184,6 +194,7 @@ def served(tmp_path: Path) -> Iterator[tuple[ServiceServer, Certs, Path]]:
             access_audience=AUDIENCE,
         ),
         AuditLog(audit),
+        Roster(FileRoster(roster_file(tmp_path)), {"team": ("public",)}),
         verifier=certs.verifier(),
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -193,12 +204,14 @@ def served(tmp_path: Path) -> Iterator[tuple[ServiceServer, Certs, Path]]:
     server.server_close()
 
 
-def ask(server: ServiceServer, *tokens: str, path: str = "/x") -> int:
+def ask(
+    server: ServiceServer, *tokens: str, path: str = "/x", role: str = "users"
+) -> int:
     port = server.server_address[1]
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     connection.putrequest("GET", path)
     connection.putheader("X-CSARC-Email", EMAIL)
-    connection.putheader("X-CSARC-Role", "users")
+    connection.putheader("X-CSARC-Role", role)
     for value in tokens:
         connection.putheader("Cf-Access-Jwt-Assertion", value)
     connection.endheaders()
@@ -226,6 +239,38 @@ def test_the_service_needs_the_token_as_well_as_the_headers(
         "token-email-mismatch",
         "keys-unavailable",
     ]
+
+
+def test_a_role_the_roster_does_not_give_the_email_is_refused(
+    served: tuple[ServiceServer, Certs, Path],
+) -> None:
+    server, _, audit = served
+    assert ask(server, token(), role="admins") == 401
+    assert ask(server, token(), role="users") == 404
+    assert [record.reason for record in iter_records(audit)] == [
+        "role-not-granted"
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[roles.users]\nteam = "public"\n',
+        '[users."other@example.test"]\nroles = ["users"]\n',
+        f'[users."{EMAIL}"]\nroles = ["users"]\n'
+        f'[users."{EMAIL.upper()}"]\nroles = ["users"]\n',
+    ],
+)
+def test_an_email_without_one_roster_entry_gets_no_role(
+    served: tuple[ServiceServer, Certs, Path], tmp_path: Path, text: str
+) -> None:
+    server, _certs, _audit = served
+    server.roster = Roster(
+        FileRoster(roster_file(tmp_path, text)), {"team": ("public",)}
+    )
+    assert ask(server, token()) == 401
+    server.roster = None
+    assert ask(server, token()) == 401
 
 
 def config_of(tmp_path: Path, lines: str) -> ServiceConfig:

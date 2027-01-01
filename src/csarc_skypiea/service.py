@@ -19,7 +19,9 @@ before any content is served, so that each later endpoint is behind them:
   ``X-CSARC-Email`` and one ``X-CSARC-Role`` header with a valid email and a
   known role; else it gets 401 and an audit record. No other header counts.
 - In the ``cloudflare-access`` mode the request also needs one Access token
-  that verifies and names the same email (:mod:`csarc_skypiea.service_access`).
+  that verifies and names the same email (:mod:`csarc_skypiea.service_access`),
+  and ``X-CSARC-Role`` must be a role that ``[users]`` of the roster gives
+  that email.
 - Nothing in a request names an address to connect to, and nothing in a
   request is logged beyond the method and the path without its query.
 
@@ -320,6 +322,12 @@ class ServiceHandler(BaseHTTPRequestHandler):
             return
         roster = self._service.roster
         try:
+            # A verified email says who asks, not which role: the roster does.
+            if self._service.verifier is not None and (
+                roster is None or not roster.holds(email, role)
+            ):
+                self._refuse("role-not-granted", email, send_body)
+                return
             self.user = (
                 roster.asserted(email, role)
                 if roster is not None

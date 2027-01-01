@@ -47,7 +47,7 @@ repo 根目錄的 `Dockerfile` 與 `compose.yaml` 把服務包成一個容器，
 | --- | --- | --- |
 | `[service] listen`、`port` | 否 | 預設 `127.0.0.1`、`8080`。閘道在同一台主機時維持預設 |
 | `[service] hosts` | 閘道送的 `Host` 不是回環名稱時必要 | 服務只回應列在這裡的 `Host` 值（要含 port，預設 port 除外）；其他回 421 並留稽核，`/health` 也一樣。沒設時只回應 `127.0.0.1`、`localhost`、`[::1]` 與監聽位址加監聽的 port |
-| `[service] roster` | 是 | 名冊檔路徑，只用其中的 `[roles.<角色>]`（每個角色在各工作區的等級上限，只能等於或低於組織預設：`admins` 到 `secret`、`developers` 到 `private`、`testers` 與 `users` 到 `public`；放寬時整份名冊拒絕；`personal` 任何人都看不到）；服務沒有人員名冊。沒有設定時沒有人看得到任何東西（預設拒絕）；讀不到時一律拒絕 |
+| `[service] roster` | 是 | 名冊檔路徑。`[users]` 只有 `cloudflare-access` 模式會讀（見〈Access 權杖的驗證〉）；另一個模式只用其中的 `[roles.<角色>]`（每個角色在各工作區的等級上限，只能等於或低於組織預設：`admins` 到 `secret`、`developers` 到 `private`、`testers` 與 `users` 到 `public`；放寬時整份名冊拒絕；`personal` 任何人都看不到）；`trusted-headers` 模式沒有人員名冊。沒有設定時沒有人看得到任何東西（預設拒絕）；讀不到時一律拒絕 |
 | `[service] audit_log` | 是 | 稽核鏈檔路徑。沒有設定時，服務不提供任何原文 |
 | `[service] content_branch`、`content_interval` | 建議 | 內容只追這一個分支；間隔 60 到 86400 秒，建議 300。沒設就不自動更新 |
 | `[service.limits]` | 否 | 頻率與每日上限，預設值是保守的起始值，要用真實用量調整。用 `service-limits show` 看生效的數字 |
@@ -80,7 +80,14 @@ access_audience = "<Access 應用程式的 audience tag>"
 - 檢查：RS256 簽章（公鑰從團隊的 certs 端點依 `kid` 取得）、issuer、audience、`exp`、`nbf`（容許 30 秒時差），以及權杖的 email 和 `X-CSARC-Email` 相同（不分大小寫）。任一不符回 401 並寫稽核（`reason` 以 `token-` 開頭）。
 - 公鑰保留一小時；遇到不認得的 `kid` 會重讀，最多每 60 秒一次。沒有一小時內讀到的公鑰時回 503（`keys-unavailable`），不放行。
 - 主機要能用 HTTPS 連到團隊的 certs 端點。
-- 權杖不驗角色：`X-CSARC-Role` 仍由服務前面的閘道設定，下面〈對閘道的要求〉照樣適用。
+- 角色以名冊為準：`X-CSARC-Role` 必須是名冊 `[users."<email>"]` 的 `roles` 裡給這個 email 的角色（email 不分大小寫），否則回 401 並寫稽核（`role-not-granted`）。沒有名冊、名冊沒有這個人、或同一 email 有兩筆只差大小寫的紀錄，一律拒絕。名冊因此要列出成員，和 `[roles.<角色>]` 放在同一個檔：
+
+  ```toml
+  [users."member@example.test"]
+  roles = ["developers"]
+  ```
+
+- 權杖本身不帶角色：`X-CSARC-Email` 與 `X-CSARC-Role` 仍由服務前面的閘道設定，下面〈對閘道的要求〉照樣適用。
 - 閘道若送出不是回環名稱的 `Host`，要設 `[service] hosts`；清單裡要保留 `127.0.0.1:<埠>`，否則容器的健康檢查會失敗。
 - `identity = "trusted-headers"` 不驗權杖。經 Access 的部署要用 `cloudflare-access`。
 
@@ -181,7 +188,7 @@ access_audience = "<Access 應用程式的 audience tag>"
 2. 確認閘道仍然刪除請求裡的 `X-CSARC-*` 標頭：用一個不是管理者的帳號送出自己帶 `X-CSARC-Role: admins` 的請求，看得到的是否仍是自己的角色。
 3. 確認服務只綁在回環位址、沒有被改成對外；確認閘道是唯一的入口。
 4. 檢查主機上有誰能以高權限執行行程或連到服務：本機管理者本來就能偽造標頭（接受的風險），要確認沒有多出來的人。
-5. 需要立刻撤權時：在閘道移除該人的角色對應；再把名冊裡該角色的授權調低並重啟服務（名冊最多快取 60 秒，重啟立刻生效）。服務沒有人員名冊，撤掉一個人靠閘道，不靠服務。
+5. 需要立刻撤權時：在閘道移除該人的角色對應；再把名冊裡該角色的授權調低並重啟服務（名冊最多快取 60 秒，重啟立刻生效）。`trusted-headers` 模式沒有人員名冊，撤掉一個人靠閘道；`cloudflare-access` 模式也可以從名冊的 `[users]` 移除（最多 60 秒生效）。
 
 ### 服務帳號或主機被入侵
 
