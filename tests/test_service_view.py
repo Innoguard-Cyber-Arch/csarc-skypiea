@@ -42,7 +42,7 @@ WORKSPACE = Workspace("team", LEVELS)
 OTHER = Workspace("other", LEVELS)
 ROSTER_TEXT = (
     '[roles.users]\nteam = "public"\n'
-    '[roles.testers]\nteam = "personal"\n'
+    '[roles.testers]\nteam = "public"\n'
     '[roles.developers]\nteam = "private"\n'
     '[roles.admins]\nteam = "secret"\n'
 )
@@ -272,28 +272,18 @@ def test_a_reader_sees_only_what_the_ceiling_allows(running: Running) -> None:
     ("role", "cards", "note_paths", "islands"),
     [
         ("users", ["w:open-2024"], ["notes/open.md"], ["pub"]),
-        (
-            "testers",
-            ["w:mid-2023", "w:open-2024"],
-            ["notes/mid.md", "notes/open.md"],
-            ["mid", "pub"],
-        ),
+        ("testers", ["w:open-2024"], ["notes/open.md"], ["pub"]),
         (
             "developers",
-            ["w:deep-2022", "w:mid-2023", "w:open-2024"],
-            ["notes/low.md", "notes/mid.md", "notes/open.md"],
-            ["deep", "mid", "pub"],
+            ["w:deep-2022", "w:open-2024"],
+            ["notes/low.md", "notes/open.md"],
+            ["deep", "pub"],
         ),
         (
             "admins",
-            ["w:deep-2022", "w:mid-2023", "w:open-2024", "w:vault-2021"],
-            [
-                "notes/low.md",
-                "notes/mid.md",
-                "notes/open.md",
-                "notes/vault.md",
-            ],
-            ["deep", "mid", "pub", "vault"],
+            ["w:deep-2022", "w:open-2024", "w:vault-2021"],
+            ["notes/low.md", "notes/open.md", "notes/vault.md"],
+            ["deep", "pub", "vault"],
         ),
     ],
 )
@@ -426,7 +416,7 @@ def test_the_layout_is_the_layout_of_a_world_without_the_hidden_part(
 
 def test_the_layout_has_no_store_or_file_detail(running: Running) -> None:
     document = running.get("/api/w/team/layout", "testers").json
-    assert document["max_level"] == "personal"
+    assert document["max_level"] == "public"
     houses = [h for i in document["islands"] for h in i["houses"]]
     assert houses
     for house in houses:

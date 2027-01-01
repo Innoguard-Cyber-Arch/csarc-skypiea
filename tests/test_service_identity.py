@@ -42,7 +42,7 @@ LEVELS = ("public", "personal", "private")
 ROSTER_TEXT = (
     '[roles.admins]\nteam = "private"\n'
     '[roles.developers]\nteam = "private"\n'
-    '[roles.testers]\nteam = "personal"\n'
+    '[roles.testers]\nteam = "public"\n'
     '[roles.users]\nteam = "public"\n'
 )
 
@@ -301,7 +301,7 @@ def test_identify_names_the_reason() -> None:
     [
         ("admins", "private"),
         ("developers", "private"),
-        ("testers", "personal"),
+        ("testers", "public"),
         ("users", "public"),
     ],
 )
@@ -313,6 +313,7 @@ def test_the_role_gives_the_ceiling_to_the_visibility_function(
     assert user.name == EMAIL
     for level in LEVELS:
         allowed = LEVELS.index(level) <= LEVELS.index(ceiling)
+        allowed = allowed and level != "personal"
         assert visible(user, Item("card", "w1", "team", level)) is allowed
 
 

@@ -89,6 +89,7 @@ def test_a_user_never_sees_a_level_above_the_ceiling(
 ) -> None:
     item = Item("card", "w:x", WORKSPACE, level)
     expected = LEVELS.index(level) <= LEVELS.index(ceiling)
+    expected = expected and level != "personal"
     assert visible(user_at(ceiling), item) is expected
 
 
@@ -336,21 +337,21 @@ def write_roster(path: Path, text: str) -> Path:
 
 
 ROSTER = """
-[roles.reader]
-team = "personal"
+[roles.users]
+team = "public"
 
-[roles.analyst]
+[roles.developers]
 team = "private"
 
-[roles.owner]
+[roles.admins]
 team = "secret"
 mine = "secret"
 
 [users.alice]
-roles = ["reader"]
+roles = ["users"]
 
 [users.bob]
-roles = ["reader", "analyst"]
+roles = ["users", "developers"]
 
 [users.carol]
 roles = []
@@ -378,9 +379,9 @@ def test_a_user_gets_the_highest_ceiling_of_its_roles(tmp_path: Path) -> None:
     roster = roster_at(write_roster(tmp_path / "roster.toml", ROSTER))
     alice, bob = roster.user("alice"), roster.user("bob")
     assert alice is not None and bob is not None
-    assert alice.grants[WORKSPACE].level == "personal"
+    assert alice.grants[WORKSPACE].level == "public"
     assert bob.grants[WORKSPACE].level == "private"
-    assert bob.roles == ("reader", "analyst")
+    assert bob.roles == ("users", "developers")
 
 
 def test_a_user_with_no_roles_sees_nothing(tmp_path: Path) -> None:
@@ -417,7 +418,9 @@ roles = ["odd", "no-such-role"]
 def test_the_roster_is_read_through_a_replaceable_source() -> None:
     class Fixed:
         def read(self) -> RosterData:
-            return RosterData({"r": {WORKSPACE: "public"}}, {"eve": ("r",)})
+            return RosterData(
+                {"users": {WORKSPACE: "public"}}, {"eve": ("users",)}
+            )
 
     eve = Roster(Fixed(), {WORKSPACE: LEVELS}).user("eve")
     assert eve is not None
@@ -591,8 +594,8 @@ def test_a_roster_comes_from_the_configuration(tmp_path: Path) -> None:
     levels = config.workspaces[workspace].classification
     write_roster(
         path,
-        f'[roles.reader]\n{workspace} = "{levels[0]}"\n'
-        '[users.alice]\nroles = ["reader"]\n',
+        f'[roles.users]\n{workspace} = "{levels[0]}"\n'
+        '[users.alice]\nroles = ["users"]\n',
     )
     alice = roster_from_config(config).user("alice")
     assert alice is not None
