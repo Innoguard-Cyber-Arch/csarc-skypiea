@@ -1,9 +1,9 @@
 # 把 demo 的靜態匯出發布到登入後的網站
 
-- **狀態：**Proposed
+- **狀態：**Accepted
 - **日期：**2027-01-01
 - **來源 Issue：**[Issue #217](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/issues/217)
-- **實作 PRs：**[PR #254](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/254)、[PR #256](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/256)（文件）、[PR #257](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/257)（`demo` 指令）；部署不在本 repo
+- **實作 PRs：**[PR #254](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/254)、[PR #256](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/256)（文件）、[PR #257](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/257)（`demo` 指令）、[PR #265](https://github.com/Innoguard-Cyber-Arch/csarc-skypiea/pull/265)（未登入檢查腳本）；部署不在本 repo
 - **關係：**接續 [hosted-service-and-public-demo](hosted-service-and-public-demo.md) 決定 3、4（公開層的內容規則與匯出指令），回答它 Unresolved 1 裡「公開 demo」的部分。威脅模型：[threat-models/publish-public-demo](../threat-models/publish-public-demo.md)。
 
 ## 問題與限制

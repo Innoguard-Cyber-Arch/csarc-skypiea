@@ -50,7 +50,7 @@ python3 scripts/acceptance_check.py
 
 ### 畫面
 
-- [ ] **真實環境走一遍**（腳本 `page policy`、`no-service-cookie`，加手動）。操作：有多個工作區的帳號經真實閘道登入，在畫面切換工作區。預期：每個工作區的內容與等級上限和設定一致；瀏覽器主控台沒有政策違規；除了 Access 自己的 `CF_` cookie 之外沒有 cookie；看不到被隱藏的內容。
+- [ ] **真實環境走一遍**（腳本 `page policy`、`no-service-cookie`，加手動）。操作：有多個工作區的帳號經 Cloudflare Access 登入（不是本機的轉送程式），在畫面切換工作區。預期：頁面、檔案與讀取都正常；每個工作區的內容與等級上限和設定一致；瀏覽器主控台沒有政策違規；除了 Access 自己的 `CF_` cookie 之外沒有 cookie；看不到被隱藏的內容。
 
 ### 限制、更新與處置
 
