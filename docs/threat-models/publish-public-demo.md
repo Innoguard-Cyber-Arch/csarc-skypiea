@@ -40,22 +40,22 @@
 
 ## 現有控制
 
-「已有」是現在的程式；「設計」是 ADR 決定、還沒實作。
+「已有」是現在的程式；「設計」是 ADR 決定、本 repo 的程式還沒做到（部署端的部分）。
 
 | 威脅 | 控制 |
 | --- | --- |
-| P1 | 已有：預設拒絕的 `public_filter.py`；`public_export.py` 寫完讀回檢查被拒絕的 ID、標題與本機路徑，失敗刪除輸出（`tests/test_public_filter.py`、`tests/test_export_public.py`）。設計：套用前再檢查一次；`preview` 人工審查放行清單與內文，之後才授權建立 release，`publish` 綁 tar 雜湊（決定 2、3、5）。 |
-| P2 | 設計：只上傳 tar 裡 `manifest.json` 列出的檔案；清單外的檔案、連結、隱藏檔、跑出資料夾的路徑讓檢查失敗（決定 4、5）。讀取端的連結（內容 repo 裡指到 repo 外的筆記檔）是否被拒絕還沒確認，實作 Issue 要加測試。 |
+| P1 | 已有：預設拒絕的 `public_filter.py`；`public_export.py` 寫完讀回檢查被拒絕的 ID、標題與本機路徑，失敗刪除輸出（`tests/test_public_filter.py`、`tests/test_export_public.py`）。已有：`demo check`／`demo publish` 套用前再檢查一次（`tests/test_public_demo.py`）。設計：`preview` 人工審查放行清單與內文，之後才授權建立 release，`publish` 綁 tar 雜湊（決定 2、3、5）。 |
+| P2 | 已有：只交給部署程式 tar 裡 `manifest.json` 列出的檔案；清單外的檔案、連結、隱藏檔、跑出資料夾的路徑讓檢查失敗（決定 4、5）。`demo` 指令拒絕 commit 裡的連結與 submodule，並從乾淨的複本匯出；單獨執行 `export-public` 沒有這項檢查。 |
 | P3 | 設計：專用 token、放鑰匙圈、設到期日（決定 7）；不自動發布（決定 3）。 |
-| P4 | 設計：release 的內容 commit 必須是遠端預設分支最新的 commit；不使用 rollback（決定 5、8）。 |
+| P4 | 已有：release 的內容 commit 必須是遠端預設分支最新的 commit；設計：不使用 rollback（決定 5、8）。 |
 | P5 | 設計：工具固定完整 commit SHA 並記在 release，更新前審查差異（決定 2）。部署工具的版本由部署端固定。 |
 | P6 | 設計：`preview_urls` 關閉；下架時刪除整個 Worker（決定 1、8）。 |
-| P7 | 設計：套用步驟先檢查後上傳，沒有略過參數；沒有公開島就失敗（決定 5、6）。繞過套用步驟直接部署擋不住，見殘餘風險。 |
+| P7 | 已有：套用步驟先檢查後上傳，沒有略過參數；沒有公開島就失敗（決定 5、6）。繞過套用步驟直接部署擋不住，見殘餘風險。 |
 | P8 | 已有：公開前端沒有登入與寫入端點，匯出時做唯讀檢查。設計：專用 Worker 和只經 WARP 可達的服務位址是不同來源；服務不設 cookie（[hosted-service](hosted-service.md) T15）。 |
 | P9 | 設計：刪除 Worker 或整站覆蓋（決定 8）。靜態資產預設回 `Cache-Control: public, max-age=0, must-revalidate`；新部署傳到各節點需要時間。 |
 | P10 | 設計：匯出資料夾放在 git 工作目錄之外，撤回時和 release、tar 一起刪除（決定 3、8）；token 只在鑰匙圈。 |
 | P11 | 設計：不可變 release 與 attestation 記下版本、內容與工具的 SHA、日期、清單雜湊（決定 2）；誰在什麼時候套用只看得到部署歷史。
-| P12 | 設計：以 tag、tar SHA-256、repository id 指定版本，套用前驗證不可變與 attestation（決定 2、5）。 |
+| P12 | 已有：以 tag、tar SHA-256、repository id 指定版本，套用前驗證不可變與 attestation（決定 2、5）。 |
 
 ## 殘餘風險與處置
 
