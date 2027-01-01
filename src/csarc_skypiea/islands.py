@@ -28,6 +28,7 @@ from csarc_skypiea.cards import (
     write_atomic,
 )
 from csarc_skypiea.collect import blocked_versions
+from csarc_skypiea.content_read import read_content
 from csarc_skypiea.notes import NOTE_SUFFIX, Note
 from csarc_skypiea.store import ContentStore
 
@@ -261,7 +262,7 @@ def parse_island(text: str, code: str) -> Island:
     where = f"{ISLANDS_DIR}/{code}/{ISLAND_FILE}"
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError as error:
+    except (yaml.YAMLError, ValueError, RecursionError) as error:
         raise IslandError(
             _invalid(code), [f"{where}: not valid YAML: {error}"]
         ) from None
@@ -683,7 +684,12 @@ class IslandRepository:
                 f"{ISLAND_FILE}' does not exist. Run 'csarc-skypiea island "
                 "list --all' or check the code."
             )
-        return parse_island(path.read_text(encoding="utf-8"), code)
+        try:
+            text = read_content(path)
+        except ValueError as error:
+            problem = f"{ISLANDS_DIR}/{code}/{ISLAND_FILE}: {error}"
+            raise IslandError(_invalid(code), [problem]) from None
+        return parse_island(text, code)
 
     def load_valid(self) -> tuple[list[Island], list[str]]:
         """Return the valid islands, sorted by code, and every problem."""
@@ -703,11 +709,11 @@ class IslandRepository:
                 problems.append(f"{where}: '{ISLAND_FILE}' is missing")
                 continue
             try:
-                islands.append(
-                    parse_island(path.read_text(encoding="utf-8"), child.name)
-                )
+                islands.append(parse_island(read_content(path), child.name))
             except IslandError as error:
                 problems.extend(error.problems)
+            except ValueError as error:
+                problems.append(f"{where}/{ISLAND_FILE}: {error}")
         return islands, problems
 
     def save(self, island: Island) -> Path:

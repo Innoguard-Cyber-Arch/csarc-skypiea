@@ -25,6 +25,8 @@ from pathlib import Path
 
 import yaml
 
+from csarc_skypiea.content_read import read_content
+
 NOTE_DIRS = ("notes", "projects", "islands")
 NOTE_SUFFIX = ".md"
 _BRACKET = re.compile(r"\[([^\[\]]*@[wv]:[^\[\]]*)\]")
@@ -34,6 +36,9 @@ _CITATION = re.compile(
     r"(?:\s*,\s*(?:p|pp)\.\s*(?P<first>\d+)"
     r"(?:\s*[-\u2013]\s*(?P<last>\d+))?)?\s*$"
 )
+# Text that looks like a citation.
+_CITE_MARK = re.compile(r"@[wv]:")
+_FRONT_LABEL = re.compile(r"^classification[ \t]*:", re.MULTILINE)
 _FRONT = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
 # Markdown block starts that are not paragraphs; leading spaces are removed.
 _FENCE = re.compile(r"(`{3,}|~{3,})")
@@ -74,6 +79,8 @@ class Note:
     citations: list[Citation] = field(default_factory=list)
     uncited: list[int] = field(default_factory=list)
     """The first line of each paragraph that has no citation."""
+    damaged: bool = False
+    """Some of the note was not understood, so its labels are unknown."""
 
 
 def parse_note(path: str, text: str) -> tuple[Note, list[str]]:
@@ -84,6 +91,9 @@ def parse_note(path: str, text: str) -> tuple[Note, list[str]]:
     if match := _FRONT.match(text):
         body_start = match.group(0).count("\n")
         _read_front(note, match.group(1), problems)
+    elif text.lstrip("\ufeff").startswith("---"):
+        # Front matter that is not closed or does not start the file.
+        note.damaged = bool(_FRONT_LABEL.search(text))
     lines = text.splitlines()
     cited: set[int] = set()
     for number, line in enumerate(lines[body_start:], body_start + 1):
@@ -92,11 +102,14 @@ def parse_note(path: str, text: str) -> tuple[Note, list[str]]:
             for part in bracket.group(1).split(";"):
                 if "@" in part:
                     _read_citation(note, part, number, problems)
+        if _CITE_MARK.search(_BRACKET.sub("", line)):
+            note.damaged = True
     note.uncited = [
         first
         for first, last in paragraphs(lines, body_start)
         if not any(number in cited for number in range(first, last + 1))
     ]
+    note.damaged = note.damaged or bool(problems)
     return note, problems
 
 
@@ -229,7 +242,7 @@ def _is_table(first: str, text: str, size: int) -> bool:
 def _read_front(note: Note, text: str, problems: list[str]) -> None:
     try:
         front = yaml.safe_load(text) or {}
-    except yaml.YAMLError:
+    except yaml.YAMLError, ValueError, RecursionError:
         front = None
     if not isinstance(front, dict):
         problems.append(f"{note.path}: front matter: must be a YAML mapping")
@@ -275,7 +288,15 @@ def load_notes(root: Path) -> tuple[list[Note], list[str]]:
     for folder in NOTE_DIRS:
         for path in sorted((root / folder).rglob(f"*{NOTE_SUFFIX}")):
             relative = path.relative_to(root).as_posix()
-            note, found = parse_note(relative, path.read_text(encoding="utf-8"))
+            try:
+                text = read_content(path)
+            except (OSError, ValueError) as error:
+                # An OSError text holds the local path, so only its reason.
+                reason = getattr(error, "strerror", None) or error
+                notes.append(Note(relative, damaged=True))
+                problems.append(f"{relative}: cannot be read: {reason}")
+                continue
+            note, found = parse_note(relative, text)
             notes.append(note)
             problems.extend(found)
     return notes, problems

@@ -39,6 +39,10 @@ DEFAULT_CACHE_PATH = "~/.cache/csarc-skypiea"
 DEFAULT_SERVICE_LISTEN = "127.0.0.1"
 SERVICE_IDENTITY_HEADERS = "trusted-headers"
 DEFAULT_SERVICE_PORT = 8080
+# A ``Host`` header value: a name or a bracketed address, and maybe a port.
+_HOST_VALUE = re.compile(
+    r"(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)(?::\d{1,5})?"
+)
 MAX_PORT = 65535
 DEFAULT_CACHE_BYTES = 5 * 1024**3
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
@@ -106,6 +110,8 @@ class ServiceConfig:
         listen: The address to listen on. Only a loopback address by
             default; any other address needs an explicit flag on ``serve``.
         port: The port to listen on.
+        hosts: The ``Host`` values the service answers. Empty means the
+            loopback names with the port it listens on.
         identity: How the service learns who asks. Only ``trusted-headers``
             exists: the gateway on this machine sends the verified email and
             role in headers. ``None`` while it is not set; the service does
@@ -131,6 +137,7 @@ class ServiceConfig:
     content_branch: str = DEFAULT_CONTENT_BRANCH
     content_interval: int | None = None
     limits: Limits = field(default_factory=Limits)
+    hosts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -480,6 +487,7 @@ class _Validator:
             (
                 "listen",
                 "port",
+                "hosts",
                 "identity",
                 "roster",
                 "audit_log",
@@ -508,8 +516,29 @@ class _Validator:
         branch, interval = self.service_content(raw)
         limits = self.service_limits(raw)
         return ServiceConfig(
-            listen, port, identity, roster, audit, branch, interval, limits
+            listen,
+            port,
+            identity,
+            roster,
+            audit,
+            branch,
+            interval,
+            limits,
+            self.service_hosts(raw),
         )
+
+    def service_hosts(self, raw: Mapping[str, Any]) -> tuple[str, ...]:
+        if "hosts" not in raw:
+            return ()
+
+        def check(text: str, at: str) -> None:
+            if not _HOST_VALUE.fullmatch(text):
+                self.add(at, "must be 'name' or 'name:port', without a scheme")
+
+        hosts = self.strings(raw["hosts"], "service.hosts", check=check)
+        if raw["hosts"] == []:
+            self.add("service.hosts", "must list at least one host")
+        return hosts
 
     def service_identity(self, raw: Mapping[str, Any]) -> str | None:
         if "identity" not in raw:

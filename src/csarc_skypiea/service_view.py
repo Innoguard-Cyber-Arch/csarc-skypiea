@@ -153,7 +153,7 @@ class Catalog:
                     continue
                 try:
                     self._loaded[name] = self._loader(workspace, root)
-                except OSError, ValueError:
+                except OSError, ValueError, RecursionError:
                     # Try again on the next request; do not wait a whole
                     # interval before the next attempt and do not drop the
                     # last good read.

@@ -352,7 +352,8 @@ def test_an_address_in_the_request_is_ignored(
         "//127.0.0.1:9/health",
     ):
         response, body = call(running, "GET", path)
-        assert response.status in (200, 401)
+        # An absolute target makes the client send a Host that is refused.
+        assert response.status in (200, 401, 421)
         if response.status == 200:
             assert json.loads(body) == {"status": "ok"}
 
