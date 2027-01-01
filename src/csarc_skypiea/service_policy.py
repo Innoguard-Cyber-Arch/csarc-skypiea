@@ -19,6 +19,12 @@ endpoint and verifies no credential; the endpoints that come later ask
   hidden as a whole, not shown with a part masked.
 - A level that is not a level of the workspace, and a missing level, count
   as the highest level of that workspace.
+- The organization sets one ceiling per role (:data:`DEFAULT_CEILINGS`).
+  The roster may grant that much or less on a workspace, never more; a
+  roster that tries is refused as a whole. A role without a default gets
+  nothing.
+- The ``personal`` level is visible to nobody. An item that depends on
+  anything ``personal`` is ``personal`` too, whatever else it depends on.
 """
 
 import threading
@@ -28,6 +34,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Protocol
 
 from csarc_skypiea.cards import SourceCard
@@ -41,6 +48,19 @@ from csarc_skypiea.islands import (
 from csarc_skypiea.notes import Note
 
 MAX_CACHE_SECONDS = 60.0
+
+# The level names the organization's ceilings are written in, lowest first.
+ORGANIZATION_LEVELS = ("public", "personal", "private", "secret")
+PERSONAL = "personal"
+# The highest level each role may be granted on any workspace.
+DEFAULT_CEILINGS: Mapping[str, str] = MappingProxyType(
+    {
+        "admins": "secret",
+        "developers": "private",
+        "testers": "public",
+        "users": "public",
+    }
+)
 
 KIND_CARD = "card"
 KIND_NOTE = "note"
@@ -58,10 +78,12 @@ class Ceiling:
     Attributes:
         levels: The ordered levels of the workspace, lowest first.
         level: The ceiling; one of ``levels``.
+        excluded: Levels never allowed, wherever the workspace orders them.
     """
 
     levels: tuple[str, ...]
     level: str
+    excluded: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         """Reject a ceiling that is not a level of the workspace."""
@@ -74,8 +96,11 @@ class Ceiling:
     def allows(self, level: str) -> bool:
         """Return whether ``level`` is at or below the ceiling.
 
-        A level the workspace does not have is never allowed.
+        A level the workspace does not have, an excluded level and
+        ``personal`` are never allowed.
         """
+        if level == PERSONAL or level in self.excluded:
+            return False
         if level not in self.levels:
             return False
         return self.levels.index(level) <= self.levels.index(self.level)
@@ -128,7 +153,13 @@ def visible(user: User, item: Item) -> bool:
 
 
 def _rank(levels: Sequence[str], label: str | None) -> int:
-    """Return the position of ``label``; unknown and missing are the top."""
+    """Return the position of ``label``; unknown and missing are the top.
+
+    ``personal`` ranks above the top, so that whatever depends on it stays
+    ``personal`` and is hidden.
+    """
+    if label == PERSONAL:
+        return len(levels)
     if label is not None and label in levels:
         return levels.index(label)
     return len(levels) - 1
@@ -137,7 +168,12 @@ def _rank(levels: Sequence[str], label: str | None) -> int:
 def effective_level(levels: Sequence[str], labels: Iterable[str | None]) -> str:
     """Return the highest of ``labels``; the top level when there is none."""
     ranks = [_rank(levels, label) for label in labels]
-    return levels[max(ranks)] if ranks else levels[-1]
+    return _level(levels, max(ranks)) if ranks else levels[-1]
+
+
+def _level(levels: Sequence[str], rank: int) -> str:
+    """Return the level name of a rank that :func:`_rank` gave."""
+    return PERSONAL if rank == len(levels) else levels[rank]
 
 
 @dataclass(frozen=True)
@@ -177,7 +213,7 @@ def items(
         for path, labels in notes.items()
     ]
     result += [
-        Item(KIND_ISLAND, code, workspace, levels[rank])
+        Item(KIND_ISLAND, code, workspace, _level(levels, rank))
         for code, rank in ranks.items()
     ]
     return result
@@ -266,6 +302,37 @@ def _island_ranks(
         return memo[code]
 
     return {code: rank_of(code, ()) for code in by_code}
+
+
+# The organization's ceilings.
+
+
+def _organization_rank(level: str) -> int | None:
+    if level not in ORGANIZATION_LEVELS:
+        return None
+    return ORGANIZATION_LEVELS.index(level)
+
+
+def _highest_grant(levels: Sequence[str], default: str) -> int:
+    """Return the highest position of ``levels`` a role may be granted.
+
+    That is the position of the highest level of the workspace that is known
+    to be at or below ``default``; -1 when the workspace has none.
+    """
+    limit = ORGANIZATION_LEVELS.index(default)
+    allowed = [
+        position
+        for position, level in enumerate(levels)
+        if (rank := _organization_rank(level)) is not None and rank <= limit
+    ]
+    return max(allowed, default=-1)
+
+
+def _above(default: str) -> frozenset[str]:
+    """Return the organization levels above ``default``."""
+    return frozenset(
+        ORGANIZATION_LEVELS[ORGANIZATION_LEVELS.index(default) + 1 :]
+    )
 
 
 # The roster.
@@ -454,6 +521,9 @@ class Roster:
     ) -> dict[str, Ceiling]:
         grants: dict[str, Ceiling] = {}
         for role in roles:
+            default = DEFAULT_CEILINGS.get(role)
+            if default is None:
+                continue
             for workspace, level in data.roles.get(role, {}).items():
                 levels = self._levels.get(workspace)
                 # A grant on an unknown workspace or level gives nothing.
@@ -463,8 +533,30 @@ class Roster:
                 if held is None or levels.index(level) > levels.index(
                     held.level
                 ):
-                    grants[workspace] = Ceiling(levels, level)
+                    grants[workspace] = Ceiling(levels, level, _above(default))
         return grants
+
+    def _refuse_loosening(self, data: RosterData) -> None:
+        """Refuse a roster that grants a role more than its default.
+
+        A grant on an unknown workspace or level, and one to a role without a
+        default, gives nothing, so it is not checked.
+
+        Raises:
+            RosterError: A grant is above the organization's ceiling.
+        """
+        for role, default in DEFAULT_CEILINGS.items():
+            for workspace, level in data.roles.get(role, {}).items():
+                levels = self._levels.get(workspace, ())
+                if level not in levels:
+                    continue
+                if levels.index(level) > _highest_grant(levels, default):
+                    raise RosterError(
+                        f"The roster is wrong at 'roles.{role}.{workspace}': "
+                        f"the role '{role}' may be granted '{default}' at "
+                        "most. A workspace may only lower it. Fix the file; "
+                        "until then nobody may see anything."
+                    )
 
     def _current(self) -> RosterData:
         with self._lock:
@@ -473,6 +565,7 @@ class Roster:
                 return self._data
             self._data = None
             data = self._source.read()
+            self._refuse_loosening(data)
             self._data = data
             self._read_at = self._clock()
             return data

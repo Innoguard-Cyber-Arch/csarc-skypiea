@@ -46,6 +46,7 @@ from csarc_skypiea.service_policy import (
     KIND_CARD,
     KIND_ISLAND,
     KIND_NOTE,
+    PERSONAL,
     Content,
     Item,
     User,
@@ -244,7 +245,7 @@ class Scope:
                     for i in shown
                     if i.kind == KIND_ISLAND and i.id in content.islands
                 },
-                _files(name, cards),
+                _files(name, cards, _personal_digests(content)),
             )
 
     def workspace(self, name: str) -> Opened | None:
@@ -260,14 +261,30 @@ class Scope:
         return [(n, self._opened[n].ceiling) for n in sorted(self._opened)]
 
 
+def _personal_digests(content: Loaded) -> set[str]:
+    """Return the digests of the files that a ``personal`` card holds."""
+    personal = {
+        i.id
+        for i in content.items
+        if i.kind == KIND_CARD and i.level == PERSONAL
+    }
+    return {
+        record.sha256.removeprefix("sha256:")
+        for card_id in personal & content.cards.keys()
+        for version in content.cards[card_id].versions
+        for record in version.files
+    }
+
+
 def _files(
-    workspace: str, cards: Mapping[str, SourceCard]
+    workspace: str, cards: Mapping[str, SourceCard], personal: set[str]
 ) -> dict[str, Original]:
     """Return the files of the visible cards by bare digest.
 
     A digest that a visible card holds is askable, even when a hidden card
     holds the same bytes: the bytes are the same and a visible card says
-    which level they have. The first card by ID names the file.
+    which level they have. The first card by ID names the file. A file that
+    a ``personal`` card also holds is not askable.
     """
     found: dict[str, Original] = {}
     for card_id in sorted(cards):
@@ -275,6 +292,8 @@ def _files(
         for version in card.versions:
             for record in version.files:
                 digest = record.sha256.removeprefix("sha256:")
+                if digest in personal:
+                    continue
                 found.setdefault(
                     digest,
                     Original(
