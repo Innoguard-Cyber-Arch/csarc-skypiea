@@ -701,6 +701,16 @@ csarc-skypiea --notes path/to/notes gui --port 8765 --no-browser
 5. 1000 張卡的工作區可以順暢捲動與旋轉。
 6. 舊的島仍在大地旁邊，點島與點島上的房子照舊。
 
+發布公開 demo（[設計](docs/adr/publish-the-public-demo.md)；建立 release、Worker 與部署 token 都要擁有者另外授權，這些指令不建立它們）：
+
+1. `csarc-skypiea --notes <筆記 repo> demo preview --out <新資料夾>`：從乾淨、和遠端預設分支最新 commit 相同的 checkout 匯出，列出放行項目與 `export-manifest.json` 的 SHA-256。輸出資料夾要在任何 git 工作目錄之外。沒有放行的公開島就拒絕。
+2. 看過匯出的內容後，`demo pack --export <那個資料夾> --out <檔名>.tar --notes-file <檔名> --tool-commit <工具的完整 commit SHA>`：從匯出清單產生 `manifest.json`，打包成 tar，印出 tar 的 SHA-256。`--notes-file` 寫出的四行要原樣放進 release 說明。
+3. 擁有者授權後，自己在私有內容 repo 建立不可變的 release，只放這一個 tar。
+4. `demo check --tag <tag> --sha256 <tar 的 SHA-256> --repository-id <內容 repo 的 ID>`：只檢查，不發布。
+5. `demo publish` 加同樣三個值與 `--apply <你的部署程式>`：重跑同樣的檢查，要你在終端機輸入 tag，再執行部署程式，唯一的參數是驗證過的靜態檔資料夾。部署設定與 token 由那個程式處理，放在本 repo 之外。
+
+任何檢查失敗都不會執行部署程式，沒有略過檢查的參數。需要已登入的 `gh`；內容 repo 的 `origin` 要指向 github.com。commit 裡有連結或 submodule 時拒絕。
+
 手動驗證唯讀公開 demo（用假資料匯出，再用瀏覽器開；尚未用真實瀏覽器逐項看過的項目請在這裡補記）：
 
 1. `csarc-skypiea export-public --out site`，在 `site` 資料夾跑 `python -m http.server`，開 `http://127.0.0.1:<埠>/`。
