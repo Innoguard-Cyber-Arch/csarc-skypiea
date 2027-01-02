@@ -119,6 +119,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           # GITHUB_TOKEN cannot read GET /user, so the checker is told who merges.
           MERGER: ${{ github.triggering_actor }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           # Rule 4: the pins come from the target branch, never from the pull request.
           config="$(git show "$BASE_SHA:.csarc/config.yml")"
@@ -152,6 +155,13 @@ jobs:
           PYTHONPATH="$root/checker" python3 -m csarc_merge_check check \
             --repo "$REPO" --pr "$PR" --base-dir . --base-sha "$BASE_SHA" \
             --merger "$MERGER"
+          # A release pull request (head release/v*) also passes the release check.
+          # The plan, the release config and the risk list come from the base commit.
+          if [[ "$HEAD_REF" == release/v* ]]; then
+            PYTHONPATH="$root/checker" python3 -m csarc_merge_check release check \
+              --repo-dir . --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" \
+              --head-ref "$HEAD_REF" --title "$PR_TITLE"
+          fi
 
   audit:
     name: audit

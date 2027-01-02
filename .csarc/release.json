@@ -1,0 +1,5 @@
+{"version_files": [
+  {"path": "pyproject.toml", "kind": "toml", "key": "project.version"},
+  {"path": "uv.lock", "kind": "toml", "key": "package:csarc-skypiea"},
+  {"path": "src/csarc_skypiea/__init__.py", "kind": "python-const", "key": "__version__"}
+]}
