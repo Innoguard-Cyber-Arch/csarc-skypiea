@@ -7,7 +7,8 @@ docs, commits, Issues or pull requests.
 ## Repository-specific rules
 
 - Branch from `origin/main`, open a pull request back to `main`, and merge it
-  when the `verify` check is green and a maintainer has approved the exact head.
+  when the required checks (`verify`, `pr-policy`, `merge-check` and
+  `scrub-gate`) are green and a maintainer has approved the exact head.
 - Run `uv sync --locked --all-extras`, then `uv run ruff check`,
   `uv run ruff format --check` and `uv run pytest` before you push.
 - Run `scripts/scrub_gate.py --pre-push` as a pre-push hook; see the

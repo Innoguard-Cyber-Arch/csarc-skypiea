@@ -2,7 +2,7 @@
 
 本目錄保存 ADR-compatible decision records：已確認且會持續影響架構、工具、安全、相容性或平台能力的選型。一般操作步驟放在 runbook 或 README；尚未確認的想法留在 Issue，不要先寫成既定事實。ADR 與 SDD 不互相取代：`docs/specs/` 說明「現在必須成立什麼」，本目錄說明「為何這樣選、哪些選項被取代或駁回」。
 
-每份 decision record 必須包含下列項目；ADR 檢查（`csarc_generate.py spec validate`）逐項強制，下方範例也正好涵蓋這些項目：
+每份 decision record 必須包含下列項目；下方範例正好涵蓋這些項目；CI 不執行這項檢查，改 ADR 時手動執行 `python3 .csarc/scripts/csarc_generate.py spec validate`：
 
 - 作為穩定識別的 lowercase kebab-case 檔名
 - `狀態` 與 `日期`（YYYY-MM-DD）
