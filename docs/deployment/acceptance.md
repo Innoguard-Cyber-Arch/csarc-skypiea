@@ -30,6 +30,20 @@ python3 scripts/acceptance_check.py
 
 在主機以外跑一次，在服務主機上（加上後四個「主機」變數）再跑一次。
 
+## 假資料
+
+`scripts/acceptance_fixtures.py` 在一個新的空資料夾寫出虛構的內容、名冊與一份非公開原文，讓最高角色以外的每個角色都有看不到的東西：
+
+```sh
+uv run python scripts/acceptance_fixtures.py --out <資料夾> --member admins=<測試帳號> --member users=<測試帳號>
+```
+
+- `--member <角色>=<電子郵件>` 換成各角色測試帳號的位址（四種角色都要給）；沒給的用 `example.test` 的假位址。填了真位址的名冊不要放進任何公開的 repo。
+- `--workspace` 是名冊裡的工作區名稱，預設 `acceptance`，要和設定檔的工作區相同。
+- `content/` 當工作區的內容資料夾，`roster.toml` 當名冊。要一起驗內容更新時，把 `content/` 放進一個有遠端的 git repo。
+- 原文用 `csarc-skypiea store put <資料夾>/original-private.txt --level private` 放進 store。
+- 假資料只有一個工作區；畫面的工作區切換要另外掛第二個工作區才驗得到。
+
 ## 清單
 
 「腳本」欄寫的是輸出裡的檢查名稱；`手動` 表示要人做。
