@@ -1,6 +1,7 @@
 # CSARC repository settings (SPEC-009 schema 2). Change them only through csarc update --data KEY=VALUE.
-_commit: a85cef4dbaecbe4aa4940ac574fced063941cd7e
+_commit: d4228c9cc500897912e14d849b054fea39e74b84
 _src_path: https://github.com/Innoguard-Cyber-Arch/csarc-repo-template.git
+audit_baseline: 907257d3b0ea66e5c442b9c57cd1c57ab897c013
 backup_owner: ''
 code_owner: ''
 container: false
@@ -17,8 +18,8 @@ languages:
 lifecycle: []
 merge_check:
   path: .csarc/vendor/csarc-merge-check-v0.2.0.tar.gz
-  sha256: 2f33297268d17adcb9a4eb7b34e3b11084972c1ae923d70b8380c9db05041a71
-  tag: v0.140.0
+  sha256: 487d0513b508b4e38f31ff0a25e5c1eb7c9dc2db67f45602c08c7e4fc83e01e3
+  tag: v0.141.0
 owner_team: Innoguard-Cyber-Arch/dev
 product:
   icon: toolbox

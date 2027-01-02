@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Base SDLC (Issue #2187): create or update the one Ruleset that keeps the
+# default branch PR-only with no force push or deletion, and requires the
+# three base checks `verify`, `pr-policy` and `merge-check`. Run it once as a
+# repository administrator: apply-base-ruleset <owner/repo>.
+#
+# A private repository on GitHub Free cannot have Rulesets: the API answers
+# 403 "Upgrade to GitHub Pro or make this repository public". That one answer
+# is not an error here: nothing is applied, the script says so and exits 0,
+# because the merge checker and the audit job are the gate there. Any other
+# failure (no admin right, network, rate limit) stops with exit 1.
+
+repo="${1:?Usage: apply-base-ruleset <owner/repo>}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+file="$root/.csarc/policies/base-ruleset.json"
+name="$(jq -r .name "$file")"
+
+if ! list="$(gh api "repos/$repo/rulesets" 2>&1)"; then
+  if [[ "$list" == *"Upgrade to GitHub Pro or make this repository public"* ]]; then
+    echo "NOTICE: Ruleset not applied to $repo: not enforced here; checker and audit are the gate."
+    exit 0
+  fi
+  echo "ERROR: Cannot read the Rulesets of $repo: $list. Check the gh login and the admin rights, then run it again." >&2
+  exit 1
+fi
+
+id="$(jq -r --arg name "$name" '[.[] | select(.name == $name)][0].id // empty' <<<"$list")"
+if [ -n "$id" ]; then
+  gh api -X PUT "repos/$repo/rulesets/$id" --input "$file" >/dev/null
+  echo "OK: Updated Ruleset $name (#$id) on $repo."
+else
+  gh api -X POST "repos/$repo/rulesets" --input "$file" >/dev/null
+  echo "OK: Created Ruleset $name on $repo."
+fi

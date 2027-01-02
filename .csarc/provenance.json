@@ -1,32 +1,75 @@
 {
-  "applied_at": "2026-12-30T12:45:44.424800Z",
-  "commit_sha": "a85cef4dbaecbe4aa4940ac574fced063941cd7e",
-  "final_plan_sha256": "d6424eef0b9b62b660e7e5f1458040a3c9b104aeca3bc0d652498f896eaefd6b",
-  "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/a85cef4dbaecbe4aa4940ac574fced063941cd7e/docs/agent-install.md",
+  "applied_at": "2027-01-02T09:26:51.697798Z",
+  "commit_sha": "d4228c9cc500897912e14d849b054fea39e74b84",
+  "final_plan_sha256": "4882bbd409a778a60f55d983b9cdf194919a273cfb9880e4f8371615ac28ec4c",
+  "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/d4228c9cc500897912e14d849b054fea39e74b84/docs/agent-install.md",
   "previous": {
-    "applied_at": "2026-12-29T23:39:27.915551Z",
-    "commit_sha": "d13227f992bd5bfd75d79862b53aa52c5aaa772d",
-    "final_plan_sha256": "a98c71f2265c0bb29543edfb9eac502f5c44bf279b4b14c1bd3f3f407b4902dd",
-    "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/d13227f992bd5bfd75d79862b53aa52c5aaa772d/docs/agent-install.md",
+    "applied_at": "2026-12-30T12:45:44.424800Z",
+    "commit_sha": "a85cef4dbaecbe4aa4940ac574fced063941cd7e",
+    "final_plan_sha256": "d6424eef0b9b62b660e7e5f1458040a3c9b104aeca3bc0d652498f896eaefd6b",
+    "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/a85cef4dbaecbe4aa4940ac574fced063941cd7e/docs/agent-install.md",
     "previous": {
-      "applied_at": "2026-12-27T15:34:07.105845Z",
-      "commit_sha": "8918f0091dacddf5531999b90cad6a88586eac55",
-      "final_plan_sha256": "823b88bbe2ac5fc479da6a6adcc4994905aeb27f13a62a1c27afa41ea8543f06",
-      "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/8918f0091dacddf5531999b90cad6a88586eac55/docs/agent-install.md",
+      "applied_at": "2026-12-29T23:39:27.915551Z",
+      "commit_sha": "d13227f992bd5bfd75d79862b53aa52c5aaa772d",
+      "final_plan_sha256": "a98c71f2265c0bb29543edfb9eac502f5c44bf279b4b14c1bd3f3f407b4902dd",
+      "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/d13227f992bd5bfd75d79862b53aa52c5aaa772d/docs/agent-install.md",
       "previous": {
-        "applied_at": "2026-12-27T15:13:49.458025Z",
+        "applied_at": "2026-12-27T15:34:07.105845Z",
         "commit_sha": "8918f0091dacddf5531999b90cad6a88586eac55",
-        "final_plan_sha256": "ea48c557b0acbb20cc99a69d6f98635b36e5706deabe4b9e96ba46345b18e143",
+        "final_plan_sha256": "823b88bbe2ac5fc479da6a6adcc4994905aeb27f13a62a1c27afa41ea8543f06",
         "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/8918f0091dacddf5531999b90cad6a88586eac55/docs/agent-install.md",
         "previous": {
-          "applied_at": "2026-12-27T15:04:48.838398Z",
+          "applied_at": "2026-12-27T15:13:49.458025Z",
           "commit_sha": "8918f0091dacddf5531999b90cad6a88586eac55",
-          "final_plan_sha256": "86e10d812fc88f48a7b0373b9e349c4cb3828a36334f5d86b046c35416c385f5",
+          "final_plan_sha256": "ea48c557b0acbb20cc99a69d6f98635b36e5706deabe4b9e96ba46345b18e143",
           "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/8918f0091dacddf5531999b90cad6a88586eac55/docs/agent-install.md",
           "previous": {
-            "applied_at": "2026-12-25T16:24:35+00:00",
-            "commit_sha": "91685a4753a37e7573a231971b869a22d78608cd",
-            "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/91685a4753a37e7573a231971b869a22d78608cd/docs/agent-install.md",
+            "applied_at": "2026-12-27T15:04:48.838398Z",
+            "commit_sha": "8918f0091dacddf5531999b90cad6a88586eac55",
+            "final_plan_sha256": "86e10d812fc88f48a7b0373b9e349c4cb3828a36334f5d86b046c35416c385f5",
+            "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/8918f0091dacddf5531999b90cad6a88586eac55/docs/agent-install.md",
+            "previous": {
+              "applied_at": "2026-12-25T16:24:35+00:00",
+              "commit_sha": "91685a4753a37e7573a231971b869a22d78608cd",
+              "guide_url": "https://github.com/Innoguard-Cyber-Arch/csarc-repo-template/blob/91685a4753a37e7573a231971b869a22d78608cd/docs/agent-install.md",
+              "release": {
+                "immutable_releases": "not-required",
+                "ownership": "verification-only",
+                "reason": "No product release writer was detected; CSARC verifies only.",
+                "required_inputs": [],
+                "selected_workflow": null,
+                "settings_owner": "none"
+              },
+              "release_attestation_verified": true,
+              "release_id": 497109174,
+              "release_immutable": true,
+              "release_tag": "v0.134.0",
+              "repository": "Innoguard-Cyber-Arch/csarc-repo-template",
+              "repository_id": 1340899393,
+              "schema_version": 1,
+              "settings": {
+                "config_sha256": "675f78c1ec2646a6d7de75c29f5681d6b3546a21839a854e0d76a5388ffaeb31",
+                "context": {
+                  "copyright_holder": "Innoguard-Cyber-Arch",
+                  "package_name": "csarc_skypiea",
+                  "project_description": "Research notes toolkit: content-addressed files, git-reviewed notes, workspaces, exchange audit and a city-state map",
+                  "project_license": "Apache-2.0",
+                  "project_mode": "existing",
+                  "project_name": "csarc-skypiea",
+                  "project_run_command": "uv run python -c 'import csarc_skypiea'",
+                  "project_slug": "csarc-skypiea",
+                  "project_visibility": "public",
+                  "repository_url": "https://github.com/Innoguard-Cyber-Arch/csarc-skypiea"
+                },
+                "context_sha256": "184f616dee7b0a3bdf6e4f18b4f25d9973c82f0bb830d63c24e9df6821beb907",
+                "project_mode": "existing",
+                "record_sha256": "d197aaf69591f79a603946f78236214faaf8d64b0fbdaab1013b9b1cace9ed62",
+                "schema_version": 2
+              },
+              "signature_verified": true,
+              "verification": "verified",
+              "writing_guide_sha256": "5bb00622bb774847462c8096fac5f1c313f95bf0f8bc16bd296e3c8ee24dbf4d"
+            },
             "release": {
               "immutable_releases": "not-required",
               "ownership": "verification-only",
@@ -36,14 +79,14 @@
               "settings_owner": "none"
             },
             "release_attestation_verified": true,
-            "release_id": 497109174,
+            "release_id": 499662268,
             "release_immutable": true,
-            "release_tag": "v0.134.0",
+            "release_tag": "v0.138.1",
             "repository": "Innoguard-Cyber-Arch/csarc-repo-template",
             "repository_id": 1340899393,
             "schema_version": 1,
             "settings": {
-              "config_sha256": "675f78c1ec2646a6d7de75c29f5681d6b3546a21839a854e0d76a5388ffaeb31",
+              "config_sha256": "b97a8a1c07a9668d02ecfe561673d78e7b04d52f38a998592524445ea485e3c0",
               "context": {
                 "copyright_holder": "Innoguard-Cyber-Arch",
                 "package_name": "csarc_skypiea",
@@ -58,7 +101,7 @@
               },
               "context_sha256": "184f616dee7b0a3bdf6e4f18b4f25d9973c82f0bb830d63c24e9df6821beb907",
               "project_mode": "existing",
-              "record_sha256": "d197aaf69591f79a603946f78236214faaf8d64b0fbdaab1013b9b1cace9ed62",
+              "record_sha256": "49be5c31a99bf4c05b53c5f21d271ad663ce7266327044c772493ddc54a2cee2",
               "schema_version": 2
             },
             "signature_verified": true,
@@ -81,7 +124,7 @@
           "repository_id": 1340899393,
           "schema_version": 1,
           "settings": {
-            "config_sha256": "b97a8a1c07a9668d02ecfe561673d78e7b04d52f38a998592524445ea485e3c0",
+            "config_sha256": "d1df6f97090cff995251b3d3e9c576d22a46adca4f3f3a19448c4305a195b92f",
             "context": {
               "copyright_holder": "Innoguard-Cyber-Arch",
               "package_name": "csarc_skypiea",
@@ -96,7 +139,7 @@
             },
             "context_sha256": "184f616dee7b0a3bdf6e4f18b4f25d9973c82f0bb830d63c24e9df6821beb907",
             "project_mode": "existing",
-            "record_sha256": "49be5c31a99bf4c05b53c5f21d271ad663ce7266327044c772493ddc54a2cee2",
+            "record_sha256": "2c5014b708385eb89f93a445e926dffcdc49a7d44b1eb33728deb6210481ec2c",
             "schema_version": 2
           },
           "signature_verified": true,
@@ -119,7 +162,7 @@
         "repository_id": 1340899393,
         "schema_version": 1,
         "settings": {
-          "config_sha256": "d1df6f97090cff995251b3d3e9c576d22a46adca4f3f3a19448c4305a195b92f",
+          "config_sha256": "7d1f433cfeab67a46300474d715590299e2f8369eb3c68357ef6bda559d28657",
           "context": {
             "copyright_holder": "Innoguard-Cyber-Arch",
             "package_name": "csarc_skypiea",
@@ -134,7 +177,7 @@
           },
           "context_sha256": "184f616dee7b0a3bdf6e4f18b4f25d9973c82f0bb830d63c24e9df6821beb907",
           "project_mode": "existing",
-          "record_sha256": "2c5014b708385eb89f93a445e926dffcdc49a7d44b1eb33728deb6210481ec2c",
+          "record_sha256": "a7753627f114765d63f732603a6cc77572a396d879bead34870d154a502c73ed",
           "schema_version": 2
         },
         "signature_verified": true,
@@ -150,14 +193,14 @@
         "settings_owner": "none"
       },
       "release_attestation_verified": true,
-      "release_id": 499662268,
+      "release_id": 503168697,
       "release_immutable": true,
-      "release_tag": "v0.138.1",
+      "release_tag": "v0.139.0",
       "repository": "Innoguard-Cyber-Arch/csarc-repo-template",
       "repository_id": 1340899393,
       "schema_version": 1,
       "settings": {
-        "config_sha256": "7d1f433cfeab67a46300474d715590299e2f8369eb3c68357ef6bda559d28657",
+        "config_sha256": "169ae3ef961d60298ca5246e1cb211ea7ded4e0506b8b116c3a71b17677b737c",
         "context": {
           "copyright_holder": "Innoguard-Cyber-Arch",
           "package_name": "csarc_skypiea",
@@ -172,7 +215,7 @@
         },
         "context_sha256": "184f616dee7b0a3bdf6e4f18b4f25d9973c82f0bb830d63c24e9df6821beb907",
         "project_mode": "existing",
-        "record_sha256": "a7753627f114765d63f732603a6cc77572a396d879bead34870d154a502c73ed",
+        "record_sha256": "1976e2fe8a353ace12017774b7d5dacc00aede46d7b459a16efccaf8ab388e85",
         "schema_version": 2
       },
       "signature_verified": true,
@@ -188,14 +231,14 @@
       "settings_owner": "none"
     },
     "release_attestation_verified": true,
-    "release_id": 503168697,
+    "release_id": 503894633,
     "release_immutable": true,
-    "release_tag": "v0.139.0",
+    "release_tag": "v0.140.0",
     "repository": "Innoguard-Cyber-Arch/csarc-repo-template",
     "repository_id": 1340899393,
     "schema_version": 1,
     "settings": {
-      "config_sha256": "169ae3ef961d60298ca5246e1cb211ea7ded4e0506b8b116c3a71b17677b737c",
+      "config_sha256": "58099429b0bf7b6033d66e553b9781fe85f8e05895d829402412c406411d101a",
       "context": {
         "copyright_holder": "Innoguard-Cyber-Arch",
         "package_name": "csarc_skypiea",
@@ -210,7 +253,7 @@
       },
       "context_sha256": "184f616dee7b0a3bdf6e4f18b4f25d9973c82f0bb830d63c24e9df6821beb907",
       "project_mode": "existing",
-      "record_sha256": "1976e2fe8a353ace12017774b7d5dacc00aede46d7b459a16efccaf8ab388e85",
+      "record_sha256": "0f0ecfd92021b08931be1db89f66340b94322952bc95c5c91bc4229f64f32ab3",
       "schema_version": 2
     },
     "signature_verified": true,
@@ -226,14 +269,14 @@
     "settings_owner": "none"
   },
   "release_attestation_verified": true,
-  "release_id": 503894633,
+  "release_id": 505204573,
   "release_immutable": true,
-  "release_tag": "v0.140.0",
+  "release_tag": "v0.141.0",
   "repository": "Innoguard-Cyber-Arch/csarc-repo-template",
   "repository_id": 1340899393,
   "schema_version": 1,
   "settings": {
-    "config_sha256": "58099429b0bf7b6033d66e553b9781fe85f8e05895d829402412c406411d101a",
+    "config_sha256": "1af4f877b1efa558c8bc28ca3ec85cf94d196a95687e5a7d339a1827123712e9",
     "context": {
       "copyright_holder": "Innoguard-Cyber-Arch",
       "package_name": "csarc_skypiea",
@@ -248,7 +291,7 @@
     },
     "context_sha256": "184f616dee7b0a3bdf6e4f18b4f25d9973c82f0bb830d63c24e9df6821beb907",
     "project_mode": "existing",
-    "record_sha256": "0f0ecfd92021b08931be1db89f66340b94322952bc95c5c91bc4229f64f32ab3",
+    "record_sha256": "43e115fd6b5d0faaeb67297d984851df1932c068de08de2680fc9007559291c8",
     "schema_version": 2
   },
   "signature_verified": true,
